@@ -1,0 +1,162 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #f7f7f5;
+  --color-surface: #ffffff;
+  --color-hairline: #e4e4e0;
+  --color-ink: #141413;
+  --color-muted: #5c5c58;
+  --color-accent: #1d4ed8;
+  --color-accent-hover: #1e40af;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Scoped storefront Dark Mode */
+html.store-dark {
+  --color-canvas: #0f1115;
+  --color-surface: #171a21;
+  --color-hairline: #2a2f3a;
+  --color-ink: #f3f4f6;
+  --color-muted: #a1a8b5;
+  --color-accent: #60a5fa;
+  --color-accent-hover: #3b82f6;
+  color-scheme: dark;
+}
+
+html.store-dark body {
+  background-color: #0f1115;
+  color: #f3f4f6;
+}
+
+html.store-dark .bg-surface {
+  background-color: #171a21;
+}
+
+html.store-dark .bg-canvas {
+  background-color: #0f1115;
+}
+
+html.store-dark .bg-white {
+  background-color: #171a21;
+}
+
+html.store-dark .bg-neutral-50,
+html.store-dark .bg-neutral-100 {
+  background-color: #1f242e;
+}
+
+html.store-dark .text-ink {
+  color: #f3f4f6;
+}
+
+html.store-dark .text-muted {
+  color: #a1a8b5;
+}
+
+html.store-dark .text-neutral-700,
+html.store-dark .text-neutral-600 {
+  color: #cbd5e1;
+}
+
+html.store-dark .border-hairline,
+html.store-dark .border-neutral-200,
+html.store-dark .border-neutral-300 {
+  border-color: #2a2f3a;
+}
+
+html.store-dark input,
+html.store-dark textarea,
+html.store-dark select {
+  background-color: #11141a;
+  color: #f3f4f6;
+  border-color: #2f3542;
+}
+
+html.store-dark .bg-ink {
+  background-color: #f3f4f6;
+  color: #0f1115;
+}
+
+html.store-dark .bg-ink.text-white,
+html.store-dark .bg-ink .text-white {
+  color: #0f1115;
+}
+
+html.store-dark .bg-\[\#F7F7F5\] {
+  background-color: #0f1115;
+}
+
+html.store-dark .bg-\[\#ECECE8\],
+html.store-dark .bg-\[\#E5E5E0\] {
+  background-color: #1f242e;
+}
+
+html.store-dark .bg-\[\#FFFFFF\]\/95,
+html.store-dark .bg-white\/95 {
+  background-color: rgba(23, 26, 33, 0.95);
+}
+
+html.store-dark .border-\[\#E4E4E0\] {
+  border-color: #2a2f3a;
+}
+
+html.store-dark .divide-\[\#E4E4E0\] > :not(:last-child) {
+  border-color: #2a2f3a;
+}
+
+html.store-dark .text-\[\#141413\] {
+  color: #f3f4f6;
+}
+
+html.store-dark .text-\[\#5C5C58\],
+html.store-dark .text-\[\#3F3F3C\] {
+  color: #a8b0be;
+}
+
+html.store-dark .bg-\[\#141413\] {
+  background-color: #2563eb;
+  color: #ffffff;
+}
+
+html.store-dark .hover\:bg-\[\#141413\]:hover {
+  background-color: #2563eb;
+  color: #ffffff;
+}
+
+html.store-dark .border-\[\#141413\] {
+  border-color: #4b5563;
+}
+
+

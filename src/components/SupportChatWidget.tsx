@@ -1,0 +1,283 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Bot, Headphones, MessageCircle, Send, X } from 'lucide-react';
+import { useApp } from '../contexts/AppContext';
+
+const GUEST_CHAT_KEY = 'soi_studio_chat_guest_id_v1';
+
+function getOrCreateGuestRoomId(): string {
+  try {
+    const existing = localStorage.getItem(GUEST_CHAT_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{6,64}$/.test(existing)) return existing;
+    const generated = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    localStorage.setItem(GUEST_CHAT_KEY, generated);
+    return generated;
+  } catch {
+    return `guest_${Date.now().toString(36)}`;
+  }
+}
+
+interface BotMessage {
+  id: string;
+  role: 'user' | 'bot';
+  text: string;
+  suggestHandoff?: boolean;
+}
+
+export function SupportChatWidget() {
+  const {
+    user,
+    profile,
+    products,
+    vouchers,
+    wsConnected,
+    chatMessages,
+    joinChatRoom,
+    sendChatMessage,
+  } = useApp();
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'bot' | 'staff'>('bot');
+  const [draft, setDraft] = useState('');
+  const [botMessages, setBotMessages] = useState<BotMessage[]>([
+    {
+      id: 'welcome',
+      role: 'bot',
+      text: 'Chào bạn! Mình là trợ lý AI 24/7 của SỢI Studio. Bạn cần tư vấn chọn size, kiểm tra ưu đãi combo hay hỏi về giao hàng?',
+    },
+  ]);
+  const [botLoading, setBotLoading] = useState(false);
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  // Use exact `cust_${user.uid}` so Firestore rules `roomId == 'cust_' + request.auth.uid` match
+  const roomId = useMemo(
+    () => (user ? `cust_${user.uid}` : getOrCreateGuestRoomId()),
+    [user],
+  );
+  const senderName = (profile?.displayName || user?.displayName || 'Khách hàng').slice(0, 60);
+
+  useEffect(() => {
+    if (open && mode === 'staff') {
+      joinChatRoom(roomId, 'customer', senderName);
+    }
+  }, [open, mode, roomId, senderName, joinChatRoom]);
+
+  useEffect(() => {
+    if (open) {
+      endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [chatMessages, botMessages, mode, open]);
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    setDraft('');
+
+    if (mode === 'staff') {
+      sendChatMessage(roomId, text, 'customer', senderName);
+      return;
+    }
+
+    const userEntry: BotMessage = { id: `u-${Date.now()}`, role: 'user', text };
+    setBotMessages((prev) => [...prev, userEntry]);
+    setBotLoading(true);
+    try {
+      const catalogSummary = products
+        .slice(0, 12)
+        .map((p) => `${p.name} (${p.fit}, ${p.price.toLocaleString('vi-VN')}đ)`)
+        .join('; ');
+      const voucherSummary = vouchers
+        .filter((v) => v.active)
+        .map((v) => `${v.code}: ${v.title}`)
+        .join('; ');
+
+      const resp = await fetch('/api/ai/support-bot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text, catalogSummary, voucherSummary }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        reply?: string;
+        suggestHandoff?: boolean;
+        error?: string;
+      };
+      if (!resp.ok || !data.reply) {
+        setBotMessages((prev) => [
+          ...prev,
+          {
+            id: `b-${Date.now()}`,
+            role: 'bot',
+            text: data.error || 'Trợ lý AI đang bận. Bạn có thể chuyển sang chat trực tiếp với nhân viên.',
+            suggestHandoff: true,
+          },
+        ]);
+      } else {
+        setBotMessages((prev) => [
+          ...prev,
+          {
+            id: `b-${Date.now()}`,
+            role: 'bot',
+            text: data.reply!,
+            suggestHandoff: Boolean(data.suggestHandoff),
+          },
+        ]);
+      }
+    } catch {
+      setBotMessages((prev) => [
+        ...prev,
+        {
+          id: `b-${Date.now()}`,
+          role: 'bot',
+          text: 'Chưa kết nối được trợ lý AI. Bạn có thể chuyển sang trò chuyện trực tiếp với nhân viên CSKH.',
+          suggestHandoff: true,
+        },
+      ]);
+    } finally {
+      setBotLoading(false);
+    }
+  };
+
+  const roomMessages = chatMessages.filter((m) => m.roomId === roomId);
+
+  return (
+    <div className="fixed bottom-[68px] right-4 z-40 md:bottom-6 md:right-6">
+      {open ? (
+        <section
+          aria-label="Hỗ trợ trực tuyến SỢI Studio"
+          className="flex h-[460px] w-[min(350px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white shadow-xl"
+        >
+          <header className="bg-[#141413] px-4 py-3 text-white">
+            <div className="flex items-center justify-between">
+              <div className="min-w-0">
+                <p className="font-display text-sm font-bold leading-tight">Hỗ trợ SỢI Studio</p>
+                <p className="text-[11px] text-white/75">
+                  {mode === 'bot'
+                    ? 'Trợ lý AI 24/7'
+                    : wsConnected
+                      ? 'Nhân viên trực tuyến'
+                      : 'Đang kết nối lại...'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="Đóng khung chat hỗ trợ"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/80 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-lg bg-white/10 p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setMode('bot')}
+                className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md transition-colors ${
+                  mode === 'bot' ? 'bg-white text-[#141413]' : 'text-white/80 hover:text-white'
+                }`}
+              >
+                <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                AI 24/7
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('staff')}
+                className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md transition-colors ${
+                  mode === 'staff' ? 'bg-white text-[#141413]' : 'text-white/80 hover:text-white'
+                }`}
+              >
+                <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                Nhân viên
+              </button>
+            </div>
+          </header>
+
+          <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#F7F7F5] p-3.5 text-xs">
+            {mode === 'bot' ? (
+              <>
+                {botMessages.map((msg) => (
+                  <div key={msg.id} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                    <span className="mb-0.5 text-[10px] text-[#5C5C58]">{msg.role === 'user' ? 'Bạn' : 'AI SỢI'}</span>
+                    <div
+                      className={`max-w-[88%] rounded-2xl px-3.5 py-2 leading-relaxed ${
+                        msg.role === 'user'
+                          ? 'rounded-br-sm bg-[#1D4ED8] text-white'
+                          : 'rounded-bl-sm border border-[#E4E4E0] bg-white text-[#141413]'
+                      }`}
+                    >
+                      {msg.text}
+                      {msg.suggestHandoff && (
+                        <button
+                          type="button"
+                          onClick={() => setMode('staff')}
+                          className="mt-2 block text-[11px] font-semibold text-[#1D4ED8] underline underline-offset-2"
+                        >
+                          Chuyển sang chat với nhân viên CSKH →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {botLoading && (
+                  <p className="text-[11px] text-[#5C5C58]">Trợ lý AI đang trả lời...</p>
+                )}
+              </>
+            ) : roomMessages.length === 0 ? (
+              <div className="rounded-xl border border-[#E4E4E0] bg-white p-3.5 leading-relaxed text-[#5C5C58]">
+                Chào {senderName}! Tin nhắn của bạn sẽ được gửi trực tiếp tới đội ngũ CSKH SỢI Studio
+                {user ? ' và lưu lại lịch sử trong tài khoản.' : '.'}
+              </div>
+            ) : (
+              roomMessages.map((msg) => {
+                const mine = msg.senderRole === 'customer';
+                return (
+                  <div key={msg.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                    <span className="mb-0.5 text-[10px] text-[#5C5C58]">{mine ? 'Bạn' : msg.senderName}</span>
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3.5 py-2 leading-relaxed ${
+                        mine
+                          ? 'rounded-br-sm bg-[#1D4ED8] text-white'
+                          : 'rounded-bl-sm border border-[#E4E4E0] bg-white text-[#141413]'
+                      }`}
+                    >
+                      {msg.text}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <div ref={endRef} />
+          </div>
+
+          <form onSubmit={handleSend} className="flex items-center gap-2 border-t border-[#E4E4E0] bg-white p-2.5">
+            <label htmlFor="support-chat-input" className="sr-only">Nhập tin nhắn hỗ trợ</label>
+            <input
+              id="support-chat-input"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={mode === 'bot' ? 'Hỏi về size, combo, voucher...' : 'Nhắn cho nhân viên CSKH...'}
+              maxLength={500}
+              className="h-10 flex-1 rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs text-[#141413] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!draft.trim() || (mode === 'staff' ? !wsConnected : botLoading)}
+              aria-label="Gửi tin nhắn"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[#141413] text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-40"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          </form>
+        </section>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Mở chat hỗ trợ trực tuyến"
+          className="inline-flex h-12 items-center gap-2 rounded-full bg-[#141413] px-4 text-xs font-semibold text-white shadow-lg transition-transform hover:-translate-y-0.5 hover:bg-[#1D4ED8]"
+        >
+          <MessageCircle className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden sm:inline">Hỗ trợ</span>
+        </button>
+      )}
+    </div>
+  );
+}

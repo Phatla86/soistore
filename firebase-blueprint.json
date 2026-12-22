@@ -1,0 +1,341 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Áo thun thời trang nam nữ unisex trong danh mục cửa hàng SỢI Studio.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["men", "women", "unisex"] },
+        "price": { "type": "number" },
+        "compareAtPrice": { "type": "number" },
+        "description": { "type": "string", "minLength": 0, "maxLength": 1200 },
+        "material": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fit": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "secondaryImageUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "colors": { "type": "array", "description": "Danh sách màu sắc (tối đa 8)" },
+        "sizes": { "type": "array", "description": "Danh sách size (tối đa 6)" },
+        "stock": { "type": "number" },
+        "variantStock": { "type": "object", "description": "Tồn kho theo từng biến thể Màu × Size" },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "featured": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sku", "name", "category", "price", "description", "material", "fit", "imageUrl", "colors", "sizes", "stock", "ratingAvg", "ratingCount", "featured", "active", "createdAt", "updatedAt"]
+    },
+    "Voucher": {
+      "title": "Voucher",
+      "description": "Mã giảm giá và ưu đãi vận chuyển do quản lý phát hành.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "discountType": { "type": "string", "enum": ["percent", "fixed", "freeship"] },
+        "discountValue": { "type": "number" },
+        "minOrderAmount": { "type": "number" },
+        "maxDiscountAmount": { "type": "number" },
+        "usageLimit": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "active": { "type": "boolean" },
+        "expiresAt": { "type": "string", "minLength": 8, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "title", "description", "discountType", "discountValue", "minOrderAmount", "maxDiscountAmount", "usageLimit", "usedCount", "active", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Đánh giá sao và nhận xét sản phẩm từ khách hàng.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "sizePurchased": { "type": "string", "enum": ["S", "M", "L", "XL", "XXL"] },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "visible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "userId", "userName", "rating", "comment", "sizePurchased", "visible", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Hồ sơ cá nhân và thông tin giao hàng riêng tư của khách hàng.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "address": { "type": "string", "minLength": 0, "maxLength": 260 },
+        "photoURL": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "bonusPoints": { "type": "number" },
+        "referralCode": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "referredBy": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "phone", "address", "photoURL", "createdAt", "updatedAt"]
+    },
+    "CartItem": {
+      "title": "CartItem",
+      "description": "Sản phẩm trong giỏ hàng đồng bộ thời gian thực theo từng người dùng.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "price": { "type": "number" },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "size": { "type": "string", "enum": ["S", "M", "L", "XL", "XXL"] },
+        "color": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "quantity": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "name", "price", "imageUrl", "size", "color", "quantity", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Đơn hàng của khách hàng gồm sản phẩm, voucher, phương thức thanh toán và trạng thái xử lý.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "customerEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "customerPhone": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "shippingAddress": { "type": "string", "minLength": 5, "maxLength": 280 },
+        "note": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "items": { "type": "array", "description": "Danh sách mặt hàng (1 đến 20)" },
+        "subtotal": { "type": "number" },
+        "comboDiscount": { "type": "number" },
+        "discount": { "type": "number" },
+        "shippingFee": { "type": "number" },
+        "total": { "type": "number" },
+        "voucherCode": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "referralCode": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "paymentMethod": { "type": "string", "enum": ["vietqr", "card", "cod"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "paid", "refunded"] },
+        "paymentRef": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "shipping", "delivered", "cancelled"] },
+        "trackingNote": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "inventoryApplied": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderCode", "userId", "customerName", "customerEmail", "customerPhone", "shippingAddress", "note", "items", "subtotal", "discount", "shippingFee", "total", "voucherCode", "paymentMethod", "paymentStatus", "paymentRef", "status", "trackingNote", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Danh sách phân quyền tài khoản quản lý hệ thống.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "roleTitle": { "type": "string", "enum": ["owner", "manager", "staff"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "roleTitle", "createdAt", "updatedAt"]
+    },
+    "WishlistItem": {
+      "title": "WishlistItem",
+      "description": "Sản phẩm yêu thích của khách hàng đồng bộ theo tài khoản.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "addedAt"]
+    },
+    "SavedAddress": {
+      "title": "SavedAddress",
+      "description": "Địa chỉ giao hàng đã lưu của khách hàng.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "recipientName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "address": { "type": "string", "minLength": 5, "maxLength": 280 },
+        "isDefault": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "recipientName", "phone", "address", "isDefault", "updatedAt"]
+    },
+    "ReturnRequest": {
+      "title": "ReturnRequest",
+      "description": "Yêu cầu đổi size hoặc trả hàng trực tuyến (RMA).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "customerPhone": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "type": { "type": "string", "enum": ["exchange", "return"] },
+        "reason": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "requestedSize": { "type": "string", "minLength": 0, "maxLength": 16 },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "completed"] },
+        "adminNote": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "orderCode", "userId", "customerName", "customerPhone", "type", "reason", "status", "adminNote", "createdAt", "updatedAt"]
+    },
+    "InventoryLog": {
+      "title": "InventoryLog",
+      "description": "Lịch sử nhập/xuất/điều chỉnh tồn kho sản phẩm.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "sku": { "type": "string" },
+        "delta": { "type": "number" },
+        "newStock": { "type": "number" },
+        "type": { "type": "string", "enum": ["restock", "sale", "adjust", "return"] },
+        "reason": { "type": "string" },
+        "actorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "productName", "sku", "delta", "newStock", "type", "reason", "actorName", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Nhật ký thao tác quản trị hệ thống.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorName": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorEmail", "actorName", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "StoredChatRoom": {
+      "title": "StoredChatRoom",
+      "description": "Tóm tắt phòng chat CSKH lưu bền vững cho tài khoản đã đăng nhập.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastTimestamp": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "customerName", "lastMessage", "lastTimestamp", "updatedAt"]
+    },
+    "StoredChatMessage": {
+      "title": "StoredChatMessage",
+      "description": "Tin nhắn trong phòng chat CSKH lưu bền vững.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "roomId": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["customer", "admin"] },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["id", "roomId", "senderRole", "senderName", "text", "timestamp"]
+    },
+    "FlashSaleSettings": {
+      "title": "FlashSaleSettings",
+      "description": "Cấu hình banner đếm ngược Flash Sale do quản lý bật/tắt.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["store"] },
+        "enabled": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "voucherCode": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "discountLabel": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "endsAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "enabled", "title", "voucherCode", "discountLabel", "endsAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Danh mục sản phẩm áo thun công khai, chỉ quản lý được chỉnh sửa."
+    },
+    "/vouchers/{voucherId}": {
+      "schema": { "$ref": "#/entities/Voucher" },
+      "description": "Mã giảm giá đang hoạt động công khai, chỉ quản lý được tạo/sửa/xóa."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Đánh giá sản phẩm đã duyệt công khai; khách đã xác thực tạo mới cho chính mình."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Thông tin cá nhân riêng tư, chỉ chủ tài khoản và quản lý được truy cập."
+    },
+    "/users/{userId}/cartItems/{itemId}": {
+      "schema": { "$ref": "#/entities/CartItem" },
+      "description": "Giỏ hàng đồng bộ thời gian thực giữa các thiết bị của riêng từng khách hàng."
+    },
+    "/users/{userId}/wishlist/{productId}": {
+      "schema": { "$ref": "#/entities/WishlistItem" },
+      "description": "Danh sách sản phẩm yêu thích riêng tư của từng khách hàng."
+    },
+    "/users/{userId}/addresses/{addrId}": {
+      "schema": { "$ref": "#/entities/SavedAddress" },
+      "description": "Sổ địa chỉ giao hàng riêng tư của từng khách hàng."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Đơn hàng; khách xem và tạo đơn của mình, quản lý toàn quyền xử lý trạng thái."
+    },
+    "/returnRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ReturnRequest" },
+      "description": "Yêu cầu đổi size / trả hàng RMA của khách hàng."
+    },
+    "/inventoryLogs/{logId}": {
+      "schema": { "$ref": "#/entities/InventoryLog" },
+      "description": "Nhật ký biến động tồn kho sản phẩm (chỉ đọc/ghi thêm)."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Nhật ký hoạt động quản trị (bất biến)."
+    },
+    "/chatRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/StoredChatRoom" },
+      "description": "Phòng chat hỗ trợ lưu trữ lịch sử cho khách đã đăng nhập."
+    },
+    "/chatRooms/{roomId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/StoredChatMessage" },
+      "description": "Tin nhắn trong phòng chat hỗ trợ."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Bảng phân quyền quản lý độc lập; chỉ quản lý gốc mới cấp/thu hồi quyền."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/FlashSaleSettings" },
+      "description": "Cấu hình cửa hàng công khai (banner Flash Sale), chỉ quản lý được chỉnh sửa."
+    }
+  }
+}

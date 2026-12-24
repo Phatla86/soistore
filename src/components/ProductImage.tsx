@@ -1,5 +1,56 @@
-import { useState } from 'react';
-import { Shirt } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  buildDriveProxyFallbackUrl,
+  buildDriveThumbnailFallbackUrl,
+  buildPublicDriveImageUrl,
+  extractGoogleDriveFileId,
+} from '../lib/googleDrive';
+import teeCobaltPocket from '../assets/images/tee_cobalt_pocket_1797908458336.jpg';
+import teeHeavyChalk from '../assets/images/tee_heavy_chalk_1797908460163.jpg';
+import teeHeavyObsidian from '../assets/images/tee_heavy_obsidian_1797908459396.jpg';
+import teeMenSlate from '../assets/images/tee_men_slate_1797908459213.jpg';
+import teeWomenBaby from '../assets/images/tee_women_baby_1797908458427.jpg';
+
+const STUDIO_FALLBACK_IMAGES = [
+  teeHeavyObsidian,
+  teeHeavyChalk,
+  teeCobaltPocket,
+  teeMenSlate,
+  teeWomenBaby,
+];
+
+export function pickStudioFallback(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return STUDIO_FALLBACK_IMAGES[hash % STUDIO_FALLBACK_IMAGES.length];
+}
+
+function normalizeDisplaySrc(raw: string | undefined): string {
+  const value = (raw || '').trim();
+  if (!value) return '';
+  if (typeof window !== 'undefined' && window.location.protocol === 'https:' && value.startsWith('http://')) {
+    return value.replace(/^http:\/\//i, 'https://');
+  }
+  return value;
+}
+
+export function buildImageDisplayCandidates(raw: string | undefined): string[] {
+  const safe = normalizeDisplaySrc(raw);
+  if (!safe) return [];
+  const driveId = extractGoogleDriveFileId(safe);
+  if (driveId) {
+    return Array.from(
+      new Set([
+        buildPublicDriveImageUrl(driveId),
+        buildDriveThumbnailFallbackUrl(driveId),
+        buildDriveProxyFallbackUrl(driveId),
+      ]),
+    );
+  }
+  return [safe];
+}
 
 interface ProductImageProps {
   src: string;
@@ -9,51 +60,67 @@ interface ProductImageProps {
 }
 
 export function ProductImage({ src, secondarySrc, alt, className = '' }: ProductImageProps) {
-  const [failed, setFailed] = useState(false);
-  const [secFailed, setSecFailed] = useState(false);
+  const primaryCandidates = useMemo(() => buildImageDisplayCandidates(src), [src]);
+  const secondaryCandidates = useMemo(() => buildImageDisplayCandidates(secondarySrc), [secondarySrc]);
 
-  if (secondarySrc && !secFailed && !failed) {
+  const [primaryIdx, setPrimaryIdx] = useState(0);
+  const [secondaryIdx, setSecondaryIdx] = useState(0);
+
+  useEffect(() => {
+    setPrimaryIdx(0);
+  }, [src]);
+
+  useEffect(() => {
+    setSecondaryIdx(0);
+  }, [secondarySrc]);
+
+  const fallbackSrc = pickStudioFallback(alt || 'soi-studio-tee');
+  const primaryFailed = primaryCandidates.length === 0 || primaryIdx >= primaryCandidates.length;
+  const displayPrimary = primaryFailed ? fallbackSrc : primaryCandidates[primaryIdx];
+
+  const secondaryFailed = secondaryCandidates.length === 0 || secondaryIdx >= secondaryCandidates.length;
+  const displaySecondary = secondaryFailed ? '' : secondaryCandidates[secondaryIdx];
+
+  const canHoverSwap = Boolean(displaySecondary) && displaySecondary !== displayPrimary;
+
+  if (canHoverSwap && displaySecondary) {
     return (
-      <div className={`grid grid-cols-2 overflow-hidden bg-[#ECECE8] ${className}`}>
+      <div className={`relative overflow-hidden bg-[#F3EFE7] dark:bg-[#1A1D24] ${className}`}>
         <img
-          src={src}
+          src={displayPrimary}
           alt={alt}
           referrerPolicy="no-referrer"
-          loading="lazy"
-          onError={() => setFailed(true)}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          decoding="async"
+          onError={() => {
+            if (!primaryFailed) setPrimaryIdx((idx) => idx + 1);
+          }}
+          className="block h-full w-full object-cover object-center transition-all duration-500 ease-out md:group-hover:scale-[1.04] md:group-hover:opacity-0"
         />
         <img
-          src={secondarySrc}
-          alt={`${alt} - phối màu thứ hai`}
+          src={displaySecondary}
+          alt={`${alt} - góc chụp thứ hai`}
           referrerPolicy="no-referrer"
-          loading="lazy"
-          onError={() => setSecFailed(true)}
-          className="h-full w-full object-cover border-l border-white/60 transition-transform duration-300 group-hover:scale-[1.03]"
+          decoding="async"
+          onError={() => {
+            if (!secondaryFailed) setSecondaryIdx((idx) => idx + 1);
+          }}
+          className="absolute inset-0 hidden h-full w-full scale-[1.02] object-cover object-center opacity-0 transition-all duration-500 ease-out md:block md:group-hover:scale-[1.04] md:group-hover:opacity-100"
         />
-      </div>
-    );
-  }
-
-  if (failed || !src) {
-    return (
-      <div
-        className={`flex flex-col items-center justify-center bg-gradient-to-br from-[#ECECE8] to-[#DFDFDA] p-6 text-center ${className}`}
-      >
-        <Shirt className="h-10 w-10 text-[#5C5C58]" strokeWidth={1.5} aria-hidden="true" />
-        <span className="mt-2 text-xs font-medium text-[#5C5C58] line-clamp-2">{alt}</span>
       </div>
     );
   }
 
   return (
     <img
-      src={src}
+      src={displayPrimary}
       alt={alt}
       referrerPolicy="no-referrer"
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className={`bg-[#ECECE8] object-cover transition-transform duration-300 group-hover:scale-[1.03] ${className}`}
+      decoding="async"
+      onError={() => {
+        if (!primaryFailed) setPrimaryIdx((idx) => idx + 1);
+      }}
+      className={`block bg-[#F3EFE7] object-cover object-center transition-transform duration-500 ease-out md:group-hover:scale-[1.04] dark:bg-[#1A1D24] ${className}`}
     />
   );
 }
+

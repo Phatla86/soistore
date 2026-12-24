@@ -1,35 +1,196 @@
-import { useState } from 'react';
-import { PackageSearch, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Camera, CheckCircle2, ExternalLink, ImagePlus, PackageSearch, Phone, RotateCcw, Search, Truck, Upload, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { formatVND, ORDER_STATUS_LABELS } from '../utils/commerce';
-import type { Order } from '../types';
+import {
+  formatPaymentMethodLabel,
+  formatVND,
+  isSafeImageUrl,
+  normalizePhoneForLookup,
+  ORDER_STATUS_LABELS,
+} from '../utils/commerce';
+import { formatCarrierLabel, getCarrierTrackingUrl } from '../utils/shipping';
+import { prepareImageDataUrlForUpload, uploadImageDataUrl } from '../utils/mediaUpload';
+import type { PreOrderReservation } from '../utils/features';
+import type { OrderStatus, PublicOrderLookupItem, ReturnRequest, ReturnRequestStatus, SizeOption } from '../types';
 
 interface OrderLookupModalProps {
   open: boolean;
   onClose: () => void;
 }
 
+const PROGRESS_STEPS: Array<{ status: OrderStatus; label: string }> = [
+  { status: 'pending', label: 'Chờ xác nhận' },
+  { status: 'confirmed', label: 'Đã xác nhận' },
+  { status: 'shipping', label: 'Đang giao' },
+  { status: 'delivered', label: 'Đã giao' },
+];
+
+function getStepIndex(status: OrderStatus): number {
+  return PROGRESS_STEPS.findIndex((s) => s.status === status);
+}
+
+const RMA_STATUS_LABELS: Record<ReturnRequestStatus, string> = {
+  pending: 'Chờ duyệt',
+  approved: 'Đã duyệt',
+  rejected: 'Từ chối',
+  completed: 'Hoàn tất',
+};
+
+const SIZES: SizeOption[] = ['S', 'M', 'L', 'XL', 'XXL'];
+
 export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
-  const { user, myOrders, isAdmin, adminOrders, signInWithGoogle } = useApp();
+  const { user, myOrders, isAdmin, adminOrders, shopInfo, lookupPublicOrders, submitGuestReturnRequest, notify } = useApp();
   const [orderCode, setOrderCode] = useState('');
   const [phone, setPhone] = useState('');
+  const [formError, setFormError] = useState('');
+  const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
-  const [matched, setMatched] = useState<Order | null>(null);
+  const [matchedOrders, setMatchedOrders] = useState<PublicOrderLookupItem[]>([]);
+  const [matchedDrops, setMatchedDrops] = useState<PreOrderReservation[]>([]);
+  const [matchedRmas, setMatchedRmas] = useState<ReturnRequest[]>([]);
+  const [expandedProofId, setExpandedProofId] = useState('');
+
+  // Inline RMA drawer state for a matched order
+  const [rmaTargetOrder, setRmaTargetOrder] = useState<PublicOrderLookupItem | null>(null);
+  const [rmaPhone, setRmaPhone] = useState('');
+  const [rmaType, setRmaType] = useState<'exchange' | 'return'>('exchange');
+  const [rmaSize, setRmaSize] = useState<SizeOption>('L');
+  const [rmaReason, setRmaReason] = useState('');
+  const [rmaImageUrl, setRmaImageUrl] = useState('');
+  const [rmaUploading, setRmaUploading] = useState(false);
+  const [rmaSubmitting, setRmaSubmitting] = useState(false);
+  const [rmaError, setRmaError] = useState('');
+  const rmaFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
-  const handleLookup = (e: React.FormEvent) => {
+  const pool = isAdmin ? adminOrders : myOrders;
+
+  const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
     const codeNorm = orderCode.trim().toUpperCase();
-    const phoneNorm = phone.replace(/\s+/g, '');
-    const pool = isAdmin ? adminOrders : myOrders;
-    const found = pool.find(
-      (o) =>
-        o.orderCode.toUpperCase() === codeNorm &&
-        (!phoneNorm || o.customerPhone.replace(/\s+/g, '') === phoneNorm),
-    );
-    setMatched(found || null);
-    setSearched(true);
+    const phoneNorm = normalizePhoneForLookup(phone);
+
+    if (!codeNorm && !phoneNorm) {
+      setFormError('Vui lòng nhập số điện thoại hoặc mã đơn hàng để kiểm tra.');
+      setSearched(false);
+      return;
+    }
+
+    if (!codeNorm && phoneNorm.length < 8) {
+      setFormError('Số điện thoại cần tối thiểu 8 chữ số để tra cứu chính xác.');
+      setSearched(false);
+      return;
+    }
+
+    setFormError('');
+    setLoading(true);
+    setRmaTargetOrder(null);
+    try {
+      const results = await lookupPublicOrders({ orderCode: codeNorm, phone: phoneNorm });
+      setMatchedOrders(results);
+
+      const dropParams = new URLSearchParams();
+      if (codeNorm) dropParams.set('code', codeNorm);
+      if (phoneNorm.length >= 8) dropParams.set('phone', phoneNorm);
+      const dropRes = await fetch(`/api/features/pre-orders/lookup?${dropParams.toString()}`).catch(() => null);
+      if (dropRes?.ok) {
+        const dd = (await dropRes.json().catch(() => ({}))) as { items?: PreOrderReservation[] };
+        setMatchedDrops(Array.isArray(dd.items) ? dd.items : []);
+      } else {
+        setMatchedDrops([]);
+      }
+
+      setSearched(true);
+
+      // Load existing RMAs when phone is provided
+      if (phoneNorm.length >= 8) {
+        const params = new URLSearchParams({ phone: phoneNorm });
+        if (codeNorm) params.set('orderCode', codeNorm);
+        const rmaRes = await fetch(`/api/return-requests/lookup?${params.toString()}`).catch(() => null);
+        if (rmaRes?.ok) {
+          const d = (await rmaRes.json().catch(() => ({}))) as { items?: ReturnRequest[] };
+          setMatchedRmas(Array.isArray(d.items) ? d.items : []);
+        } else {
+          setMatchedRmas([]);
+        }
+      } else {
+        setMatchedRmas([]);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUploadRmaPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setRmaError('');
+    setRmaUploading(true);
+    try {
+      const dataUrl = await prepareImageDataUrlForUpload(file, { maxDim: 1200, quality: 0.85 });
+      const uploaded = await uploadImageDataUrl(dataUrl);
+      setRmaImageUrl(uploaded.url);
+      notify('Đã đính kèm ảnh tình trạng sản phẩm.', 'success');
+    } catch (err) {
+      setRmaError(err instanceof Error ? err.message : 'Lỗi tải ảnh.');
+    } finally {
+      setRmaUploading(false);
+      if (rmaFileRef.current) rmaFileRef.current.value = '';
+    }
+  };
+
+  const handleOpenRmaForm = (order: PublicOrderLookupItem) => {
+    setRmaTargetOrder(order);
+    setRmaPhone(normalizePhoneForLookup(phone).length >= 8 ? phone : '');
+    setRmaType('exchange');
+    setRmaSize('L');
+    setRmaReason('');
+    setRmaImageUrl('');
+    setRmaError('');
+  };
+
+  const handleSubmitGuestRma = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rmaTargetOrder) return;
+    const cleanPhone = normalizePhoneForLookup(rmaPhone);
+    if (cleanPhone.length < 8) {
+      setRmaError('Vui lòng nhập đầy đủ số điện thoại đặt hàng để xác minh.');
+      return;
+    }
+    if (rmaReason.trim().length < 5) {
+      setRmaError('Vui lòng mô tả lý do đổi/trả (ít nhất 5 ký tự).');
+      return;
+    }
+    setRmaError('');
+    setRmaSubmitting(true);
+    try {
+      const created = await submitGuestReturnRequest({
+        orderCode: rmaTargetOrder.orderCode,
+        customerPhone: cleanPhone,
+        type: rmaType,
+        reason: rmaReason.trim(),
+        requestedSize: rmaType === 'exchange' ? rmaSize : undefined,
+        itemSummary: rmaTargetOrder.itemSummary,
+        ...(rmaImageUrl ? { imageUrl: rmaImageUrl } : {}),
+      });
+      setMatchedRmas((prev) => [created, ...prev]);
+      setRmaTargetOrder(null);
+      setRmaReason('');
+      setRmaImageUrl('');
+    } catch (err) {
+      setRmaError(err instanceof Error ? err.message : 'Không thể gửi yêu cầu đổi/trả.');
+    } finally {
+      setRmaSubmitting(false);
+    }
   };
 
   return (
@@ -41,112 +202,449 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-2xl border border-[#E4E4E0] bg-white p-6 shadow-xl"
+        className="soi-modal-in max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E4E4E0] bg-white p-6 text-[#141413] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#F7F7F5] text-[#141413]">
-              <PackageSearch className="h-4 w-4" aria-hidden="true" />
+        <div className="flex items-start justify-between gap-4 border-b border-[#E4E4E0] pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1D4ED8]/10 text-[#1D4ED8]">
+              <PackageSearch className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <h2 id="order-lookup-title" className="font-display text-lg font-bold text-[#141413]">
-                Tra cứu đơn hàng
+                Kiểm tra trạng thái đơn hàng
               </h2>
-              <p className="text-xs text-[#5C5C58]">Kiểm tra nhanh tiến độ vận chuyển</p>
+              <p className="mt-0.5 text-xs text-[#52525B]">
+                Tra cứu nhanh không cần đăng nhập bằng số điện thoại hoặc mã đơn.
+              </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Đóng tra cứu đơn hàng"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#5C5C58] hover:bg-[#F7F7F5]"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#141413]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {!user ? (
-          <div className="mt-5 rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] p-5 text-center">
-            <p className="text-sm text-[#3F3F3C]">
-              Để bảo vệ quyền riêng tư số điện thoại và địa chỉ giao hàng, vui lòng đăng nhập tài khoản đã đặt đơn để tra cứu.
-            </p>
-            <button
-              type="button"
-              onClick={signInWithGoogle}
-              className="mt-4 h-10 w-full rounded-lg bg-[#141413] text-xs font-semibold text-white hover:bg-[#1D4ED8]"
-            >
-              Đăng nhập Google để tra cứu
-            </button>
+        <form onSubmit={handleLookup} noValidate className="mt-5 space-y-3.5">
+          <div>
+            <label htmlFor="lookup-phone" className="flex items-center gap-1.5 text-xs font-semibold text-[#141413]">
+              <Phone className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+              Số điện thoại đặt hàng
+            </label>
+            <input
+              id="lookup-phone"
+              type="tel"
+              value={phone}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                setFormError('');
+                setSearched(false);
+              }}
+              placeholder="VD: 0912345678 (dùng khi không nhớ mã đơn)"
+              className="mt-1.5 h-11 w-full rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] px-3.5 text-sm text-[#141413] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+            />
           </div>
-        ) : (
-          <form onSubmit={handleLookup} className="mt-5 space-y-3">
-            <div>
-              <label htmlFor="lookup-code" className="block text-xs font-semibold text-[#141413]">
-                Mã đơn hàng *
-              </label>
-              <input
-                id="lookup-code"
-                required
-                value={orderCode}
-                onChange={(e) => {
-                  setOrderCode(e.target.value);
-                  setSearched(false);
-                }}
-                placeholder="VD: SOI-ABC123"
-                className="mt-1 h-11 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 font-mono text-sm uppercase focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label htmlFor="lookup-phone" className="block text-xs font-semibold text-[#141413]">
-                Số điện thoại đặt hàng (tùy chọn)
-              </label>
-              <input
-                id="lookup-phone"
-                type="tel"
-                value={phone}
-                onChange={(e) => {
-                  setPhone(e.target.value);
-                  setSearched(false);
-                }}
-                placeholder="0912345678"
-                className="mt-1 h-11 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-sm focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              className="h-11 w-full rounded-lg bg-[#1D4ED8] text-xs font-semibold text-white hover:bg-[#1E40AF]"
-            >
-              Kiểm tra đơn hàng
-            </button>
-          </form>
-        )}
 
-        {searched && user && (
-          <div className="mt-5 rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] p-4">
-            {matched ? (
-              <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-sm font-bold text-[#141413]">{matched.orderCode}</span>
-                  <span className="font-semibold text-[#1D4ED8]">{ORDER_STATUS_LABELS[matched.status]}</span>
-                </div>
-                <p className="text-[#5C5C58]">
-                  Người nhận: <strong className="text-[#141413]">{matched.customerName}</strong> · {matched.customerPhone}
+          <div>
+            <label htmlFor="lookup-code" className="block text-xs font-semibold text-[#52525B]">
+              Mã đơn hàng (không bắt buộc)
+            </label>
+            <input
+              id="lookup-code"
+              value={orderCode}
+              onChange={(e) => {
+                setOrderCode(e.target.value);
+                setFormError('');
+                setSearched(false);
+              }}
+              placeholder="VD: SOI-ABC123 — bỏ trống nếu bạn không nhớ"
+              className="mt-1.5 h-11 w-full rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] px-3.5 font-mono text-sm uppercase text-[#141413] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          {formError && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              {formError}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#141413] text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
+          >
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+            {loading ? 'Đang kiểm tra...' : 'Kiểm tra đơn hàng'}
+          </button>
+
+          <p className="text-center text-[11px] text-[#52525B]">
+            {user
+              ? `Đang đăng nhập (${pool.length} đơn trong tài khoản) — hỗ trợ tìm cả đơn trên thiết bị khác qua SĐT hoặc mã đơn.`
+              : 'Chỉ cần nhập số điện thoại đã đặt hàng hoặc mã đơn để xem tiến độ vận chuyển.'}
+          </p>
+        </form>
+
+        {searched && (
+          <div className="mt-5 space-y-3">
+            {matchedOrders.length > 0 ? (
+              <>
+                <p className="text-xs font-semibold text-[#52525B]">
+                  Tìm thấy {matchedOrders.length} đơn hàng phù hợp
                 </p>
-                <p className="text-[#5C5C58]">
-                  Sản phẩm: {matched.items.map((i) => `${i.name} (${i.size}×${i.quantity})`).join(', ')}
-                </p>
-                <p className="font-mono text-sm font-semibold text-[#141413] tabular-nums">
-                  Tổng thanh toán: {formatVND(matched.total)}
-                </p>
-                <p className="text-[#3F3F3C]">
-                  Ghi chú vận đơn: {matched.trackingNote || 'Đang xử lý tại kho SỢI Studio'}
-                </p>
+                {matchedOrders.map((order) => {
+                  const stepIdx = getStepIndex(order.status);
+                  return (
+                    <article
+                      key={order.orderId}
+                      className="space-y-2.5 rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] p-4 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E4E0] pb-2.5">
+                        <span className="font-mono text-sm font-bold text-[#141413]">{order.orderCode}</span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                            order.status === 'cancelled'
+                              ? 'bg-red-50 text-red-700 border border-red-200'
+                              : order.status === 'delivered'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-white text-[#1D4ED8] border border-[#1D4ED8]/30'
+                          }`}
+                        >
+                          {ORDER_STATUS_LABELS[order.status]}
+                        </span>
+                      </div>
+
+                      {order.status !== 'cancelled' && (
+                        <div className="relative pt-1">
+                          <div className="absolute left-[12.5%] right-[12.5%] top-[11px] h-[2px] bg-[#E3DDD2]" aria-hidden="true">
+                            <div
+                              className="h-full bg-[#1D4ED8] transition-all duration-300"
+                              style={{ width: `${Math.max(0, Math.min(100, (Math.max(0, stepIdx) / 3) * 100))}%` }}
+                            />
+                          </div>
+                          <div className="relative grid grid-cols-4 gap-1 text-center">
+                            {PROGRESS_STEPS.map((st, idx) => {
+                              const active = stepIdx >= idx;
+                              const isCurrent = stepIdx === idx;
+                              return (
+                                <div key={st.status} className="flex flex-col items-center gap-1">
+                                  <span
+                                    className={`h-3.5 w-3.5 rounded-full border-2 transition-colors ${
+                                      active
+                                        ? isCurrent
+                                          ? 'border-[#1D4ED8] bg-white ring-2 ring-[#1D4ED8]/25'
+                                          : 'border-[#1D4ED8] bg-[#1D4ED8]'
+                                        : 'border-[#E3DDD2] bg-white'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <p className={`text-[10px] leading-tight ${active ? 'font-semibold text-[#141413]' : 'text-[#52525B]'}`}>
+                                    {st.label}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <p className="text-[#52525B]">
+                        Người nhận: <strong className="text-[#141413]">{order.maskedName}</strong> · {order.maskedPhone}
+                      </p>
+                      <p className="text-[#52525B]">
+                        Sản phẩm: {order.itemSummary}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="font-mono text-sm font-bold text-[#141413] tabular-nums">
+                          Tổng: {formatVND(order.total)}
+                        </span>
+                        <span className="text-[11px] text-[#52525B]">
+                          {order.paymentStatus === 'paid'
+                            ? `Đã thanh toán · ${formatPaymentMethodLabel(order.paymentMethod)}`
+                            : formatPaymentMethodLabel(order.paymentMethod)}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5 border-t border-[#E4E4E0] pt-2 text-[#3F3F3C]">
+                        {(order.shippingCarrier || order.waybillCode) && (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-medium text-[#141413]">
+                              <Truck className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                              {formatCarrierLabel(order.shippingCarrier)}
+                              {order.waybillCode && (
+                                <span className="font-mono text-[11px] text-[#1D4ED8]">{order.waybillCode}</span>
+                              )}
+                            </span>
+                            {order.waybillCode && getCarrierTrackingUrl(order.shippingCarrier, order.waybillCode) && (
+                              <a
+                                href={getCarrierTrackingUrl(order.shippingCarrier, order.waybillCode)!}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
+                              >
+                                Tra hành trình
+                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                              </a>
+                            )}
+                          </div>
+                        )}
+                        <p>
+                          Ghi chú vận đơn: {order.trackingNote || `Đang xử lý tại kho ${shopInfo.brandName}`}
+                        </p>
+                      </div>
+
+                      {order.packingProofUrl && isSafeImageUrl(order.packingProofUrl) && (
+                        <div className="rounded-lg border border-emerald-200 bg-white p-2.5">
+                          <div className="flex items-start gap-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedProofId((prev) => (prev === order.orderId ? '' : order.orderId))
+                              }
+                              className="shrink-0 overflow-hidden rounded-md border border-emerald-200"
+                              title="Nhấn để phóng to ảnh đóng gói"
+                            >
+                              <img
+                                src={order.packingProofUrl}
+                                alt={`Ảnh đóng gói đơn ${order.orderCode}`}
+                                className="h-16 w-16 object-cover"
+                              />
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <p className="flex items-center gap-1.5 font-semibold text-emerald-700">
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                Ảnh xác nhận đóng gói tại kho
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-[#52525B]">
+                                Kho đã chụp đối chiếu đúng mẫu &amp; size trước khi bàn giao shipper.
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-[#52525B]">
+                                {order.packedBy ? `Người soạn: ${order.packedBy}` : 'Kho SỢI Studio'}
+                                {order.packingProofAt
+                                  ? ` · ${new Date(order.packingProofAt).toLocaleString('vi-VN')}`
+                                  : ''}
+                              </p>
+                            </div>
+                          </div>
+                          {expandedProofId === order.orderId && (
+                            <img
+                              src={order.packingProofUrl}
+                              alt={`Ảnh phóng to đóng gói đơn ${order.orderCode}`}
+                              className="mt-2.5 max-h-72 w-full rounded-lg border border-[#E4E4E0] object-contain bg-[#F7F7F5]"
+                            />
+                          )}
+                        </div>
+                      )}
+
+                      {/* Existing RMAs for this order */}
+                      {matchedRmas
+                        .filter((r) => r.orderCode.toUpperCase() === order.orderCode.toUpperCase())
+                        .map((rma) => (
+                          <div
+                            key={rma.id}
+                            className="rounded-lg border border-[#1D4ED8]/25 bg-white p-2.5 text-[11px]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-[#141413]">
+                                Yêu cầu {rma.type === 'exchange' ? `đổi size ${rma.requestedSize || ''}` : 'trả hàng'}
+                              </span>
+                              <span className="rounded bg-[#EFF6FF] px-2 py-0.5 font-semibold text-[#1D4ED8]">
+                                {RMA_STATUS_LABELS[rma.status]}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[#52525B]">{rma.reason}</p>
+                            {rma.adminNote && (
+                              <p className="mt-1 italic text-[#1D4ED8]">Phản hồi shop: {rma.adminNote}</p>
+                            )}
+                          </div>
+                        ))}
+
+                      {/* 1-Tap Return / Size Exchange Trigger & Form */}
+                      {order.status !== 'cancelled' && (
+                        <div className="border-t border-[#E4E4E0] pt-2.5">
+                          {rmaTargetOrder?.orderId === order.orderId ? (
+                            <form
+                              onSubmit={handleSubmitGuestRma}
+                              className="space-y-2.5 rounded-lg border border-[#E4E4E0] bg-white p-3"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold text-[#141413]">
+                                  Yêu cầu đổi size / trả hàng ({order.orderCode})
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setRmaTargetOrder(null)}
+                                  className="text-[11px] font-medium text-[#52525B] hover:text-[#141413]"
+                                >
+                                  Đóng
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setRmaType('exchange')}
+                                  className={`h-8 rounded-md border text-[11px] font-semibold ${
+                                    rmaType === 'exchange'
+                                      ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
+                                      : 'border-[#E4E4E0] bg-[#F7F7F5] text-[#141413]'
+                                  }`}
+                                >
+                                  Đổi size ({shopInfo.returnDays} ngày)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRmaType('return')}
+                                  className={`h-8 rounded-md border text-[11px] font-semibold ${
+                                    rmaType === 'return'
+                                      ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
+                                      : 'border-[#E4E4E0] bg-[#F7F7F5] text-[#141413]'
+                                  }`}
+                                >
+                                  Trả hàng / Hoàn tiền
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-[#52525B]">
+                                    Xác minh SĐT đặt hàng *
+                                  </label>
+                                  <input
+                                    type="tel"
+                                    required
+                                    value={rmaPhone}
+                                    onChange={(e) => setRmaPhone(e.target.value)}
+                                    placeholder="Nhập SĐT đã đặt đơn"
+                                    className="mt-1 h-8 w-full rounded border border-[#E4E4E0] bg-[#F7F7F5] px-2 font-mono text-[11px]"
+                                  />
+                                </div>
+                                {rmaType === 'exchange' && (
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-[#52525B]">
+                                      Size muốn đổi sang
+                                    </label>
+                                    <select
+                                      value={rmaSize}
+                                      onChange={(e) => setRmaSize(e.target.value as SizeOption)}
+                                      className="mt-1 h-8 w-full rounded border border-[#E4E4E0] bg-[#F7F7F5] px-2 text-[11px] font-semibold"
+                                    >
+                                      {SIZES.map((sz) => (
+                                        <option key={sz} value={sz}>
+                                          Size {sz}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-semibold text-[#52525B]">
+                                  Lý do đổi / trả *
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  required
+                                  value={rmaReason}
+                                  onChange={(e) => setRmaReason(e.target.value)}
+                                  placeholder="VD: Áo mặc hơi ôm, muốn đổi từ M sang L..."
+                                  className="mt-1 w-full rounded border border-[#E4E4E0] bg-[#F7F7F5] p-2 text-[11px]"
+                                />
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <input
+                                  ref={rmaFileRef}
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp"
+                                  className="hidden"
+                                  onChange={(e) => void handleUploadRmaPhoto(e.target.files?.[0])}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={rmaUploading}
+                                  onClick={() => rmaFileRef.current?.click()}
+                                  className="inline-flex h-8 items-center gap-1 rounded border border-[#E4E4E0] bg-[#F7F7F5] px-2.5 text-[11px] font-medium hover:border-[#141413]"
+                                >
+                                  {rmaImageUrl ? <ImagePlus className="h-3.5 w-3.5 text-[#1D4ED8]" /> : <Upload className="h-3.5 w-3.5" />}
+                                  {rmaUploading ? 'Đang tải...' : rmaImageUrl ? 'Đã đính kèm ảnh' : 'Đính kèm ảnh (tùy chọn)'}
+                                </button>
+                                {rmaImageUrl && isSafeImageUrl(rmaImageUrl) && (
+                                  <img
+                                    src={rmaImageUrl}
+                                    alt="Ảnh minh họa đổi trả"
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = 'none';
+                                    }}
+                                    className="h-8 w-8 rounded border border-[#E4E4E0] object-cover"
+                                  />
+                                )}
+                              </div>
+
+                              {rmaError && (
+                                <p className="text-[11px] font-medium text-red-600">{rmaError}</p>
+                              )}
+
+                              <button
+                                type="submit"
+                                disabled={rmaSubmitting}
+                                className="h-9 w-full rounded-lg bg-[#1D4ED8] text-[11px] font-bold text-white hover:bg-[#1E40AF] disabled:opacity-50"
+                              >
+                                {rmaSubmitting ? 'Đang gửi yêu cầu...' : 'Gửi yêu cầu đổi / trả'}
+                              </button>
+                            </form>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenRmaForm(order)}
+                              className="inline-flex items-center gap-1.5 font-semibold text-[#1D4ED8] hover:underline"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                              Đổi size / Trả hàng nhanh ({shopInfo.returnDays} ngày)
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </>
+            ) : matchedDrops.length === 0 ? (
+              <div className="rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] p-4 text-center text-xs text-[#52525B]">
+                Không tìm thấy đơn hàng nào khớp với số điện thoại hoặc mã đơn đã nhập. Vui lòng kiểm tra lại thông tin đặt hàng.
               </div>
-            ) : (
-              <p className="text-center text-xs text-[#5C5C58]">
-                Không tìm thấy đơn hàng khớp với mã và số điện thoại trong tài khoản của bạn.
-              </p>
+            ) : null}
+
+            {matchedDrops.length > 0 && (
+              <div className="space-y-2.5 border-t border-[#E4E4E0] pt-3">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
+                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  Phiếu giữ chỗ Pre-Order Drop ({matchedDrops.length})
+                </p>
+                {matchedDrops.map((dp) => (
+                  <article key={dp.id} className="rounded-xl border border-[#1D4ED8]/25 bg-[#EFF6FF]/60 p-3.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-[#141413]">{dp.reservationCode}</span>
+                      <span className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+                        {dp.status === 'deposit_paid'
+                          ? 'Đã xác nhận cọc'
+                          : dp.status === 'fulfilled'
+                            ? 'Đã giao đợt Drop'
+                            : dp.status === 'cancelled'
+                              ? 'Đã hủy'
+                              : 'Đang giữ suất'}
+                      </span>
+                    </div>
+                    <p className="mt-1 font-semibold text-[#141413]">{dp.dropTitle}</p>
+                    <p className="mt-0.5 text-[#52525B]">
+                      {dp.color} · Size {dp.size} × {dp.quantity} · Đã cọc {formatVND(dp.depositTotal)} · Còn lại {formatVND(dp.remainingTotal)}
+                    </p>
+                  </article>
+                ))}
+              </div>
             )}
           </div>
         )}

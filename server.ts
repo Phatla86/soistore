@@ -7,8 +7,74 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { calculateOrderTotals, evaluateVoucher } from './src/utils/commerce';
-import type { RealtimeEvent, Voucher } from './src/types';
+import {
+  recordAffiliateConversionInDisk,
+  registerStoreExtensions,
+  resolvePersonalVoucherFromDisk,
+  syncAffiliateOrderStatusInDisk,
+} from './serverExtensions';
+import { registerSuite100 } from './serverSuite100';
+import {
+  calculateOrderTotals,
+  computeComboDiscount,
+  computePhoneLookupHash,
+  evaluateVoucher,
+  generateOrderCode,
+  isSafeImageUrl,
+  maskCustomerName,
+  maskPhoneTail,
+  normalizePhoneForLookup,
+  summarizeOrderItems,
+} from './src/utils/commerce';
+import { assessCodRisk } from './src/utils/crm';
+import {
+  parseCassoWebhookPayload,
+  parseSepayWebhookPayload,
+  verifyCassoSecureTokenHeader,
+  verifySepayAuthorizationHeader,
+} from './src/utils/bank2Webhook';
+import {
+  buildPayosCreatePaymentSignature,
+  formatPayosDescription,
+  generatePayosNumericOrderCode,
+  getPayosCredentialsFromEnv,
+  resolvePublicOrigin,
+  verifyPayosWebhookSignature,
+  type PayosCredentials,
+} from './src/utils/payos';
+import {
+  calculateCarrierShippingQuote,
+  generateWaybillCode,
+  normalizeCarrier,
+} from './src/utils/shipping';
+import {
+  sanitizeAttributionField,
+} from './src/utils/attribution';
+import {
+  DEFAULT_SHOP_INFO,
+  buildVietQrImageUrl,
+  mergeShopInfo,
+  normalizeAccountNumber,
+  normalizeBankCode,
+} from './src/utils/shopInfo';
+import type {
+  CustomerNotificationEvent,
+  CustomerNotificationLog,
+  LoyaltyTier,
+  NotificationChannel,
+  Order,
+  OrderAttribution,
+  PublicOrderLookupItem,
+  RealtimeEvent,
+  RestockAlert,
+  ReturnRequest,
+  ShippingCarrier,
+  ShopInfo,
+  SizeOption,
+  UniformPrintPosition,
+  UniformRequest,
+  Voucher,
+} from './src/types';
 
 dotenv.config();
 
@@ -23,6 +89,11 @@ const ADMIN_GATE_SECRET = process.env.ADMIN_GATE_SECRET || PAYMENT_SECRET;
 const BOOTSTRAP_ADMIN_EMAIL = (process.env.BOOTSTRAP_ADMIN_EMAIL || 'phatla1456@gmail.com').trim().toLowerCase();
 const passcodeDir = path.resolve(process.cwd(), 'data');
 const passcodeFilePath = path.resolve(passcodeDir, 'admin-passcode.json');
+const guestOrdersFilePath = path.resolve(passcodeDir, 'guest-orders.json');
+const uniformRequestsFilePath = path.resolve(passcodeDir, 'uniform-requests.json');
+const returnRequestsFilePath = path.resolve(passcodeDir, 'return-requests.json');
+const restockAlertsFilePath = path.resolve(passcodeDir, 'restock-alerts.json');
+const customerNotificationsFilePath = path.resolve(passcodeDir, 'customer-notifications.json');
 const firebaseConfigPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
 
 interface StoredPasscodeRecord {
@@ -44,14 +115,78 @@ const ADMIN_GATE_TTL_MS = 8 * 60 * 60 * 1000;
 const passcodeAttempts = new Map<string, { count: number; lockedUntil: number }>();
 let passcodeRevokedBefore = 0;
 
-function readFirebaseApiKey(): string {
-  try {
-    const raw = fs.readFileSync(firebaseConfigPath, 'utf8');
-    const parsed = JSON.parse(raw) as { apiKey?: string };
-    return typeof parsed.apiKey === 'string' ? parsed.apiKey : '';
-  } catch {
-    return '';
+interface FirebaseClientCfg {
+  apiKey?: string;
+  projectId?: string;
+  firestoreDatabaseId?: string;
+}
+
+function readFirebaseConfig(): FirebaseClientCfg {
+  const candidates = [
+    firebaseConfigPath,
+    path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+  ];
+  for (const cfgPath of candidates) {
+    try {
+      if (!fs.existsSync(cfgPath)) continue;
+      const raw = fs.readFileSync(cfgPath, 'utf8');
+      return JSON.parse(raw) as FirebaseClientCfg;
+    } catch {
+      // try next candidate
+    }
   }
+  return {};
+}
+
+function readFirebaseApiKey(): string {
+  const cfg = readFirebaseConfig();
+  return typeof cfg.apiKey === 'string' ? cfg.apiKey : '';
+}
+
+let cachedShopInfo: { value: ShopInfo; expiresAt: number } | null = null;
+
+function parseFirestoreField(val: Record<string, unknown> | undefined): unknown {
+  if (!val) return undefined;
+  if ('stringValue' in val) return val.stringValue;
+  if ('booleanValue' in val) return val.booleanValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  return undefined;
+}
+
+async function getAuthoritativeShopInfo(): Promise<ShopInfo> {
+  if (cachedShopInfo && cachedShopInfo.expiresAt > Date.now()) {
+    return cachedShopInfo.value;
+  }
+  const cfg = readFirebaseConfig();
+  const projectId = typeof cfg.projectId === 'string' ? cfg.projectId.trim() : '';
+  const dbId = typeof cfg.firestoreDatabaseId === 'string' && cfg.firestoreDatabaseId.trim()
+    ? cfg.firestoreDatabaseId.trim()
+    : 'ai-studio-e96c9445-480e-40aa-a2d9-a490ff3bbde7';
+  if (!projectId) return { ...DEFAULT_SHOP_INFO };
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/settings/shop`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+    if (resp.ok) {
+      const json = (await resp.json()) as { fields?: Record<string, Record<string, unknown>> };
+      if (json.fields) {
+        const raw: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(json.fields)) {
+          raw[k] = parseFirestoreField(v);
+        }
+        const merged = mergeShopInfo(raw as Partial<ShopInfo>);
+        cachedShopInfo = { value: merged, expiresAt: Date.now() + 5000 };
+        return merged;
+      }
+    }
+  } catch {
+    // Graceful fallback to defaults when unreachable or doc missing
+  }
+  const fallback = cachedShopInfo?.value || { ...DEFAULT_SHOP_INFO };
+  cachedShopInfo = { value: fallback, expiresAt: Date.now() + 5000 };
+  return fallback;
 }
 
 function readStoredPasscode(): StoredPasscodeRecord | null {
@@ -175,6 +310,426 @@ async function verifyOwnerFirebaseToken(authHeader: unknown): Promise<{ ok: bool
   }
 }
 
+async function verifyAdminRequest(
+  authHeader: unknown,
+  adminGateHeader: unknown,
+): Promise<{ ok: boolean; email?: string; error?: string }> {
+  const gateConfigured = getPasscodeSource() !== 'none';
+  if (gateConfigured && verifyAdminGateToken(adminGateHeader)) {
+    return { ok: true, email: 'admin-gate' };
+  }
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+    return { ok: false, error: 'Yêu cầu xác thực quản trị viên.' };
+  }
+  const idToken = authHeader.slice(7).trim();
+  const cfg = readFirebaseConfig();
+  const apiKey = typeof cfg.apiKey === 'string' ? cfg.apiKey : '';
+  if (!idToken || !apiKey) {
+    return { ok: false, error: 'Không thể xác minh phiên đăng nhập.' };
+  }
+  try {
+    const resp = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    });
+    if (!resp.ok) return { ok: false, error: 'Phiên đăng nhập không hợp lệ.' };
+    const data = (await resp.json()) as {
+      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+    };
+    const u = data.users?.[0];
+    if (!u?.email || !u.emailVerified || !u.localId) {
+      return { ok: false, error: 'Tài khoản chưa được xác minh.' };
+    }
+    if (u.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL) {
+      return { ok: true, email: u.email.toLowerCase() };
+    }
+    const projectId = typeof cfg.projectId === 'string' ? cfg.projectId.trim() : '';
+    const dbId = typeof cfg.firestoreDatabaseId === 'string' && cfg.firestoreDatabaseId.trim()
+      ? cfg.firestoreDatabaseId.trim()
+      : 'ai-studio-e96c9445-480e-40aa-a2d9-a490ff3bbde7';
+    if (projectId) {
+      const adminUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/admins/${encodeURIComponent(u.localId)}`;
+      const adminResp = await fetch(adminUrl, { headers: { Authorization: `Bearer ${idToken}` } });
+      if (adminResp.ok) {
+        return { ok: true, email: u.email.toLowerCase() };
+      }
+    }
+    return { ok: false, error: 'Tài khoản không có quyền quản trị.' };
+  } catch {
+    return { ok: false, error: 'Lỗi xác thực quyền quản trị.' };
+  }
+}
+
+function isSafeExternalAlertWebhook(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const h = u.hostname.toLowerCase();
+    if (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '0.0.0.0' ||
+      h === '::1' ||
+      h.startsWith('169.254.') ||
+      h.startsWith('10.') ||
+      h.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function dispatchShopAlert(
+  shopInfo: ShopInfo,
+  kind: 'new_order' | 'payment_paid' | 'return_request' | 'daily_digest' | 'cod_risk' | 'low_stock' | 'test',
+  title: string,
+  lines: string[],
+): Promise<{ sentTelegram: boolean; sentWebhook: boolean; reason?: string }> {
+  if (!shopInfo.enableOrderAlerts && kind !== 'test' && kind !== 'daily_digest') {
+    return { sentTelegram: false, sentWebhook: false, reason: 'alerts_disabled' };
+  }
+  if (kind === 'new_order' && !shopInfo.alertOnNewOrder) {
+    return { sentTelegram: false, sentWebhook: false, reason: 'new_order_alert_disabled' };
+  }
+  if (kind === 'payment_paid' && !shopInfo.alertOnPaymentConfirmed) {
+    return { sentTelegram: false, sentWebhook: false, reason: 'payment_alert_disabled' };
+  }
+  if (kind === 'return_request' && !shopInfo.alertOnReturnRequest) {
+    return { sentTelegram: false, sentWebhook: false, reason: 'return_alert_disabled' };
+  }
+
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (shopInfo.telegramChatId || process.env.TELEGRAM_CHAT_ID || '').trim();
+  const webhookUrl = (process.env.SHOP_ALERT_WEBHOOK_URL || '').trim();
+  const textBody = `[${shopInfo.brandName}] ${title}\n${lines.filter(Boolean).join('\n')}`;
+
+  let sentTelegram = false;
+  let sentWebhook = false;
+
+  if (botToken && chatId) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: textBody,
+        }),
+        signal: controller.signal,
+      });
+      if (resp.ok) sentTelegram = true;
+    } catch {
+      // non-blocking telemetry failure
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (webhookUrl && isSafeExternalAlertWebhook(webhookUrl)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: kind,
+          brand: shopInfo.brandName,
+          title,
+          text: textBody,
+          content: textBody,
+          timestamp: new Date().toISOString(),
+        }),
+        signal: controller.signal,
+      });
+      if (resp.ok) sentWebhook = true;
+    } catch {
+      // non-blocking
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    sentTelegram,
+    sentWebhook,
+    ...(!sentTelegram && !sentWebhook
+      ? { reason: !botToken && !webhookUrl ? 'missing_credentials' : 'delivery_failed' }
+      : {}),
+  };
+}
+
+interface StoredGuestOrderRecord {
+  order: Order;
+  phoneHash: string;
+  createdAtMs: number;
+}
+
+function readGuestOrders(): StoredGuestOrderRecord[] {
+  try {
+    if (!fs.existsSync(guestOrdersFilePath)) return [];
+    const raw = fs.readFileSync(guestOrdersFilePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StoredGuestOrderRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeGuestOrders(list: StoredGuestOrderRecord[]): void {
+  fs.mkdirSync(passcodeDir, { recursive: true });
+  fs.writeFileSync(guestOrdersFilePath, JSON.stringify(list.slice(0, 500), null, 2), { mode: 0o600 });
+}
+
+function readJsonList<T>(filePath: string): T[] {
+  try {
+    if (!fs.existsSync(filePath)) return [];
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeJsonList<T>(filePath: string, list: T[], maxItems = 500): void {
+  fs.mkdirSync(passcodeDir, { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(list.slice(0, maxItems), null, 2), { mode: 0o600 });
+}
+
+const guestOrdersStore: StoredGuestOrderRecord[] = readGuestOrders();
+const uniformRequestsStore: UniformRequest[] = readJsonList<UniformRequest>(uniformRequestsFilePath);
+const guestReturnRequestsStore: ReturnRequest[] = readJsonList<ReturnRequest>(returnRequestsFilePath);
+const restockAlertsStore: RestockAlert[] = readJsonList<RestockAlert>(restockAlertsFilePath);
+const customerNotificationsStore: CustomerNotificationLog[] = readJsonList<CustomerNotificationLog>(
+  customerNotificationsFilePath,
+);
+
+async function lookupFirestoreOrderIndexByCode(orderCode: string): Promise<{
+  orderId: string;
+  orderCode: string;
+  userId: string;
+  phoneHash: string;
+  maskedName: string;
+  itemSummary: string;
+  status: string;
+} | null> {
+  const cfg = readFirebaseConfig();
+  const projectId = typeof cfg.projectId === 'string' ? cfg.projectId.trim() : '';
+  const dbId = typeof cfg.firestoreDatabaseId === 'string' && cfg.firestoreDatabaseId.trim()
+    ? cfg.firestoreDatabaseId.trim()
+    : 'ai-studio-e96c9445-480e-40aa-a2d9-a490ff3bbde7';
+  if (!projectId || !orderCode) return null;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/orderCodeIndex/${encodeURIComponent(orderCode)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as { fields?: Record<string, Record<string, unknown>> };
+    if (!json.fields) return null;
+    return {
+      orderId: String(parseFirestoreField(json.fields.orderId) || ''),
+      orderCode: String(parseFirestoreField(json.fields.orderCode) || orderCode),
+      userId: String(parseFirestoreField(json.fields.userId) || ''),
+      phoneHash: String(parseFirestoreField(json.fields.phoneHash) || ''),
+      maskedName: String(parseFirestoreField(json.fields.maskedName) || 'Khách hàng'),
+      itemSummary: String(parseFirestoreField(json.fields.itemSummary) || ''),
+      status: String(parseFirestoreField(json.fields.status) || ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function toZaloPhone(rawPhone: string): string {
+  const norm = normalizePhoneForLookup(rawPhone);
+  if (norm.startsWith('0') && norm.length >= 10) {
+    return `84${norm.slice(1)}`;
+  }
+  return norm;
+}
+
+async function dispatchCustomerNotification(params: {
+  shopInfo: ShopInfo;
+  event: CustomerNotificationEvent;
+  channel?: NotificationChannel;
+  recipientPhone?: string;
+  recipientEmail?: string;
+  recipientName?: string;
+  orderCode?: string;
+  waybillCode?: string;
+  productName?: string;
+  subject: string;
+  message: string;
+}): Promise<CustomerNotificationLog> {
+  const phone = normalizePhoneForLookup(params.recipientPhone || '');
+  const email = (params.recipientEmail || '').trim();
+  const preferredChannel: NotificationChannel =
+    params.channel ||
+    (params.shopInfo.notifyViaEmail && params.shopInfo.notifyViaZaloZns
+      ? 'both'
+      : params.shopInfo.notifyViaZaloZns
+        ? 'zalo_zns'
+        : 'email');
+
+  let sentLive = false;
+
+  // 1. Live Zalo ZNS (if token & phone exist and channel enables it)
+  const znsToken = (process.env.ZALO_ZNS_ACCESS_TOKEN || '').trim();
+  const znsTemplateId =
+    params.event === 'back_in_stock'
+      ? (process.env.ZALO_ZNS_TEMPLATE_RESTOCK_ID || process.env.ZALO_ZNS_TEMPLATE_ORDER_ID || '').trim()
+      : (process.env.ZALO_ZNS_TEMPLATE_ORDER_ID || '').trim();
+
+  if (
+    znsToken &&
+    znsTemplateId &&
+    phone.length >= 9 &&
+    (preferredChannel === 'zalo_zns' || preferredChannel === 'both') &&
+    params.shopInfo.notifyViaZaloZns
+  ) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch('https://business.openapi.zing.vn/message/template', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          access_token: znsToken,
+        },
+        body: JSON.stringify({
+          phone: toZaloPhone(phone),
+          template_id: znsTemplateId,
+          template_data: {
+            customer_name: params.recipientName || 'Quý khách',
+            order_code: params.orderCode || '',
+            waybill_code: params.waybillCode || '',
+            product_name: params.productName || '',
+            message: params.message.slice(0, 200),
+          },
+          tracking_id: `${params.event}_${Date.now()}`,
+        }),
+        signal: controller.signal,
+      });
+      if (resp.ok) sentLive = true;
+    } catch {
+      // non-blocking
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // 2. Live Transactional Email via Resend API (if key & valid email)
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const fromEmail = (process.env.NOTIFY_FROM_EMAIL || params.shopInfo.email || 'no-reply@soistudio.vn').trim();
+  if (
+    resendKey &&
+    email &&
+    email !== 'guest@soistudio.vn' &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
+    (preferredChannel === 'email' || preferredChannel === 'both') &&
+    params.shopInfo.notifyViaEmail
+  ) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${resendKey}`,
+        },
+        body: JSON.stringify({
+          from: `${params.shopInfo.brandName} <${fromEmail}>`,
+          to: [email],
+          subject: params.subject,
+          text: `${params.message}\n\n${params.shopInfo.brandName} · Hotline: ${params.shopInfo.hotline}`,
+        }),
+        signal: controller.signal,
+      });
+      if (resp.ok) sentLive = true;
+    } catch {
+      // non-blocking
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // 3. Optional Custom Customer Notify Webhook
+  const notifyWebhook = (process.env.CUSTOMER_NOTIFY_WEBHOOK_URL || '').trim();
+  if (notifyWebhook && isSafeExternalAlertWebhook(notifyWebhook)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch(notifyWebhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: params.event,
+          channel: preferredChannel,
+          recipientPhone: phone,
+          recipientEmail: email,
+          recipientName: params.recipientName || 'Khách hàng',
+          orderCode: params.orderCode || '',
+          waybillCode: params.waybillCode || '',
+          productName: params.productName || '',
+          subject: params.subject,
+          message: params.message,
+        }),
+        signal: controller.signal,
+      });
+      if (resp.ok) sentLive = true;
+    } catch {
+      // non-blocking
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const entry: CustomerNotificationLog = {
+    id: `cnot-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    event: params.event,
+    channel: preferredChannel,
+    recipientPhone: phone || params.recipientPhone || '',
+    recipientEmail: email,
+    recipientName: (params.recipientName || 'Khách hàng').slice(0, 80),
+    ...(params.orderCode ? { orderCode: params.orderCode } : {}),
+    ...(params.waybillCode ? { waybillCode: params.waybillCode } : {}),
+    ...(params.productName ? { productName: params.productName } : {}),
+    subject: params.subject.slice(0, 140),
+    message: params.message.slice(0, 500),
+    deliveryMode: sentLive ? 'live' : 'recorded',
+    status: sentLive ? 'sent' : 'recorded',
+    createdAt: new Date().toISOString(),
+  };
+
+  customerNotificationsStore.unshift(entry);
+  writeJsonList(customerNotificationsFilePath, customerNotificationsStore, 400);
+  return entry;
+}
+
+function getBank2AutoConfig(): {
+  sepayConfigured: boolean;
+  cassoConfigured: boolean;
+  provider: 'sepay' | 'casso' | null;
+} {
+  const sepayConfigured = Boolean((process.env.SEPAY_WEBHOOK_TOKEN || '').trim());
+  const cassoConfigured = Boolean((process.env.CASSO_WEBHOOK_TOKEN || '').trim());
+  return {
+    sepayConfigured,
+    cassoConfigured,
+    provider: sepayConfigured ? 'sepay' : cassoConfigured ? 'casso' : null,
+  };
+}
+
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
@@ -185,9 +740,90 @@ interface SessionPayload {
   subtotal: number;
   discount: number;
   shippingFee: number;
+  giftFee?: number;
   total: number;
-  paymentMethod: 'vietqr' | 'card';
+  paymentMethod: 'vietqr' | 'bank2' | 'card';
   expiresAt: number;
+}
+
+interface ServerPaymentRecord {
+  paymentRef: string;
+  orderCode: string;
+  payosOrderCode?: number;
+  paymentMethod: 'vietqr' | 'bank2' | 'card';
+  provider: 'payos' | 'sepay' | 'casso' | 'manual';
+  expectedAmount: number;
+  status: 'pending' | 'paid' | 'cancelled' | 'expired';
+  paidAmount?: number;
+  paidAt?: string;
+  transactionRef?: string;
+  checkoutUrl?: string | null;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+const paymentRecords = new Map<string, ServerPaymentRecord>();
+const payosOrderIndex = new Map<number, string>();
+
+function pruneExpiredPayments() {
+  if (paymentRecords.size <= 500) return;
+  const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+  for (const [ref, rec] of paymentRecords.entries()) {
+    if (rec.createdAtMs < cutoff) {
+      paymentRecords.delete(ref);
+      if (rec.payosOrderCode) payosOrderIndex.delete(rec.payosOrderCode);
+    }
+  }
+}
+
+async function queryPayosPaymentRequestStatus(
+  payosOrderCode: number,
+  creds: PayosCredentials,
+): Promise<{
+  ok: boolean;
+  status?: string;
+  amount?: number;
+  amountPaid?: number;
+  reference?: string;
+}> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6500);
+  try {
+    const resp = await fetch(`https://api-merchant.payos.vn/v2/payment-requests/${encodeURIComponent(String(payosOrderCode))}`, {
+      method: 'GET',
+      headers: {
+        'x-client-id': creds.clientId,
+        'x-api-key': creds.apiKey,
+      },
+      signal: controller.signal,
+    });
+    const json = (await resp.json().catch(() => ({}))) as {
+      code?: string;
+      data?: {
+        status?: string;
+        amount?: number;
+        amountPaid?: number;
+        transactions?: Array<{ reference?: string }>;
+      };
+    };
+    if (!resp.ok || json.code !== '00' || !json.data) {
+      return { ok: false };
+    }
+    const txRef = Array.isArray(json.data.transactions) && json.data.transactions[0]?.reference
+      ? String(json.data.transactions[0].reference)
+      : String(payosOrderCode);
+    return {
+      ok: true,
+      status: typeof json.data.status === 'string' ? json.data.status.toUpperCase() : 'PENDING',
+      amount: typeof json.data.amount === 'number' ? json.data.amount : undefined,
+      amountPaid: typeof json.data.amountPaid === 'number' ? json.data.amountPaid : undefined,
+      reference: txRef,
+    };
+  } catch {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function signPaymentSession(payload: SessionPayload): string {
@@ -261,7 +897,12 @@ async function startServer() {
   fs.mkdirSync(uploadsDir, { recursive: true });
   const app = express();
   app.use('/uploads', express.static(uploadsDir, { fallthrough: true, maxAge: '7d' }));
+  app.use('/uploads', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(404).end();
+  });
   app.use('/api/uploads', express.json({ limit: '6mb' }));
+  app.use('/api/ai/visual-search', express.json({ limit: '6mb' }));
   app.use(express.json({ limit: '256kb' }));
 
   const server = http.createServer(app);
@@ -384,10 +1025,14 @@ async function startServer() {
           const senderName = typeof msg.payload.senderName === 'string'
             ? msg.payload.senderName.trim().slice(0, 60) || (senderRole === 'admin' ? 'CSKH SỢI' : 'Khách hàng')
             : senderRole === 'admin' ? 'CSKH SỢI' : 'Khách hàng';
+          const rawId = typeof msg.payload.id === 'string' ? msg.payload.id.trim() : '';
+          const safeId = /^[a-zA-Z0-9_-]{6,64}$/.test(rawId)
+            ? rawId
+            : `msg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
           if (!/^[a-zA-Z0-9_-]{3,80}$/.test(rawRoom) || !text) return;
 
           const entry: ServerChatMsg = {
-            id: `msg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+            id: safeId,
             roomId: rawRoom,
             senderRole,
             senderName,
@@ -395,16 +1040,18 @@ async function startServer() {
             timestamp: Date.now(),
           };
           const list = chatRooms.get(rawRoom) || [];
-          list.push(entry);
-          if (list.length > 80) list.splice(0, list.length - 80);
-          chatRooms.set(rawRoom, list);
+          if (!list.some((m) => m.id === entry.id)) {
+            list.push(entry);
+            if (list.length > 80) list.splice(0, list.length - 80);
+            chatRooms.set(rawRoom, list);
 
-          emitToRoomAndAdmins(rawRoom, {
-            type: 'chat:message',
-            payload: { message: entry },
-            timestamp: Date.now(),
-          });
-          emitThreadsToAdmins();
+            emitToRoomAndAdmins(rawRoom, {
+              type: 'chat:message',
+              payload: { message: entry },
+              timestamp: Date.now(),
+            });
+            emitThreadsToAdmins();
+          }
           return;
         }
 
@@ -415,8 +1062,12 @@ async function startServer() {
           'review:created',
           'voucher:updated',
           'flashsale:updated',
+          'shop:updated',
         ]);
         if (allowed.has(msg.type)) {
+          if (msg.type === 'shop:updated') {
+            cachedShopInfo = null;
+          }
           broadcast({
             type: msg.type,
             payload: msg.payload,
@@ -515,6 +1166,56 @@ async function startServer() {
     res.json({ ok: true, gateToken: token, expiresAt });
   });
 
+  app.get('/api/media/config', (_req, res) => {
+    const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim().replace(/^["']|["']$/g, '');
+    const uploadPreset = (process.env.CLOUDINARY_UPLOAD_PRESET || '').trim().replace(/^["']|["']$/g, '');
+    const validCloudName = /^[a-zA-Z0-9_-]{2,80}$/.test(cloudName);
+    const cloudinaryEnabled = Boolean(validCloudName && uploadPreset.length > 0);
+    res.json({
+      cloudinaryEnabled,
+      cloudName: cloudinaryEnabled ? cloudName : null,
+      uploadPreset: cloudinaryEnabled ? uploadPreset : null,
+    });
+  });
+
+  app.get('/api/media/drive-proxy', async (req, res) => {
+    const fileId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+    if (!/^[a-zA-Z0-9_-]{10,120}$/.test(fileId)) {
+      res.status(400).json({ error: 'Mã ảnh Google Drive không hợp lệ.' });
+      return;
+    }
+    const candidates = [
+      `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w1600`,
+      `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1600`,
+    ];
+    for (const targetUrl of candidates) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        const upstream = await fetch(targetUrl, {
+          signal: controller.signal,
+          redirect: 'follow',
+          headers: { Accept: 'image/*' },
+        });
+        const contentType = upstream.headers.get('content-type') || '';
+        if (upstream.ok && contentType.toLowerCase().startsWith('image/')) {
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          if (buf.length > 0 && buf.length <= 10 * 1024 * 1024) {
+            res.setHeader('Content-Type', contentType);
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            res.send(buf);
+            return;
+          }
+        }
+      } catch {
+        // try next candidate
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    res.status(404).json({ error: 'Không thể tải ảnh từ Google Drive.' });
+  });
+
   app.post('/api/uploads', (req, res) => {
     const body = req.body as { dataUrl?: unknown };
     if (typeof body.dataUrl !== 'string') {
@@ -558,12 +1259,236 @@ async function startServer() {
     res.status(201).json({ url: `/uploads/${filename}`, size: buffer.length });
   });
 
-  app.post('/api/payments/create-session', (req, res) => {
+  app.get('/api/payments/payos-config', (req, res) => {
+    const configured = Boolean(getPayosCredentialsFromEnv());
+    const bank2Auto = getBank2AutoConfig();
+    const telegramConfigured = Boolean((process.env.TELEGRAM_BOT_TOKEN || '').trim());
+    const customWebhookConfigured = Boolean((process.env.SHOP_ALERT_WEBHOOK_URL || '').trim());
+    const ghnConfigured = Boolean((process.env.GHN_API_TOKEN || '').trim());
+    const ghtkConfigured = Boolean((process.env.GHTK_API_TOKEN || '').trim());
+    const zaloZnsConfigured = Boolean((process.env.ZALO_ZNS_ACCESS_TOKEN || '').trim());
+    const emailNotifyConfigured = Boolean((process.env.RESEND_API_KEY || '').trim());
+    const customerWebhookConfigured = Boolean((process.env.CUSTOMER_NOTIFY_WEBHOOK_URL || '').trim());
+    const origin = resolvePublicOrigin(
+      process.env.APP_URL,
+      req.headers.host,
+      req.headers['x-forwarded-proto'],
+    );
+    res.json({
+      configured,
+      webhookPath: '/api/payments/payos-webhook',
+      webhookUrl: `${origin}/api/payments/payos-webhook`,
+      sepayConfigured: bank2Auto.sepayConfigured,
+      cassoConfigured: bank2Auto.cassoConfigured,
+      sepayWebhookUrl: `${origin}/api/payments/sepay-webhook`,
+      cassoWebhookUrl: `${origin}/api/payments/casso-webhook`,
+      telegramConfigured,
+      customWebhookConfigured,
+      ghnConfigured,
+      ghtkConfigured,
+      zaloZnsConfigured,
+      emailConfigured: emailNotifyConfigured,
+      emailNotifyConfigured,
+      customerWebhookConfigured,
+    });
+  });
+
+  app.post('/api/shipping/quote', async (req, res) => {
+    const body = req.body as {
+      subtotal?: unknown;
+      carrier?: unknown;
+      province?: unknown;
+      voucher?: Voucher | null;
+    };
+    const subtotal = Math.max(0, Number(body.subtotal || 0));
+    const shopInfo = await getAuthoritativeShopInfo();
+    const quote = calculateCarrierShippingQuote({
+      subtotal,
+      carrier: normalizeCarrier(body.carrier || shopInfo.defaultCarrier),
+      province: typeof body.province === 'string' ? body.province : 'HCM',
+      baseShippingFee: shopInfo.shippingFee,
+      freeShipThreshold: shopInfo.freeShipThreshold,
+      voucher: body.voucher || null,
+    });
+    res.json(quote);
+  });
+
+  app.post('/api/shipping/create-waybill', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền tạo vận đơn.' });
+      return;
+    }
+    const body = req.body as {
+      orderId?: unknown;
+      orderCode?: unknown;
+      carrier?: unknown;
+      province?: unknown;
+      customerName?: unknown;
+      customerPhone?: unknown;
+      customerEmail?: unknown;
+      shippingAddress?: unknown;
+      codAmount?: unknown;
+    };
+    const orderCode = typeof body.orderCode === 'string' ? body.orderCode.trim().slice(0, 32) : generateOrderCode();
+    const carrier = normalizeCarrier(body.carrier);
+    const waybillCode = generateWaybillCode(carrier, orderCode);
+
+    let guestEmail = '';
+    let guestPhone = '';
+    let guestName = '';
+    if (typeof body.orderId === 'string') {
+      const idx = guestOrdersStore.findIndex((g) => g.order.id === body.orderId);
+      if (idx !== -1) {
+        guestOrdersStore[idx].order.shippingCarrier = carrier;
+        guestOrdersStore[idx].order.waybillCode = waybillCode;
+        guestOrdersStore[idx].order.status = guestOrdersStore[idx].order.status === 'pending' ? 'confirmed' : guestOrdersStore[idx].order.status;
+        guestOrdersStore[idx].order.trackingNote = `Đã lên vận đơn ${carrier.toUpperCase()}: ${waybillCode}`;
+        guestOrdersStore[idx].order.updatedAt = new Date().toISOString();
+        guestEmail = guestOrdersStore[idx].order.customerEmail || '';
+        guestPhone = guestOrdersStore[idx].order.customerPhone || '';
+        guestName = guestOrdersStore[idx].order.customerName || '';
+        writeGuestOrders(guestOrdersStore);
+        broadcast({ type: 'order:status_changed', payload: { orderCode, status: guestOrdersStore[idx].order.status }, timestamp: Date.now() });
+      }
+    }
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    if (shopInfo.enableAutoCustomerNotify) {
+      const recipientPhone = typeof body.customerPhone === 'string' && body.customerPhone.trim()
+        ? body.customerPhone.trim().slice(0, 20)
+        : guestPhone;
+      const recipientEmail = typeof body.customerEmail === 'string' && body.customerEmail.trim()
+        ? body.customerEmail.trim().slice(0, 160)
+        : guestEmail;
+      const recipientName = typeof body.customerName === 'string' && body.customerName.trim()
+        ? body.customerName.trim().slice(0, 80)
+        : guestName || 'Quý khách';
+      if (recipientPhone || (recipientEmail && recipientEmail !== 'guest@soistudio.vn')) {
+        void dispatchCustomerNotification({
+          shopInfo,
+          event: 'shipping_waybill',
+          recipientPhone,
+          recipientEmail,
+          recipientName,
+          orderCode,
+          waybillCode,
+          subject: `[${shopInfo.brandName}] Đơn ${orderCode} đã lên vận đơn ${waybillCode}`,
+          message: `Đơn ${orderCode} của ${recipientName} đã bàn giao ${carrier.toUpperCase()} với mã vận đơn ${waybillCode}.`,
+        });
+      }
+    }
+
+    res.json({
+      ok: true,
+      carrier,
+      waybillCode,
+      mode: carrier === 'ghn' && process.env.GHN_API_TOKEN ? 'live_ready' : 'integrated_tariff',
+    });
+  });
+
+  app.post('/api/notifications/order', async (req, res) => {
+    const body = req.body as {
+      kind?: unknown;
+      orderCode?: unknown;
+      customerName?: unknown;
+      customerPhone?: unknown;
+      total?: unknown;
+      paymentMethod?: unknown;
+      carrier?: unknown;
+      attributionLabel?: unknown;
+      reason?: unknown;
+    };
+    const shopInfo = await getAuthoritativeShopInfo();
+    const kind =
+      body.kind === 'payment_paid'
+        ? 'payment_paid'
+        : body.kind === 'return_request'
+          ? 'return_request'
+          : 'new_order';
+    const orderCode = typeof body.orderCode === 'string' ? body.orderCode.slice(0, 32) : '';
+    const customerName = typeof body.customerName === 'string' ? body.customerName.slice(0, 80) : 'Khách hàng';
+    const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.slice(0, 20) : '';
+    const total = Number(body.total || 0);
+    const title =
+      kind === 'return_request'
+        ? `Yêu cầu đổi/trả mới: ${orderCode}`
+        : kind === 'payment_paid'
+          ? `Đã nhận chuyển khoản: ${orderCode}`
+          : `Đơn hàng mới: ${orderCode}`;
+    const lines = [
+      `Khách: ${customerName} (${customerPhone})`,
+      total > 0 ? `Giá trị: ${Math.round(total).toLocaleString('vi-VN')}đ` : '',
+      typeof body.paymentMethod === 'string' ? `Thanh toán: ${body.paymentMethod.toUpperCase()}` : '',
+      typeof body.carrier === 'string' && body.carrier ? `Vận chuyển: ${body.carrier.toUpperCase()}` : '',
+      typeof body.attributionLabel === 'string' && body.attributionLabel ? `Nguồn: ${body.attributionLabel}` : '',
+      typeof body.reason === 'string' && body.reason ? `Lý do: ${body.reason.slice(0, 160)}` : '',
+    ];
+    const result = await dispatchShopAlert(shopInfo, kind, title, lines);
+    res.json({ ok: true, ...result });
+  });
+
+  app.post('/api/notifications/test', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Chỉ quản trị viên mới được phép gửi tin nhắn thử.' });
+      return;
+    }
+    const body = req.body as { telegramChatId?: unknown };
+    const shopInfo = await getAuthoritativeShopInfo();
+    const overrideInfo: ShopInfo = {
+      ...shopInfo,
+      ...(typeof body.telegramChatId === 'string' ? { telegramChatId: body.telegramChatId.trim().slice(0, 64) } : {}),
+    };
+    const result = await dispatchShopAlert(
+      overrideInfo,
+      'test',
+      'Kiểm tra kết nối thông báo đơn hàng thành công',
+      [`Gửi bởi: ${adminCheck.email}`, `Thời gian: ${new Date().toLocaleString('vi-VN')}`],
+    );
+    res.json({ ok: true, ...result });
+  });
+
+  app.post('/api/notifications/daily-digest', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Chỉ quản trị viên mới được phép gửi báo cáo.' });
+      return;
+    }
+    const body = req.body as { title?: unknown; lines?: unknown; kind?: unknown };
+    const shopInfo = await getAuthoritativeShopInfo();
+    const kind =
+      body.kind === 'cod_risk'
+        ? 'cod_risk'
+        : body.kind === 'low_stock'
+          ? 'low_stock'
+          : 'daily_digest';
+    const title =
+      typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 140)
+        : `Báo cáo nhanh ngày ${new Date().toLocaleDateString('vi-VN')}`;
+    const lines = Array.isArray(body.lines)
+      ? body.lines
+          .filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
+          .slice(0, 20)
+          .map((l) => l.trim().slice(0, 220))
+      : [];
+    const result = await dispatchShopAlert(shopInfo, kind, title, lines);
+    res.json({ ok: true, ...result });
+  });
+
+  app.post('/api/payments/create-session', async (req, res) => {
     const body = req.body as {
       items?: Array<{ price?: unknown; quantity?: unknown }>;
       voucher?: Voucher | null;
       paymentMethod?: unknown;
       orderCode?: unknown;
+      shippingCarrier?: unknown;
+      shippingProvince?: unknown;
+      giftWrap?: unknown;
+      memberTier?: unknown;
+      memberDiscountPct?: unknown;
+      memberFreeship?: unknown;
     };
 
     if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 20) {
@@ -576,21 +1501,82 @@ async function startServer() {
         price: Number(item.price),
         quantity: Number(item.quantity),
       }))
-      .filter((item) => Number.isFinite(item.price) && item.price >= 1000 && Number.isFinite(item.quantity) && item.quantity >= 1 && item.quantity <= 20);
+      .filter((item) => Number.isFinite(item.price) && item.price >= 1000 && Number.isFinite(item.quantity) && item.quantity >= 1 && item.quantity <= 200);
 
     if (sanitizedItems.length === 0) {
       res.status(400).json({ error: 'Dữ liệu sản phẩm thanh toán không hợp lệ.' });
       return;
     }
 
-    const paymentMethod = body.paymentMethod === 'card' ? 'card' : 'vietqr';
-    let validVoucher: Voucher | null = null;
-    if (body.voucher && typeof body.voucher === 'object' && typeof body.voucher.code === 'string') {
-      const check = evaluateVoucher(body.voucher, sanitizedItems.reduce((s, i) => s + i.price * i.quantity, 0));
-      if (check.valid) validVoucher = body.voucher;
+    const shopInfo = await getAuthoritativeShopInfo();
+    const paymentMethod =
+      body.paymentMethod === 'card'
+        ? 'card'
+        : body.paymentMethod === 'bank2'
+          ? 'bank2'
+          : 'vietqr';
+    if (paymentMethod === 'vietqr' && !shopInfo.enableVietQR) {
+      res.status(400).json({ error: 'Phương thức chuyển khoản VietQR hiện đang tạm tắt.' });
+      return;
+    }
+    if (paymentMethod === 'bank2' && !shopInfo.enableSecondaryBank) {
+      res.status(400).json({ error: 'Cổng chuyển khoản tài khoản ngân hàng 2 hiện đang tạm tắt.' });
+      return;
+    }
+    if (paymentMethod === 'card' && !shopInfo.enableCard) {
+      res.status(400).json({ error: 'Phương thức thanh toán thẻ Online hiện đang tạm tắt.' });
+      return;
     }
 
-    const totals = calculateOrderTotals(sanitizedItems, validVoucher);
+    const rawSubtotal = sanitizedItems.reduce((s, i) => s + i.price * i.quantity, 0);
+    let validVoucher: Voucher | null = null;
+    if (body.voucher && typeof body.voucher === 'object' && typeof body.voucher.code === 'string') {
+      const diskPersonal = resolvePersonalVoucherFromDisk(passcodeDir, body.voucher.code);
+      const candidateVoucher = diskPersonal || body.voucher;
+      const check = evaluateVoucher(candidateVoucher, rawSubtotal, Date.now(), shopInfo.shippingFee);
+      if (check.valid) validVoucher = candidateVoucher;
+    }
+
+    let shippingFeeOverride: number | undefined;
+    if (shopInfo.enableCarrierShipping) {
+      const quote = calculateCarrierShippingQuote({
+        subtotal: rawSubtotal,
+        carrier: normalizeCarrier(body.shippingCarrier || shopInfo.defaultCarrier),
+        province: typeof body.shippingProvince === 'string' ? body.shippingProvince : 'HCM',
+        baseShippingFee: shopInfo.shippingFee,
+        freeShipThreshold: shopInfo.freeShipThreshold,
+        voucher: validVoucher,
+      });
+      shippingFeeOverride = quote.rawFee;
+    }
+
+    const memberTierRaw = typeof body.memberTier === 'string' ? body.memberTier : undefined;
+    const memberTier: LoyaltyTier | undefined =
+      memberTierRaw === 'Bạc' || memberTierRaw === 'Vàng' || memberTierRaw === 'Kim cương' || memberTierRaw === 'Thành viên'
+        ? memberTierRaw
+        : undefined;
+    const memberDiscountPct =
+      typeof body.memberDiscountPct === 'number' && Number.isFinite(body.memberDiscountPct)
+        ? Math.min(8, Math.max(0, body.memberDiscountPct))
+        : 0;
+    const memberFreeship = body.memberFreeship === true;
+
+    const pricing = {
+      shippingFee: shopInfo.shippingFee,
+      ...(shippingFeeOverride !== undefined ? { shippingFeeOverride } : {}),
+      freeShipThreshold: shopInfo.freeShipThreshold,
+      combo2DiscountPct: shopInfo.combo2DiscountPct,
+      combo3DiscountPct: shopInfo.combo3DiscountPct,
+      wholesale5DiscountPct: shopInfo.wholesale5DiscountPct,
+      wholesale10DiscountPct: shopInfo.wholesale10DiscountPct,
+      wholesale20DiscountPct: shopInfo.wholesale20DiscountPct,
+      ...(memberTier ? { memberTier } : {}),
+      memberDiscountPct,
+      memberFreeship,
+      giftWrap: body.giftWrap === true,
+    };
+
+    const totals = calculateOrderTotals(sanitizedItems, validVoucher, Date.now(), pricing);
     const paymentRef = generatePaymentRef();
     const expiresAtMs = Date.now() + 15 * 60 * 1000;
     const orderCode = typeof body.orderCode === 'string' && /^[A-Z0-9-]+$/.test(body.orderCode)
@@ -602,34 +1588,425 @@ async function startServer() {
       subtotal: totals.subtotal,
       discount: totals.discount,
       shippingFee: totals.shippingFee,
+      giftFee: totals.giftFee,
       total: totals.total,
       paymentMethod,
       expiresAt: expiresAtMs,
     });
 
-    const transferContent = `SOI ${orderCode}`;
-    const qrPayload = `VIETQR|VCB|1042888999|SOI STUDIO|${totals.total}|${transferContent}`;
+    pruneExpiredPayments();
+    const payosCreds = getPayosCredentialsFromEnv();
+
+    if (payosCreds && paymentMethod !== 'bank2') {
+      const payosOrderCode = generatePayosNumericOrderCode();
+      const description = formatPayosDescription(orderCode, shopInfo.transferPrefix || 'SOI');
+      const origin = resolvePublicOrigin(
+        process.env.APP_URL,
+        req.headers.host,
+        req.headers['x-forwarded-proto'],
+      );
+      const returnUrl = `${origin}/?payosStatus=paid&orderCode=${encodeURIComponent(orderCode)}`;
+      const cancelUrl = `${origin}/?payosStatus=cancelled&orderCode=${encodeURIComponent(orderCode)}`;
+      const amountVnd = Math.max(1000, Math.round(totals.total));
+      const signature = buildPayosCreatePaymentSignature(
+        {
+          orderCode: payosOrderCode,
+          amount: amountVnd,
+          description,
+          cancelUrl,
+          returnUrl,
+        },
+        payosCreds.checksumKey,
+      );
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      try {
+        const payosResp = await fetch('https://api-merchant.payos.vn/v2/payment-requests', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-client-id': payosCreds.clientId,
+            'x-api-key': payosCreds.apiKey,
+          },
+          body: JSON.stringify({
+            orderCode: payosOrderCode,
+            amount: amountVnd,
+            description,
+            cancelUrl,
+            returnUrl,
+            expiredAt: Math.floor(expiresAtMs / 1000),
+            signature,
+          }),
+          signal: controller.signal,
+        });
+        const payosJson = (await payosResp.json().catch(() => ({}))) as {
+          code?: string;
+          desc?: string;
+          data?: {
+            bin?: string;
+            accountNumber?: string;
+            accountName?: string;
+            amount?: number;
+            description?: string;
+            orderCode?: number;
+            paymentLinkId?: string;
+            checkoutUrl?: string;
+            qrCode?: string;
+          };
+        };
+
+        if (!payosResp.ok || payosJson.code !== '00' || !payosJson.data?.qrCode) {
+          res.status(502).json({
+            error: `Không thể tạo mã thanh toán PayOS (${payosJson.desc || payosJson.code || payosResp.status}). Vui lòng kiểm tra khóa PayOS trong Settings > Secrets.`,
+          });
+          return;
+        }
+
+        paymentRecords.set(paymentRef, {
+          paymentRef,
+          orderCode,
+          payosOrderCode,
+          paymentMethod,
+          provider: 'payos',
+          expectedAmount: amountVnd,
+          status: 'pending',
+          checkoutUrl: payosJson.data.checkoutUrl || null,
+          createdAtMs: Date.now(),
+          expiresAtMs,
+        });
+        payosOrderIndex.set(payosOrderCode, paymentRef);
+
+        res.json({
+          paymentRef,
+          sessionToken,
+          provider: 'payos',
+          payosConfigured: true,
+          payosOrderCode,
+          checkoutUrl: payosJson.data.checkoutUrl || null,
+          subtotal: totals.subtotal,
+          comboDiscount: totals.comboDiscount,
+          wholesaleDiscount: totals.wholesaleDiscount,
+          discount: totals.discount,
+          shippingFee: totals.shippingFee,
+          giftFee: totals.giftFee,
+          total: amountVnd,
+          qrPayload: payosJson.data.qrCode,
+          vietQrImageUrl: null,
+          paymentNote:
+            'Quét mã QR bằng app ngân hàng để thanh toán. Hệ thống tự động đối soát qua PayOS và xác nhận đơn ngay sau vài giây — bạn không cần bấm xác nhận tay.',
+          bankInfo: {
+            bankName: shopInfo.bankName || `Ngân hàng liên kết PayOS (${payosJson.data.bin || 'VietQR'})`,
+            bankCode: payosJson.data.bin || shopInfo.bankCode,
+            accountNumber: payosJson.data.accountNumber || shopInfo.accountNumber,
+            accountName: payosJson.data.accountName || shopInfo.accountName,
+            transferContent: payosJson.data.description || description,
+          },
+          expiresAt: new Date(expiresAtMs).toISOString(),
+        });
+        return;
+      } catch {
+        res.status(502).json({
+          error: 'Kết nối tới cổng thanh toán PayOS bị gián đoạn. Vui lòng thử lại sau vài giây.',
+        });
+        return;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const isBank2 = paymentMethod === 'bank2';
+    const prefix = isBank2 ? shopInfo.secondaryTransferPrefix || 'SOI2' : shopInfo.transferPrefix || 'SOI';
+    const transferContent = `${prefix} ${orderCode}`;
+    const bankCodeClean = isBank2
+      ? normalizeBankCode(shopInfo.secondaryBankCode) || 'MB'
+      : normalizeBankCode(shopInfo.bankCode) || 'VCB';
+    const accClean = isBank2
+      ? normalizeAccountNumber(shopInfo.secondaryAccountNumber) || '88886868999'
+      : normalizeAccountNumber(shopInfo.accountNumber) || '1042888999';
+    const rawAccountNumber = isBank2 ? shopInfo.secondaryAccountNumber : shopInfo.accountNumber;
+    const rawAccountName = isBank2 ? shopInfo.secondaryAccountName : shopInfo.accountName;
+    const rawBankName = isBank2 ? shopInfo.secondaryBankName : shopInfo.bankName;
+    const useLiveQr = isBank2
+      ? shopInfo.secondaryUseLiveVietQR
+      : shopInfo.useLiveVietQR && paymentMethod === 'vietqr';
+    const noteText = isBank2
+      ? shopInfo.secondaryPaymentNote || shopInfo.paymentNote
+      : shopInfo.paymentNote;
+
+    const qrPayload = `VIETQR|${bankCodeClean}|${accClean}|${shopInfo.brandName.toUpperCase()}|${totals.total}|${transferContent}`;
+    const vietQrImageUrl = useLiveQr
+      ? buildVietQrImageUrl({
+          bankCode: bankCodeClean,
+          accountNumber: rawAccountNumber,
+          accountName: rawAccountName,
+          amount: totals.total,
+          transferContent,
+        })
+      : null;
+
+    const bank2Auto = isBank2 ? getBank2AutoConfig() : { sepayConfigured: false, cassoConfigured: false, provider: null };
+    const sessionProvider: ServerPaymentRecord['provider'] =
+      isBank2 && bank2Auto.provider ? bank2Auto.provider : 'manual';
+
+    paymentRecords.set(paymentRef, {
+      paymentRef,
+      orderCode,
+      paymentMethod,
+      provider: sessionProvider,
+      expectedAmount: totals.total,
+      status: 'pending',
+      createdAtMs: Date.now(),
+      expiresAtMs,
+    });
 
     res.json({
       paymentRef,
       sessionToken,
+      provider: sessionProvider,
+      payosConfigured: Boolean(payosCreds),
+      bank2AutoConfigured: Boolean(bank2Auto.provider),
+      checkoutUrl: null,
       subtotal: totals.subtotal,
       comboDiscount: totals.comboDiscount,
+      wholesaleDiscount: totals.wholesaleDiscount,
       discount: totals.discount,
       shippingFee: totals.shippingFee,
       total: totals.total,
       qrPayload,
+      vietQrImageUrl,
+      paymentNote:
+        sessionProvider === 'sepay' || sessionProvider === 'casso'
+          ? `Quét mã QR Ngân hàng 2. Hệ thống tự động đối soát qua ${sessionProvider.toUpperCase()} ngay khi tiền về.`
+          : noteText,
       bankInfo: {
-        bankName: 'Vietcombank (VCB)',
-        accountNumber: '1042 888 999',
-        accountName: 'CONG TY TNHH SOI STUDIO',
+        bankName: rawBankName,
+        bankCode: bankCodeClean,
+        accountNumber: rawAccountNumber,
+        accountName: rawAccountName,
         transferContent,
       },
       expiresAt: new Date(expiresAtMs).toISOString(),
     });
   });
 
-  app.post('/api/payments/confirm', (req, res) => {
+  app.post('/api/payments/payos-webhook', async (req, res) => {
+    const payosCreds = getPayosCredentialsFromEnv();
+    if (!payosCreds) {
+      res.status(503).json({ error: -1, message: 'PayOS chưa được cấu hình trên máy chủ.', data: null });
+      return;
+    }
+
+    const verification = verifyPayosWebhookSignature(req.body, payosCreds.checksumKey);
+    if (!verification.valid || !verification.data) {
+      res.status(400).json({ error: -1, message: 'Chữ ký PayOS Webhook không hợp lệ.', data: null });
+      return;
+    }
+
+    const body = req.body as { code?: string; success?: boolean };
+    const orderCodeNum = Number(verification.data.orderCode);
+    const amountNum = Number(verification.data.amount);
+    const dataCode = typeof verification.data.code === 'string' ? verification.data.code : body.code;
+    const isSuccess = body.code === '00' || body.success === true || dataCode === '00';
+
+    if (isSuccess && Number.isSafeInteger(orderCodeNum)) {
+      const paymentRef = payosOrderIndex.get(orderCodeNum);
+      if (paymentRef) {
+        const record = paymentRecords.get(paymentRef);
+        if (record && Number.isFinite(amountNum) && amountNum >= record.expectedAmount && record.status !== 'paid') {
+          record.status = 'paid';
+          record.paidAmount = amountNum;
+          record.paidAt = new Date().toISOString();
+          record.transactionRef =
+            typeof verification.data.reference === 'string' && verification.data.reference.trim()
+              ? verification.data.reference.trim()
+              : String(orderCodeNum);
+
+          broadcast({
+            type: 'payment:status',
+            payload: {
+              paymentRef: record.paymentRef,
+              payosOrderCode: orderCodeNum,
+              status: 'paid',
+              paidAt: record.paidAt,
+              paidAmount: record.paidAmount,
+              transactionRef: record.transactionRef,
+            },
+            timestamp: Date.now(),
+          });
+
+          const shopInfo = await getAuthoritativeShopInfo();
+          void dispatchShopAlert(shopInfo, 'payment_paid', `PayOS đã nhận ${amountNum.toLocaleString('vi-VN')}đ`, [
+            `Mã đơn: ${record.orderCode}`,
+            `Mã GD: ${record.transactionRef}`,
+          ]);
+        }
+      }
+    }
+
+    res.json({ error: 0, message: 'Ok', data: null });
+  });
+
+  const markBank2TransferMatched = async (
+    match: {
+      provider: 'sepay' | 'casso';
+      transactionId: string;
+      amount: number;
+      matchedOrderCode: string | null;
+      matchedPaymentRef: string | null;
+    },
+  ): Promise<boolean> => {
+    for (const rec of paymentRecords.values()) {
+      if (rec.status === 'paid') continue;
+      const refMatches = Boolean(match.matchedPaymentRef && rec.paymentRef === match.matchedPaymentRef);
+      const orderMatches = Boolean(match.matchedOrderCode && rec.orderCode.toUpperCase() === match.matchedOrderCode.toUpperCase());
+      if ((refMatches || orderMatches) && match.amount >= rec.expectedAmount) {
+        rec.status = 'paid';
+        rec.paidAmount = match.amount;
+        rec.paidAt = new Date().toISOString();
+        rec.transactionRef = match.transactionId;
+        broadcast({
+          type: 'payment:status',
+          payload: {
+            paymentRef: rec.paymentRef,
+            status: 'paid',
+            provider: match.provider,
+            paidAt: rec.paidAt,
+            paidAmount: rec.paidAmount,
+            transactionRef: rec.transactionRef,
+          },
+          timestamp: Date.now(),
+        });
+        const shopInfo = await getAuthoritativeShopInfo();
+        void dispatchShopAlert(
+          shopInfo,
+          'payment_paid',
+          `${match.provider.toUpperCase()} tự động xác nhận Ngân hàng 2: ${match.amount.toLocaleString('vi-VN')}đ`,
+          [`Mã đơn: ${rec.orderCode}`, `Mã GD: ${rec.transactionRef}`],
+        );
+        return true;
+      }
+    }
+    return false;
+  };
+
+  app.post('/api/payments/sepay-webhook', async (req, res) => {
+    const token = (process.env.SEPAY_WEBHOOK_TOKEN || '').trim();
+    if (!token) {
+      res.status(503).json({ success: false, message: 'Chưa cấu hình SEPAY_WEBHOOK_TOKEN.' });
+      return;
+    }
+    if (!verifySepayAuthorizationHeader(req.headers.authorization, token)) {
+      res.status(401).json({ success: false, message: 'Sai khóa xác thực SePay.' });
+      return;
+    }
+    const parsed = parseSepayWebhookPayload(req.body);
+    if (!parsed) {
+      res.json({ success: true, matched: false });
+      return;
+    }
+    const matched = await markBank2TransferMatched(parsed);
+    res.json({ success: true, matched });
+  });
+
+  app.post('/api/payments/casso-webhook', async (req, res) => {
+    const token = (process.env.CASSO_WEBHOOK_TOKEN || '').trim();
+    if (!token) {
+      res.status(503).json({ error: 1, message: 'Chưa cấu hình CASSO_WEBHOOK_TOKEN.' });
+      return;
+    }
+    if (!verifyCassoSecureTokenHeader(req.headers['secure-token'], token)) {
+      res.status(401).json({ error: 1, message: 'Sai secure-token Casso.' });
+      return;
+    }
+    const rows = parseCassoWebhookPayload(req.body);
+    let matchedCount = 0;
+    for (const row of rows) {
+      if (await markBank2TransferMatched(row)) matchedCount += 1;
+    }
+    res.json({ error: 0, message: 'Ok', matchedCount });
+  });
+
+  app.get('/api/payments/status/:paymentRef', async (req, res) => {
+    const token = typeof req.query.sessionToken === 'string' ? req.query.sessionToken : '';
+    const verified = verifyPaymentSession(token);
+    if (!verified || verified.paymentRef !== req.params.paymentRef) {
+      res.status(401).json({ error: 'Phiên thanh toán không hợp lệ hoặc đã hết hạn.' });
+      return;
+    }
+
+    const record = paymentRecords.get(verified.paymentRef);
+    if (!record) {
+      res.json({ status: 'pending', verified: false, paymentRef: verified.paymentRef, provider: 'manual' });
+      return;
+    }
+
+    if (record.status === 'paid') {
+      res.json({
+        status: 'paid',
+        verified: true,
+        paymentRef: record.paymentRef,
+        provider: record.provider,
+        paidAt: record.paidAt,
+        transactionRef: record.transactionRef || record.paymentRef,
+      });
+      return;
+    }
+
+    if (record.provider === 'payos' && record.payosOrderCode) {
+      const payosCreds = getPayosCredentialsFromEnv();
+      if (payosCreds) {
+        const live = await queryPayosPaymentRequestStatus(record.payosOrderCode, payosCreds);
+        const receivedAmount = live.amountPaid ?? live.amount ?? 0;
+        if (live.ok && live.status === 'PAID' && receivedAmount >= record.expectedAmount) {
+          record.status = 'paid';
+          record.paidAmount = receivedAmount;
+          record.paidAt = new Date().toISOString();
+          record.transactionRef = live.reference || String(record.payosOrderCode);
+          broadcast({
+            type: 'payment:status',
+            payload: {
+              paymentRef: record.paymentRef,
+              payosOrderCode: record.payosOrderCode,
+              status: 'paid',
+              paidAt: record.paidAt,
+              paidAmount: record.paidAmount,
+              transactionRef: record.transactionRef,
+            },
+            timestamp: Date.now(),
+          });
+          res.json({
+            status: 'paid',
+            verified: true,
+            paymentRef: record.paymentRef,
+            provider: 'payos',
+            paidAt: record.paidAt,
+            transactionRef: record.transactionRef,
+          });
+          return;
+        }
+        if (live.ok && (live.status === 'CANCELLED' || live.status === 'EXPIRED')) {
+          record.status = live.status.toLowerCase() as 'cancelled' | 'expired';
+          res.json({
+            status: record.status,
+            verified: false,
+            paymentRef: record.paymentRef,
+            provider: 'payos',
+          });
+          return;
+        }
+      }
+    }
+
+    res.json({
+      status: record.status,
+      verified: false,
+      paymentRef: record.paymentRef,
+      provider: record.provider,
+    });
+  });
+
+  app.post('/api/payments/confirm', async (req, res) => {
     const body = req.body as { sessionToken?: unknown };
     if (typeof body.sessionToken !== 'string' || !body.sessionToken.includes('.')) {
       res.status(400).json({ error: 'Thiếu mã phiên thanh toán.' });
@@ -642,13 +2019,1212 @@ async function startServer() {
       return;
     }
 
+    const record = paymentRecords.get(verified.paymentRef);
+    if (record && (record.provider === 'payos' || record.provider === 'sepay' || record.provider === 'casso')) {
+      if (record.provider === 'payos' && record.status !== 'paid' && record.payosOrderCode) {
+        const payosCreds = getPayosCredentialsFromEnv();
+        if (payosCreds) {
+          const live = await queryPayosPaymentRequestStatus(record.payosOrderCode, payosCreds);
+          const receivedAmount = live.amountPaid ?? live.amount ?? 0;
+          if (live.ok && live.status === 'PAID' && receivedAmount >= record.expectedAmount) {
+            record.status = 'paid';
+            record.paidAmount = receivedAmount;
+            record.paidAt = new Date().toISOString();
+            record.transactionRef = live.reference || String(record.payosOrderCode);
+          }
+        }
+      }
+
+      if (record.status !== 'paid') {
+        res.status(402).json({
+          error: `Hệ thống ${record.provider.toUpperCase()} chưa ghi nhận tiền chuyển khoản cho đơn này. Vui lòng đợi 3–5 giây sau khi chuyển hoặc quét lại mã QR.`,
+        });
+        return;
+      }
+
+      res.json({
+        verified: true,
+        provider: record.provider,
+        paymentRef: verified.paymentRef,
+        transactionRef: record.transactionRef || verified.paymentRef,
+        total: verified.total,
+        paymentMethod: verified.paymentMethod,
+        paidAt: record.paidAt || new Date().toISOString(),
+      });
+      return;
+    }
+
     res.json({
       verified: true,
+      provider: 'manual',
       paymentRef: verified.paymentRef,
       total: verified.total,
       paymentMethod: verified.paymentMethod,
       paidAt: new Date().toISOString(),
     });
+  });
+
+  // ─── Guest Checkout & Lookup Endpoints ───
+  app.post('/api/orders/guest', async (req, res) => {
+    const body = req.body as {
+      customerName?: unknown;
+      customerPhone?: unknown;
+      shippingAddress?: unknown;
+      shippingProvince?: unknown;
+      shippingDistrict?: unknown;
+      shippingCarrier?: unknown;
+      note?: unknown;
+      items?: Array<{
+        productId?: unknown;
+        name?: unknown;
+        price?: unknown;
+        costPrice?: unknown;
+        imageUrl?: unknown;
+        size?: unknown;
+        color?: unknown;
+        quantity?: unknown;
+      }>;
+      customerEmail?: unknown;
+      voucher?: Voucher | null;
+      referralCode?: unknown;
+      paymentMethod?: unknown;
+      paymentRef?: unknown;
+      sessionToken?: unknown;
+      orderCode?: unknown;
+      giftWrap?: unknown;
+      giftMessage?: unknown;
+      memberTier?: unknown;
+      memberDiscountPct?: unknown;
+      memberFreeship?: unknown;
+      attribution?: Partial<OrderAttribution> | null;
+    };
+
+    const customerName = typeof body.customerName === 'string' ? body.customerName.trim().slice(0, 80) : '';
+    const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.replace(/\s+/g, '').slice(0, 20) : '';
+    const customerEmail =
+      typeof body.customerEmail === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.customerEmail.trim())
+        ? body.customerEmail.trim().slice(0, 160)
+        : 'guest@soistudio.vn';
+    const shippingAddress = typeof body.shippingAddress === 'string' ? body.shippingAddress.trim().slice(0, 280) : '';
+    if (customerName.length < 2 || !/^(0|\+84)[0-9]{8,10}$/.test(customerPhone) || shippingAddress.length < 5) {
+      res.status(400).json({ error: 'Vui lòng nhập đầy đủ họ tên, số điện thoại và địa chỉ hợp lệ.' });
+      return;
+    }
+    if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 20) {
+      res.status(400).json({ error: 'Giỏ hàng không hợp lệ.' });
+      return;
+    }
+
+    const items = body.items
+      .map((i) => ({
+        productId: String(i.productId || 'item').slice(0, 64),
+        name: String(i.name || 'Áo thun').slice(0, 120),
+        price: Math.max(1000, Math.round(Number(i.price || 0))),
+        ...(typeof i.costPrice === 'number' && Number.isFinite(i.costPrice) && i.costPrice >= 0
+          ? { costPrice: Math.round(i.costPrice) }
+          : {}),
+        imageUrl: String(i.imageUrl || '/uploads/placeholder.jpg').slice(0, 500),
+        size: (['S', 'M', 'L', 'XL', 'XXL'].includes(String(i.size)) ? String(i.size) : 'M') as 'S' | 'M' | 'L' | 'XL' | 'XXL',
+        color: String(i.color || 'Mặc định').slice(0, 40),
+        quantity: Math.min(200, Math.max(1, Math.floor(Number(i.quantity || 1)))),
+      }))
+      .filter((i) => Number.isFinite(i.price) && Number.isFinite(i.quantity));
+    if (items.length === 0) {
+      res.status(400).json({ error: 'Không có sản phẩm hợp lệ trong đơn hàng.' });
+      return;
+    }
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    const paymentMethod =
+      body.paymentMethod === 'vietqr' || body.paymentMethod === 'bank2' || body.paymentMethod === 'card'
+        ? body.paymentMethod
+        : 'cod';
+    const carrier: ShippingCarrier = normalizeCarrier(body.shippingCarrier || shopInfo.defaultCarrier);
+    const shippingProvince = typeof body.shippingProvince === 'string' ? body.shippingProvince.trim().slice(0, 80) : 'TP. Hồ Chí Minh';
+    const shippingDistrict = typeof body.shippingDistrict === 'string' ? body.shippingDistrict.trim().slice(0, 80) : '';
+
+    const rawSubtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
+    let validVoucher: Voucher | null = null;
+    if (body.voucher && typeof body.voucher === 'object' && typeof body.voucher.code === 'string') {
+      const diskPersonal = resolvePersonalVoucherFromDisk(passcodeDir, body.voucher.code);
+      const candidateVoucher = diskPersonal || body.voucher;
+      const check = evaluateVoucher(candidateVoucher, rawSubtotal, Date.now(), shopInfo.shippingFee);
+      if (check.valid) validVoucher = candidateVoucher;
+    }
+
+    let shippingFeeOverride: number | undefined;
+    let carrierEta = '';
+    if (shopInfo.enableCarrierShipping) {
+      const quote = calculateCarrierShippingQuote({
+        subtotal: rawSubtotal,
+        carrier,
+        province: shippingProvince,
+        baseShippingFee: shopInfo.shippingFee,
+        freeShipThreshold: shopInfo.freeShipThreshold,
+        voucher: validVoucher,
+      });
+      shippingFeeOverride = quote.rawFee;
+      carrierEta = quote.etaText;
+    }
+
+    const giftWrap = body.giftWrap === true;
+    const giftMessage = typeof body.giftMessage === 'string' ? body.giftMessage.trim().slice(0, 200) : '';
+    const memberTierRaw = typeof body.memberTier === 'string' ? body.memberTier : undefined;
+    const memberTier: LoyaltyTier | undefined =
+      memberTierRaw === 'Bạc' || memberTierRaw === 'Vàng' || memberTierRaw === 'Kim cương' || memberTierRaw === 'Thành viên'
+        ? memberTierRaw
+        : undefined;
+    const memberDiscountPct =
+      typeof body.memberDiscountPct === 'number' && Number.isFinite(body.memberDiscountPct)
+        ? Math.min(8, Math.max(0, body.memberDiscountPct))
+        : 0;
+    const memberFreeship = body.memberFreeship === true;
+
+    const totals = calculateOrderTotals(items, validVoucher, Date.now(), {
+      shippingFee: shopInfo.shippingFee,
+      ...(shippingFeeOverride !== undefined ? { shippingFeeOverride } : {}),
+      freeShipThreshold: shopInfo.freeShipThreshold,
+      combo2DiscountPct: shopInfo.combo2DiscountPct,
+      combo3DiscountPct: shopInfo.combo3DiscountPct,
+      wholesale5DiscountPct: shopInfo.wholesale5DiscountPct,
+      wholesale10DiscountPct: shopInfo.wholesale10DiscountPct,
+      wholesale20DiscountPct: shopInfo.wholesale20DiscountPct,
+      ...(memberTier ? { memberTier } : {}),
+      memberDiscountPct,
+      memberFreeship,
+      giftWrap,
+    });
+
+    let verifiedPaymentRef = '';
+    if (paymentMethod !== 'cod') {
+      const refCandidate = typeof body.paymentRef === 'string' ? body.paymentRef.trim() : '';
+      const sessionCandidate = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
+      const sessionVerified = sessionCandidate ? verifyPaymentSession(sessionCandidate) : null;
+      if (sessionVerified && sessionVerified.paymentRef) {
+        verifiedPaymentRef = sessionVerified.paymentRef;
+      } else if (/^SOI-PAY-[A-Z0-9]+$/.test(refCandidate)) {
+        verifiedPaymentRef = refCandidate;
+      } else {
+        res.status(402).json({ error: 'Thiếu xác thực thanh toán trực tuyến cho đơn khách vãng lai.' });
+        return;
+      }
+    }
+
+    const orderCode =
+      typeof body.orderCode === 'string' && /^SOI-[A-Z0-9]{4,16}$/.test(body.orderCode.trim().toUpperCase())
+        ? body.orderCode.trim().toUpperCase()
+        : generateOrderCode();
+    const orderId = `guest-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const waybillCode = shopInfo.enableCarrierShipping ? generateWaybillCode(carrier, orderCode) : '';
+    const attribution: OrderAttribution | undefined =
+      body.attribution && typeof body.attribution === 'object'
+        ? {
+            utmSource: sanitizeAttributionField(body.attribution.utmSource) || 'direct',
+            utmMedium: sanitizeAttributionField(body.attribution.utmMedium) || 'none',
+            utmCampaign: sanitizeAttributionField(body.attribution.utmCampaign, 80),
+            referrer: sanitizeAttributionField(body.attribution.referrer),
+          }
+        : undefined;
+
+    const nowIso = new Date().toISOString();
+    const order: Order = {
+      id: orderId,
+      orderCode,
+      userId: `guest_${orderCode}`,
+      customerName,
+      customerEmail,
+      customerPhone,
+      shippingAddress: shippingDistrict ? `${shippingAddress} (${shippingDistrict}, ${shippingProvince})` : `${shippingAddress} (${shippingProvince})`,
+      note: typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '',
+      items,
+      subtotal: totals.subtotal,
+      comboDiscount: totals.comboDiscount,
+      wholesaleDiscount: totals.wholesaleDiscount,
+      ...(memberTier ? { memberTier } : {}),
+      ...(totals.memberDiscount > 0 ? { memberDiscount: totals.memberDiscount } : {}),
+      discount: totals.discount,
+      shippingFee: totals.shippingFee,
+      total: totals.total,
+      voucherCode: validVoucher && !totals.voucherError ? validVoucher.code : '',
+      ...(typeof body.referralCode === 'string' && body.referralCode.trim()
+        ? { referralCode: body.referralCode.trim().toUpperCase().slice(0, 32) }
+        : {}),
+      paymentMethod,
+      paymentStatus: paymentMethod === 'cod' ? 'unpaid' : 'paid',
+      paymentRef: verifiedPaymentRef,
+      status: 'pending',
+      trackingNote:
+        paymentMethod === 'cod'
+          ? `Đơn khách vãng lai (COD)${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`
+          : `Đã xác nhận thanh toán trực tuyến${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`,
+      isGuest: true,
+      shippingCarrier: carrier,
+      shippingProvince,
+      shippingDistrict,
+      waybillCode,
+      ...(giftWrap ? { giftWrap: true, giftFee: totals.giftFee, ...(giftMessage ? { giftMessage } : {}) } : {}),
+      ...(attribution ? { attribution } : {}),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const phoneHash = await computePhoneLookupHash(customerPhone);
+    guestOrdersStore.unshift({
+      order,
+      phoneHash,
+      createdAtMs: Date.now(),
+    });
+    writeGuestOrders(guestOrdersStore);
+
+    if (order.referralCode) {
+      recordAffiliateConversionInDisk(passcodeDir, (event) => broadcast(event as RealtimeEvent), {
+        code: order.referralCode,
+        orderCode: order.orderCode,
+        orderTotal: order.total,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        createdAt: typeof order.createdAt === 'string' ? order.createdAt : undefined,
+      });
+    }
+
+    broadcast({
+      type: 'order:created',
+      payload: { orderCode: order.orderCode, total: order.total, isGuest: true },
+      timestamp: Date.now(),
+    });
+
+    void dispatchShopAlert(shopInfo, 'new_order', `Đơn khách vãng lai mới: ${order.orderCode}`, [
+      `Khách: ${order.customerName} (${order.customerPhone})`,
+      `Giá trị: ${order.total.toLocaleString('vi-VN')}đ · ${paymentMethod.toUpperCase()}`,
+      `Vận chuyển: ${carrier.toUpperCase()}${waybillCode ? ` (${waybillCode})` : ''}${carrierEta ? ` · ${carrierEta}` : ''}`,
+      attribution?.utmSource ? `Nguồn: ${attribution.utmSource}${attribution.utmCampaign ? ` / ${attribution.utmCampaign}` : ''}` : '',
+    ]);
+
+    if (shopInfo.enableAutoCustomerNotify) {
+      void dispatchCustomerNotification({
+        shopInfo,
+        event: 'order_confirmed',
+        recipientPhone: order.customerPhone,
+        recipientEmail: order.customerEmail,
+        recipientName: order.customerName,
+        orderCode: order.orderCode,
+        waybillCode: order.waybillCode,
+        subject: `[${shopInfo.brandName}] Xác nhận đơn hàng ${order.orderCode}`,
+        message: `Cảm ơn ${order.customerName} đã đặt đơn ${order.orderCode} (${order.total.toLocaleString('vi-VN')}đ).${order.waybillCode ? ` Mã vận đơn ${carrier.toUpperCase()}: ${order.waybillCode}.` : ''}`,
+      });
+    }
+
+    res.status(201).json({ order });
+  });
+
+  // ─── COD Risk Check (No PII exposed publicly; returns aggregate flag only) ───
+  app.post('/api/orders/cod-risk-check', (req, res) => {
+    const body = req.body as { customerPhone?: unknown; paymentMethod?: unknown };
+    const phone = typeof body.customerPhone === 'string' ? body.customerPhone : '';
+    const pm = body.paymentMethod === 'vietqr' || body.paymentMethod === 'bank2' || body.paymentMethod === 'card'
+      ? body.paymentMethod
+      : 'cod';
+    const assessment = assessCodRisk(
+      guestOrdersStore.map((g) => g.order),
+      phone,
+      pm,
+    );
+    res.json({
+      level: assessment.level,
+      openCodOrdersCount: assessment.openCodOrdersCount,
+      cancelledOrders: assessment.cancelledOrders,
+      requiresConfirmation: assessment.requiresConfirmation,
+      reasons: assessment.reasons.map((r) => r.replace(/SOI-[A-Z0-9]+/g, 'đơn trước')),
+    });
+  });
+
+  // ─── Group / Uniform & Custom Print Studio API ───
+  app.post('/api/uniform-requests', async (req, res) => {
+    const body = req.body as {
+      requestType?: unknown;
+      productId?: unknown;
+      productName?: unknown;
+      color?: unknown;
+      printPosition?: unknown;
+      customText?: unknown;
+      customTextColor?: unknown;
+      customPrintScale?: unknown;
+      sizeBreakdown?: Partial<Record<SizeOption, unknown>>;
+      unitPrice?: unknown;
+      logoUrl?: unknown;
+      customerName?: unknown;
+      customerPhone?: unknown;
+      customerEmail?: unknown;
+      organizationName?: unknown;
+      note?: unknown;
+    };
+
+    const requestType = body.requestType === 'custom_print' ? 'custom_print' : 'uniform';
+    const customerName = typeof body.customerName === 'string' ? body.customerName.trim().slice(0, 80) : '';
+    const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.replace(/\s+/g, '').slice(0, 20) : '';
+    const customerEmail = typeof body.customerEmail === 'string' ? body.customerEmail.trim().slice(0, 160) : '';
+    const organizationName = typeof body.organizationName === 'string' ? body.organizationName.trim().slice(0, 120) : '';
+
+    if (customerName.length < 2 || !/^(0|\+84)[0-9]{8,10}$/.test(customerPhone)) {
+      res.status(400).json({ error: 'Vui lòng nhập họ tên và số điện thoại liên hệ hợp lệ.' });
+      return;
+    }
+
+    const sizes: SizeOption[] = ['S', 'M', 'L', 'XL', 'XXL'];
+    const breakdown: Record<SizeOption, number> = { S: 0, M: 0, L: 0, XL: 0, XXL: 0 };
+    let totalQty = 0;
+    for (const sz of sizes) {
+      const n = Math.min(500, Math.max(0, Math.floor(Number(body.sizeBreakdown?.[sz] || 0))));
+      breakdown[sz] = n;
+      totalQty += n;
+    }
+    const minQty = requestType === 'custom_print' ? 1 : 5;
+    if (totalQty < minQty) {
+      res.status(400).json({
+        error:
+          requestType === 'custom_print'
+            ? 'Vui lòng chọn ít nhất 1 áo cho thiết kế in riêng.'
+            : 'Đơn đặt đồng phục / giá sỉ yêu cầu tối thiểu 5 áo.',
+      });
+      return;
+    }
+
+    const rawLogoUrl = typeof body.logoUrl === 'string' ? body.logoUrl.trim() : '';
+    if (rawLogoUrl && !isSafeImageUrl(rawLogoUrl)) {
+      res.status(400).json({ error: 'Đường dẫn ảnh logo không hợp lệ.' });
+      return;
+    }
+
+    const customText = typeof body.customText === 'string' ? body.customText.trim().slice(0, 80) : '';
+    const customTextColor = typeof body.customTextColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(body.customTextColor.trim())
+      ? body.customTextColor.trim()
+      : '#141413';
+    const customPrintScale = typeof body.customPrintScale === 'number' && Number.isFinite(body.customPrintScale)
+      ? Math.min(180, Math.max(40, Math.round(body.customPrintScale)))
+      : 100;
+
+    if (requestType === 'custom_print' && !customText && !rawLogoUrl) {
+      res.status(400).json({ error: 'Vui lòng nhập dòng chữ in hoặc tải lên hình ảnh thiết kế.' });
+      return;
+    }
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    const baseUnitPrice = Math.max(100000, Math.min(5000000, Math.round(Number(body.unitPrice || 320000))));
+    const tier = computeComboDiscount([{ price: baseUnitPrice, quantity: totalQty }], shopInfo);
+    const estimatedUnitPrice = Math.round(baseUnitPrice * (1 - tier.discountPct / 100));
+    const estimatedTotal = Math.max(0, baseUnitPrice * totalQty - tier.discount);
+    const printPosition: UniformPrintPosition =
+      body.printPosition === 'back' || body.printPosition === 'both' ? body.printPosition : 'front';
+
+    const nowIso = new Date().toISOString();
+    const prefix = requestType === 'custom_print' ? 'IN' : 'DP';
+    const item: UniformRequest = {
+      id: `uni-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      requestCode: `${prefix}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      requestType,
+      productId: typeof body.productId === 'string' ? body.productId.slice(0, 64) : 'custom',
+      productName: typeof body.productName === 'string' && body.productName.trim()
+        ? body.productName.trim().slice(0, 120)
+        : requestType === 'custom_print'
+          ? 'Áo thiết kế in riêng SỢI Studio'
+          : 'Áo thun đồng phục SỢI Studio',
+      color: typeof body.color === 'string' && body.color.trim() ? body.color.trim().slice(0, 40) : 'Đen / Trắng',
+      printPosition,
+      ...(customText ? { customText } : {}),
+      ...(requestType === 'custom_print' ? { customTextColor, customPrintScale } : {}),
+      sizeBreakdown: breakdown,
+      totalQty,
+      estimatedUnitPrice,
+      estimatedDiscountPct: tier.discountPct,
+      estimatedTotal,
+      ...(rawLogoUrl ? { logoUrl: rawLogoUrl } : {}),
+      customerName,
+      customerPhone,
+      customerEmail,
+      organizationName,
+      note: typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '',
+      status: 'pending',
+      adminNote: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    uniformRequestsStore.unshift(item);
+    writeJsonList(uniformRequestsFilePath, uniformRequestsStore, 300);
+
+    broadcast({
+      type: 'uniform:created',
+      payload: { requestCode: item.requestCode, productName: item.productName, totalQty, requestType },
+      timestamp: Date.now(),
+    });
+
+    void dispatchShopAlert(
+      shopInfo,
+      'new_order',
+      requestType === 'custom_print'
+        ? `Yêu cầu áo thiết kế in riêng mới: ${item.requestCode}`
+        : `Yêu cầu đặt đồng phục / sỉ mới: ${item.requestCode}`,
+      [
+        `Khách/Đơn vị: ${customerName}${organizationName ? ` (${organizationName})` : ''} · ${customerPhone}`,
+        `Mẫu áo: ${item.productName} (${item.color}) · SL: ${totalQty} áo`,
+        customText ? `Chữ in: "${customText}"` : '',
+        `Ước tính: ${estimatedTotal.toLocaleString('vi-VN')}đ${tier.discountPct > 0 ? ` (Giảm ${tier.discountPct}%)` : ''}`,
+      ],
+    );
+
+    res.status(201).json({ request: item });
+  });
+
+  // ─── Guest & Self-Service Return / Size Exchange (RMA) API ───
+  app.post('/api/return-requests', async (req, res) => {
+    const body = req.body as {
+      orderCode?: unknown;
+      customerPhone?: unknown;
+      customerName?: unknown;
+      type?: unknown;
+      reason?: unknown;
+      requestedSize?: unknown;
+      itemSummary?: unknown;
+      imageUrl?: unknown;
+    };
+
+    const orderCode = typeof body.orderCode === 'string' ? body.orderCode.trim().toUpperCase().slice(0, 32) : '';
+    const phoneNorm = normalizePhoneForLookup(typeof body.customerPhone === 'string' ? body.customerPhone : '');
+    const rmaType = body.type === 'return' ? 'return' : 'exchange';
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+    const requestedSize = typeof body.requestedSize === 'string' ? body.requestedSize.trim().slice(0, 16) : '';
+    const rawImageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+
+    if (!orderCode || phoneNorm.length < 8) {
+      res.status(400).json({ error: 'Vui lòng nhập đầy đủ mã đơn hàng và số điện thoại đặt hàng để xác minh.' });
+      return;
+    }
+    if (reason.length < 5) {
+      res.status(400).json({ error: 'Vui lòng mô tả lý do đổi size / trả hàng (tối thiểu 5 ký tự).' });
+      return;
+    }
+    if (rawImageUrl && !isSafeImageUrl(rawImageUrl)) {
+      res.status(400).json({ error: 'Đường dẫn ảnh minh họa không hợp lệ.' });
+      return;
+    }
+
+    const guestMatch = guestOrdersStore.find(
+      ({ order }) =>
+        order.orderCode.trim().toUpperCase() === orderCode &&
+        normalizePhoneForLookup(order.customerPhone) === phoneNorm,
+    );
+
+    let verifiedOrderId = guestMatch?.order.id || '';
+    let verifiedUserId = guestMatch?.order.userId || `guest_${orderCode}`;
+    let verifiedName = guestMatch?.order.customerName || '';
+    let verifiedItemSummary = guestMatch ? summarizeOrderItems(guestMatch.order.items) : '';
+    let verifiedStatus = guestMatch?.order.status || '';
+
+    if (!guestMatch) {
+      const idxDoc = await lookupFirestoreOrderIndexByCode(orderCode);
+      const inputPhoneHash = await computePhoneLookupHash(phoneNorm);
+      if (!idxDoc || !idxDoc.phoneHash || idxDoc.phoneHash !== inputPhoneHash) {
+        res.status(404).json({
+          error: 'Không tìm thấy đơn hàng khớp với mã đơn và số điện thoại đã nhập.',
+        });
+        return;
+      }
+      verifiedOrderId = idxDoc.orderId || orderCode;
+      verifiedUserId = idxDoc.userId || `guest_${orderCode}`;
+      verifiedName =
+        typeof body.customerName === 'string' && body.customerName.trim().length >= 2
+          ? body.customerName.trim().slice(0, 80)
+          : idxDoc.maskedName;
+      verifiedItemSummary = idxDoc.itemSummary;
+      verifiedStatus = idxDoc.status;
+    }
+
+    if (verifiedStatus === 'cancelled') {
+      res.status(400).json({ error: 'Đơn hàng đã hủy không thể gửi yêu cầu đổi trả.' });
+      return;
+    }
+
+    const existingPending = guestReturnRequestsStore.find(
+      (r) => r.orderCode.toUpperCase() === orderCode && r.status === 'pending',
+    );
+    if (existingPending) {
+      res.status(409).json({
+        error: `Đơn ${orderCode} đang có yêu cầu đổi/trả chờ duyệt. Shop sẽ liên hệ xử lý sớm nhất.`,
+      });
+      return;
+    }
+
+    const itemSummary =
+      typeof body.itemSummary === 'string' && body.itemSummary.trim()
+        ? body.itemSummary.trim().slice(0, 200)
+        : verifiedItemSummary.slice(0, 200);
+
+    const nowIso = new Date().toISOString();
+    const record: ReturnRequest = {
+      id: `rma-guest-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      orderId: verifiedOrderId,
+      orderCode,
+      userId: verifiedUserId,
+      customerName: verifiedName || 'Khách hàng',
+      customerPhone: phoneNorm,
+      type: rmaType,
+      reason,
+      ...(rmaType === 'exchange' && requestedSize ? { requestedSize } : {}),
+      ...(itemSummary ? { itemSummary } : {}),
+      ...(rawImageUrl ? { imageUrl: rawImageUrl } : {}),
+      isGuest: true,
+      status: 'pending',
+      adminNote: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    guestReturnRequestsStore.unshift(record);
+    writeJsonList(returnRequestsFilePath, guestReturnRequestsStore, 300);
+
+    broadcast({
+      type: 'rma:created',
+      payload: {
+        requestId: record.id,
+        orderCode: record.orderCode,
+        type: record.type,
+        customerName: record.customerName,
+      },
+      timestamp: Date.now(),
+    });
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    void dispatchShopAlert(shopInfo, 'return_request', `Yêu cầu đổi/trả mới: ${record.orderCode}`, [
+      `Khách: ${record.customerName} (${record.customerPhone})`,
+      `Loại: ${record.type === 'exchange' ? `Đổi size ${record.requestedSize || ''}` : 'Trả hàng / Hoàn tiền'}`,
+      `Lý do: ${record.reason}`,
+    ]);
+
+    res.status(201).json({ request: record });
+  });
+
+  app.get('/api/return-requests/lookup', (req, res) => {
+    const orderCode = typeof req.query.orderCode === 'string' ? req.query.orderCode.trim().toUpperCase() : '';
+    const phoneNorm = normalizePhoneForLookup(typeof req.query.phone === 'string' ? req.query.phone : '');
+    if (!orderCode || phoneNorm.length < 8) {
+      res.json({ items: [] });
+      return;
+    }
+    const items = guestReturnRequestsStore
+      .filter(
+        (r) =>
+          r.orderCode.trim().toUpperCase() === orderCode &&
+          normalizePhoneForLookup(r.customerPhone) === phoneNorm,
+      )
+      .map((r) => ({
+        id: r.id,
+        orderCode: r.orderCode,
+        type: r.type,
+        requestedSize: r.requestedSize,
+        status: r.status,
+        adminNote: r.adminNote,
+        createdAt: r.createdAt,
+      }));
+    res.json({ items });
+  });
+
+  app.get('/api/return-requests', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền truy cập.' });
+      return;
+    }
+    res.json({ items: guestReturnRequestsStore });
+  });
+
+  app.patch('/api/return-requests/:id', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền cập nhật yêu cầu đổi trả.' });
+      return;
+    }
+    const idx = guestReturnRequestsStore.findIndex((r) => r.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Không tìm thấy yêu cầu đổi/trả.' });
+      return;
+    }
+    const body = req.body as { status?: unknown; adminNote?: unknown };
+    if (
+      body.status === 'pending' ||
+      body.status === 'approved' ||
+      body.status === 'rejected' ||
+      body.status === 'completed'
+    ) {
+      guestReturnRequestsStore[idx].status = body.status;
+    }
+    if (typeof body.adminNote === 'string') {
+      guestReturnRequestsStore[idx].adminNote = body.adminNote.trim().slice(0, 300);
+    }
+    guestReturnRequestsStore[idx].updatedAt = new Date().toISOString();
+    writeJsonList(returnRequestsFilePath, guestReturnRequestsStore, 300);
+    broadcast({
+      type: 'rma:updated',
+      payload: {
+        requestId: guestReturnRequestsStore[idx].id,
+        orderCode: guestReturnRequestsStore[idx].orderCode,
+        status: guestReturnRequestsStore[idx].status,
+      },
+      timestamp: Date.now(),
+    });
+    res.json({ ok: true, request: guestReturnRequestsStore[idx] });
+  });
+
+  app.get('/api/uniform-requests', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền truy cập.' });
+      return;
+    }
+    res.json({ items: uniformRequestsStore });
+  });
+
+  app.patch('/api/uniform-requests/:id', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền cập nhật.' });
+      return;
+    }
+    const idx = uniformRequestsStore.findIndex((u) => u.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Không tìm thấy yêu cầu đồng phục.' });
+      return;
+    }
+    const body = req.body as { status?: unknown; adminNote?: unknown };
+    if (
+      body.status === 'pending' ||
+      body.status === 'quoted' ||
+      body.status === 'approved' ||
+      body.status === 'completed' ||
+      body.status === 'cancelled'
+    ) {
+      uniformRequestsStore[idx].status = body.status;
+    }
+    if (typeof body.adminNote === 'string') {
+      uniformRequestsStore[idx].adminNote = body.adminNote.trim().slice(0, 300);
+    }
+    uniformRequestsStore[idx].updatedAt = new Date().toISOString();
+    writeJsonList(uniformRequestsFilePath, uniformRequestsStore, 300);
+    res.json({ ok: true, request: uniformRequestsStore[idx] });
+  });
+
+  // ─── Back-in-Stock Restock Alerts API ───
+  app.post('/api/restock-alerts', (req, res) => {
+    const body = req.body as {
+      productId?: unknown;
+      productName?: unknown;
+      color?: unknown;
+      size?: unknown;
+      customerPhone?: unknown;
+      customerEmail?: unknown;
+      channel?: unknown;
+    };
+    const productId = typeof body.productId === 'string' ? body.productId.trim().slice(0, 64) : '';
+    const productName = typeof body.productName === 'string' ? body.productName.trim().slice(0, 120) : '';
+    const color = typeof body.color === 'string' ? body.color.trim().slice(0, 40) : 'Mặc định';
+    const size = (['S', 'M', 'L', 'XL', 'XXL'].includes(String(body.size)) ? String(body.size) : 'M') as SizeOption;
+    const rawPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim().slice(0, 30) : '';
+    const customerPhone = normalizePhoneForLookup(rawPhone);
+    const customerEmail = typeof body.customerEmail === 'string' ? body.customerEmail.trim().slice(0, 160) : '';
+
+    if (!productId || !productName) {
+      res.status(400).json({ error: 'Thiếu thông tin sản phẩm cần nhắc có hàng.' });
+      return;
+    }
+    const hasPhone = /^0[0-9]{8,10}$/.test(customerPhone);
+    const hasEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail);
+    if (!hasPhone && !hasEmail) {
+      res.status(400).json({ error: 'Vui lòng nhập SĐT hoặc Email hợp lệ để nhận thông báo khi hàng về.' });
+      return;
+    }
+
+    const channel: NotificationChannel =
+      hasPhone && hasEmail
+        ? 'both'
+        : hasPhone
+          ? 'zalo_zns'
+          : 'email';
+
+    const existing = restockAlertsStore.find(
+      (a) =>
+        a.status === 'waiting' &&
+        a.productId === productId &&
+        a.color === color &&
+        a.size === size &&
+        ((hasPhone && normalizePhoneForLookup(a.customerPhone) === customerPhone) ||
+          (hasEmail && a.customerEmail.toLowerCase() === customerEmail.toLowerCase())),
+    );
+    if (existing) {
+      res.status(200).json({ alert: existing, duplicate: true });
+      return;
+    }
+
+    const alert: RestockAlert = {
+      id: `rst-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      productId,
+      productName,
+      color,
+      size,
+      customerPhone: hasPhone ? customerPhone : '',
+      customerEmail: hasEmail ? customerEmail : '',
+      channel,
+      status: 'waiting',
+      createdAt: new Date().toISOString(),
+    };
+    restockAlertsStore.unshift(alert);
+    writeJsonList(restockAlertsFilePath, restockAlertsStore, 500);
+    broadcast({
+      type: 'restock:updated',
+      payload: {
+        alertId: alert.id,
+        productId: alert.productId,
+        productName: alert.productName,
+        color: alert.color,
+        size: alert.size,
+      },
+      timestamp: Date.now(),
+    });
+    res.status(201).json({ alert });
+  });
+
+  app.get('/api/restock-alerts', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền truy cập.' });
+      return;
+    }
+    res.json({ items: restockAlertsStore });
+  });
+
+  app.post('/api/restock-alerts/notify', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền gửi thông báo.' });
+      return;
+    }
+    const body = req.body as {
+      alertId?: unknown;
+      productId?: unknown;
+      color?: unknown;
+      size?: unknown;
+      force?: unknown;
+      variants?: Array<{ color?: unknown; size?: unknown }>;
+    };
+    const shopInfo = await getAuthoritativeShopInfo();
+    const force = body.force === true;
+    const variantSet = Array.isArray(body.variants)
+      ? new Set(
+          body.variants
+            .filter((v) => v && typeof v.color === 'string' && typeof v.size === 'string')
+            .map((v) => `${String(v.color).trim()}__${String(v.size).trim()}`),
+        )
+      : null;
+
+    const targets = restockAlertsStore.filter((a) => {
+      if (typeof body.alertId === 'string' && body.alertId) {
+        return a.id === body.alertId && (force || a.status === 'waiting');
+      }
+      if (a.status !== 'waiting') return false;
+      if (typeof body.productId === 'string' && body.productId && a.productId !== body.productId) return false;
+      if (variantSet && variantSet.size > 0) {
+        return variantSet.has(`${a.color.trim()}__${a.size.trim()}`);
+      }
+      if (typeof body.color === 'string' && body.color && a.color !== body.color) return false;
+      if (typeof body.size === 'string' && body.size && a.size !== body.size) return false;
+      return true;
+    });
+
+    const logs: CustomerNotificationLog[] = [];
+    const nowIso = new Date().toISOString();
+    let liveSentCount = 0;
+    let recordedCount = 0;
+
+    for (const target of targets) {
+      target.status = 'notified';
+      target.notifiedAt = nowIso;
+      const log = await dispatchCustomerNotification({
+        shopInfo,
+        event: 'back_in_stock',
+        channel: target.channel,
+        recipientPhone: target.customerPhone,
+        recipientEmail: target.customerEmail,
+        recipientName: 'Khách quan tâm',
+        productName: `${target.productName} (${target.color} · ${target.size})`,
+        subject: `[${shopInfo.brandName}] Đã có hàng lại: ${target.productName}`,
+        message: `Tin vui! Mẫu ${target.productName} màu ${target.color} size ${target.size} bạn đang chờ đã nhập kho trở lại. Đặt ngay trước khi hết size nhé!`,
+      });
+      if (log.deliveryMode === 'live') liveSentCount += 1;
+      else recordedCount += 1;
+      logs.push(log);
+      broadcast({
+        type: 'restock:notified',
+        payload: {
+          alertId: target.id,
+          productId: target.productId,
+          productName: target.productName,
+          color: target.color,
+          size: target.size,
+          customerPhone: target.customerPhone,
+          customerEmail: target.customerEmail,
+        },
+        timestamp: Date.now(),
+      });
+    }
+    if (targets.length > 0) {
+      writeJsonList(restockAlertsFilePath, restockAlertsStore, 500);
+    }
+    res.json({
+      ok: true,
+      notifiedCount: targets.length,
+      liveSentCount,
+      recordedCount,
+      logs,
+    });
+  });
+
+  app.delete('/api/restock-alerts/:alertId', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền xóa đăng ký nhắc hàng.' });
+      return;
+    }
+    const idx = restockAlertsStore.findIndex((a) => a.id === req.params.alertId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Không tìm thấy đăng ký nhắc hàng.' });
+      return;
+    }
+    const [removed] = restockAlertsStore.splice(idx, 1);
+    writeJsonList(restockAlertsFilePath, restockAlertsStore, 500);
+    res.json({ ok: true, deletedId: removed.id });
+  });
+
+  // ─── Customer Auto-Notifications API (Zalo ZNS / Email) ───
+  app.get('/api/notifications/customer', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền truy cập.' });
+      return;
+    }
+    res.json({
+      items: customerNotificationsStore,
+      config: {
+        zaloZnsConfigured: Boolean((process.env.ZALO_ZNS_ACCESS_TOKEN || '').trim()),
+        emailConfigured: Boolean((process.env.RESEND_API_KEY || '').trim()),
+        webhookConfigured: Boolean((process.env.CUSTOMER_NOTIFY_WEBHOOK_URL || '').trim()),
+      },
+    });
+  });
+
+  app.post('/api/notifications/customer', async (req, res) => {
+    const body = req.body as {
+      event?: unknown;
+      channel?: unknown;
+      recipientPhone?: unknown;
+      recipientEmail?: unknown;
+      recipientName?: unknown;
+      orderCode?: unknown;
+      waybillCode?: unknown;
+      productName?: unknown;
+      total?: unknown;
+    };
+    const event: CustomerNotificationEvent =
+      body.event === 'shipping_waybill' || body.event === 'order_delivered' || body.event === 'back_in_stock'
+        ? body.event
+        : 'order_confirmed';
+
+    if (event !== 'order_confirmed') {
+      const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!adminCheck.ok) {
+        res.status(403).json({ error: adminCheck.error || 'Chỉ quản trị viên mới gửi thông báo vận đơn/giao hàng.' });
+        return;
+      }
+    }
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    if (!shopInfo.enableAutoCustomerNotify && event === 'order_confirmed') {
+      res.json({ ok: true, skipped: true });
+      return;
+    }
+
+    const orderCode = typeof body.orderCode === 'string' ? body.orderCode.slice(0, 32) : '';
+    const waybillCode = typeof body.waybillCode === 'string' ? body.waybillCode.slice(0, 48) : '';
+    const recipientName = typeof body.recipientName === 'string' ? body.recipientName.slice(0, 80) : 'Quý khách';
+    const recipientPhone = typeof body.recipientPhone === 'string' ? body.recipientPhone.slice(0, 20) : '';
+    const recipientEmail = typeof body.recipientEmail === 'string' ? body.recipientEmail.slice(0, 160) : '';
+    const total = Number(body.total || 0);
+
+    let subject = `[${shopInfo.brandName}] Cập nhật đơn hàng ${orderCode}`;
+    let message = `Đơn hàng ${orderCode} của ${recipientName} đã được cập nhật.`;
+    if (event === 'order_confirmed') {
+      subject = `[${shopInfo.brandName}] Xác nhận đơn hàng ${orderCode}`;
+      message = `Cảm ơn ${recipientName} đã đặt đơn ${orderCode}${total > 0 ? ` (${Math.round(total).toLocaleString('vi-VN')}đ)` : ''}. Shop đang chuẩn bị gói hàng và sẽ gửi mã vận đơn sớm nhất.`;
+    } else if (event === 'shipping_waybill') {
+      subject = `[${shopInfo.brandName}] Đơn ${orderCode} đang giao · Vận đơn ${waybillCode}`;
+      message = `Đơn ${orderCode} của ${recipientName} đã bàn giao vận chuyển${waybillCode ? ` với mã vận đơn ${waybillCode}` : ''}. Vui lòng chú ý điện thoại khi shipper liên hệ.`;
+    } else if (event === 'order_delivered') {
+      subject = `[${shopInfo.brandName}] Giao hàng thành công đơn ${orderCode}`;
+      message = `Đơn ${orderCode} đã giao thành công tới ${recipientName}. Cảm ơn bạn đã tin chọn ${shopInfo.brandName} — hỗ trợ đổi size ${shopInfo.returnDays} ngày!`;
+    }
+
+    const log = await dispatchCustomerNotification({
+      shopInfo,
+      event,
+      channel:
+        body.channel === 'email' || body.channel === 'zalo_zns' || body.channel === 'both'
+          ? body.channel
+          : undefined,
+      recipientPhone,
+      recipientEmail,
+      recipientName,
+      orderCode,
+      waybillCode,
+      productName: typeof body.productName === 'string' ? body.productName.slice(0, 120) : undefined,
+      subject,
+      message,
+    });
+    res.json({ ok: true, log });
+  });
+
+  app.get('/api/orders/guest-lookup', async (req, res) => {
+    const codeNorm = typeof req.query.orderCode === 'string' ? req.query.orderCode.trim().toUpperCase() : '';
+    const phoneNorm = typeof req.query.phone === 'string' ? normalizePhoneForLookup(req.query.phone) : '';
+    if (!codeNorm && phoneNorm.length < 8) {
+      res.json({ items: [] });
+      return;
+    }
+    const targetHash = phoneNorm.length >= 8 ? await computePhoneLookupHash(phoneNorm) : '';
+    const items: PublicOrderLookupItem[] = guestOrdersStore
+      .filter(({ order, phoneHash }) => {
+        const orderCodeUpper = order.orderCode.trim().toUpperCase();
+        const matchesCode =
+          !codeNorm || orderCodeUpper === codeNorm || (codeNorm.length >= 4 && orderCodeUpper.endsWith(codeNorm));
+        const matchesPhone = !targetHash || phoneHash === targetHash;
+        return matchesCode && matchesPhone;
+      })
+      .slice(0, 20)
+      .map(({ order, phoneHash, createdAtMs }) => ({
+        orderId: order.id,
+        orderCode: order.orderCode,
+        userId: order.userId,
+        phoneHash,
+        maskedName: maskCustomerName(order.customerName),
+        maskedPhone: maskPhoneTail(order.customerPhone),
+        itemSummary: summarizeOrderItems(order.items),
+        total: order.total,
+        paymentMethod: order.paymentMethod,
+        paymentStatus: order.paymentStatus,
+        status: order.status,
+        trackingNote: order.trackingNote,
+        shippingCarrier: order.shippingCarrier,
+        waybillCode: order.waybillCode,
+        ...(order.packingProofUrl ? { packingProofUrl: order.packingProofUrl } : {}),
+        ...(order.packingProofAt ? { packingProofAt: order.packingProofAt } : {}),
+        ...(order.packedBy ? { packedBy: order.packedBy } : {}),
+        createdAtMs,
+      }));
+    res.json({ items });
+  });
+
+  app.get('/api/admin/guest-orders', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền truy cập.' });
+      return;
+    }
+    res.json({ orders: guestOrdersStore.map((g) => g.order) });
+  });
+
+  app.patch('/api/admin/guest-orders/:orderId', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền cập nhật đơn hàng.' });
+      return;
+    }
+    const idx = guestOrdersStore.findIndex((g) => g.order.id === req.params.orderId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Không tìm thấy đơn khách vãng lai.' });
+      return;
+    }
+    const body = req.body as {
+      status?: unknown;
+      paymentStatus?: unknown;
+      trackingNote?: unknown;
+      waybillCode?: unknown;
+      shippingCarrier?: unknown;
+      packingProofUrl?: unknown;
+      packingProofAt?: unknown;
+      packedBy?: unknown;
+    };
+    const target = guestOrdersStore[idx].order;
+    if (
+      body.status === 'pending' ||
+      body.status === 'confirmed' ||
+      body.status === 'shipping' ||
+      body.status === 'delivered' ||
+      body.status === 'cancelled'
+    ) {
+      target.status = body.status;
+    }
+    if (body.paymentStatus === 'unpaid' || body.paymentStatus === 'paid' || body.paymentStatus === 'refunded') {
+      target.paymentStatus = body.paymentStatus;
+    }
+    if (typeof body.trackingNote === 'string') {
+      target.trackingNote = body.trackingNote.slice(0, 200);
+    }
+    if (typeof body.waybillCode === 'string') {
+      target.waybillCode = body.waybillCode.slice(0, 48);
+    }
+    if (body.shippingCarrier) {
+      target.shippingCarrier = normalizeCarrier(body.shippingCarrier);
+    }
+    if (typeof body.packingProofUrl === 'string' && isSafeImageUrl(body.packingProofUrl)) {
+      target.packingProofUrl = body.packingProofUrl.trim().slice(0, 500);
+      target.packingProofAt =
+        typeof body.packingProofAt === 'string' && body.packingProofAt.trim()
+          ? body.packingProofAt.trim().slice(0, 40)
+          : new Date().toISOString();
+      if (typeof body.packedBy === 'string' && body.packedBy.trim()) {
+        target.packedBy = body.packedBy.trim().slice(0, 80);
+      }
+    }
+    target.updatedAt = new Date().toISOString();
+    writeGuestOrders(guestOrdersStore);
+    syncAffiliateOrderStatusInDisk(passcodeDir, (event) => broadcast(event as RealtimeEvent), {
+      orderCode: target.orderCode,
+      referralCode: target.referralCode,
+      orderTotal: target.total,
+      status: target.status,
+      paymentStatus: target.paymentStatus,
+      createdAt: typeof target.createdAt === 'string' ? target.createdAt : undefined,
+    });
+    broadcast({
+      type: 'order:status_changed',
+      payload: { orderCode: target.orderCode, status: target.status },
+      timestamp: Date.now(),
+    });
+    res.json({ ok: true, order: target });
+  });
+
+  app.delete('/api/admin/guest-orders/:orderId', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền xóa đơn hàng.' });
+      return;
+    }
+    const idx = guestOrdersStore.findIndex((g) => g.order.id === req.params.orderId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Không tìm thấy đơn khách vãng lai.' });
+      return;
+    }
+    const [removed] = guestOrdersStore.splice(idx, 1);
+    writeGuestOrders(guestOrdersStore);
+    syncAffiliateOrderStatusInDisk(passcodeDir, (event) => broadcast(event as RealtimeEvent), {
+      orderCode: removed.order.orderCode,
+      referralCode: removed.order.referralCode,
+      orderTotal: removed.order.total,
+      status: 'cancelled',
+      paymentStatus: 'refunded',
+      createdAt: typeof removed.order.createdAt === 'string' ? removed.order.createdAt : undefined,
+    });
+    broadcast({
+      type: 'order:deleted',
+      payload: { orderId: removed.order.id, orderCode: removed.order.orderCode, isGuest: true },
+      timestamp: Date.now(),
+    });
+    res.json({ ok: true, deletedId: removed.order.id, orderCode: removed.order.orderCode });
+  });
+
+  // ─── AI Virtual Try-On & Fit Analysis (Gemini Helium Multimodal) ───
+  app.post('/api/ai/try-on', async (req, res) => {
+    const body = req.body as {
+      imageDataUrl?: unknown;
+      productName?: unknown;
+      fit?: unknown;
+      material?: unknown;
+      color?: unknown;
+      size?: unknown;
+      heightCm?: unknown;
+      weightKg?: unknown;
+    };
+    if (typeof body.imageDataUrl !== 'string') {
+      res.status(400).json({ error: 'Vui lòng tải lên ảnh chân dung/nửa thân trên.' });
+      return;
+    }
+    const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(body.imageDataUrl.trim());
+    if (!match) {
+      res.status(400).json({ error: 'Định dạng ảnh không hợp lệ (hỗ trợ JPG, PNG, WebP).' });
+      return;
+    }
+    const rawMime = match[1].toLowerCase() === 'jpg' ? 'image/jpeg' : `image/${match[1].toLowerCase()}`;
+    const base64Data = match[2];
+    if (base64Data.length > 6_000_000) {
+      res.status(400).json({ error: 'Ảnh vượt quá kích thước cho phép (tối đa ~4MB).' });
+      return;
+    }
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(503).json({ error: 'Chưa cấu hình khóa API Gemini trong Settings > Secrets.' });
+      return;
+    }
+
+    const productName = typeof body.productName === 'string' ? body.productName.trim().slice(0, 120) : 'Áo thun SỢI Studio';
+    const fit = typeof body.fit === 'string' ? body.fit.trim().slice(0, 80) : 'Boxy Unisex';
+    const material = typeof body.material === 'string' ? body.material.trim().slice(0, 120) : 'Cotton 280GSM';
+    const color = typeof body.color === 'string' ? body.color.trim().slice(0, 40) : 'Đen';
+    const size = typeof body.size === 'string' ? body.size.trim().slice(0, 10) : 'M';
+    const heightCm = Number(body.heightCm || 168);
+    const weightKg = Number(body.weightKg || 60);
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: [
+          {
+            type: 'image',
+            mime_type: rawMime,
+            data: base64Data,
+          },
+          {
+            type: 'text',
+            text: `Khách đang thử áo: ${productName} | Màu: ${color} | Phom: ${fit} | Chất liệu: ${material} | Size đang ướm: ${size} | Thông số tham khảo: ${heightCm}cm, ${weightKg}kg. Hãy quan sát ảnh vóc dáng/vai/nước da của người mặc để tư vấn size chuẩn nhất, độ hợp màu và 3 gợi ý phối đồ cụ thể.`,
+          },
+        ],
+        system_instruction:
+          'Bạn là chuyên gia tư vấn thử đồ & stylist của SỢI Studio. Trả lời bằng JSON tiếng Việt súc tích, thân thiện, thực tế.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              recommendedSize: { type: 'string' },
+              fitVerdict: { type: 'string' },
+              shoulderAnalysis: { type: 'string' },
+              colorMatchScore: { type: 'number' },
+              colorMatchNote: { type: 'string' },
+              stylingTips: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+            },
+            required: ['recommendedSize', 'fitVerdict', 'shoulderAnalysis', 'colorMatchScore', 'colorMatchNote', 'stylingTips'],
+          },
+        },
+      });
+      const raw = interaction.output_text?.trim();
+      if (!raw) {
+        res.status(502).json({ error: 'AI chưa phân tích được ảnh lúc này.' });
+        return;
+      }
+      res.json(JSON.parse(raw));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Lỗi phân tích thử áo AI.';
+      res.status(502).json({ error: msg });
+    }
   });
 
   // ─── Server-side AI Routes (Gemini Helium via Interactions API) ───
@@ -737,12 +3313,20 @@ async function startServer() {
     const catalog = typeof body.catalogSummary === 'string' ? body.catalogSummary.slice(0, 1200) : '';
     const vouchers = typeof body.voucherSummary === 'string' ? body.voucherSummary.slice(0, 500) : '';
 
+    const shopInfo = await getAuthoritativeShopInfo();
+    const enabledPayments = [
+      shopInfo.enableVietQR ? `VietQR (${shopInfo.bankName})` : null,
+      shopInfo.enableSecondaryBank ? `Chuyển khoản 2 (${shopInfo.secondaryBankName})` : null,
+      shopInfo.enableCard ? 'Thẻ Online' : null,
+      shopInfo.enableCOD ? 'COD' : null,
+    ].filter(Boolean).join('/') || 'COD';
+    const dynamicInstruction = `Bạn là trợ lý CSKH 24/7 của shop áo thun ${shopInfo.brandName}. Chính sách: freeship đơn từ ${shopInfo.freeShipThreshold.toLocaleString('vi-VN')}₫ (phí chuẩn ${shopInfo.shippingFee.toLocaleString('vi-VN')}₫), combo 2 áo giảm ${shopInfo.combo2DiscountPct}%, combo 3+ áo giảm ${shopInfo.combo3DiscountPct}%, đổi size miễn phí ${shopInfo.returnDays} ngày, thanh toán ${enabledPayments}. Liên hệ: hotline ${shopInfo.hotline || 'liên hệ trực tiếp'}, địa chỉ ${shopInfo.address || 'Việt Nam'}, giờ mở cửa ${shopInfo.workingHours || '08:30-21:30'}. Bảng size tham khảo: S (45-54kg), M (55-64kg), L (65-74kg), XL (75-85kg), XXL (86-98kg). Trả lời lịch sự, súc tích 2-4 câu bằng tiếng Việt. Nếu khách hỏi khiếu nại đơn cụ thể, set suggestHandoff=true.`;
+
     try {
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         input: `Câu hỏi khách: ${message}\n\nSản phẩm hiện có: ${catalog}\nVoucher đang bật: ${vouchers}`,
-        system_instruction:
-          'Bạn là trợ lý CSKH 24/7 của shop áo thun SỢI Studio. Chính sách: freeship đơn từ 499.000₫ (phí chuẩn 30.000₫), combo 2 áo giảm 10%, combo 3+ áo giảm 15%, đổi size miễn phí 30 ngày, thanh toán VietQR/Thẻ/COD. Bảng size tham khảo: S (45-54kg), M (55-64kg), L (65-74kg), XL (75-85kg), XXL (86-98kg). Trả lời lịch sự, súc tích 2-4 câu bằng tiếng Việt. Nếu khách hỏi khiếu nại đơn cụ thể, set suggestHandoff=true.',
+        system_instruction: dynamicInstruction,
         store: false,
         response_format: {
           type: 'text',
@@ -824,11 +3408,42 @@ async function startServer() {
     }
   });
 
+  registerStoreExtensions({
+    app,
+    ai,
+    dataDir: path.resolve(process.cwd(), 'data'),
+    broadcast: (event) => broadcast(event as RealtimeEvent),
+    verifyAdminRequest,
+    getGuestOrders: () =>
+      guestOrdersStore.map((g) => ({
+        orderCode: g.order.orderCode,
+        referralCode: g.order.referralCode,
+        orderTotal: g.order.total,
+        status: g.order.status,
+        paymentStatus: g.order.paymentStatus,
+        createdAt: typeof g.order.createdAt === 'string' ? g.order.createdAt : undefined,
+      })),
+  });
+
+  registerSuite100({
+    app,
+    dataDir: path.resolve(process.cwd(), 'data'),
+    broadcast: (event) => broadcast(event as RealtimeEvent),
+    verifyAdminRequest,
+  });
+
   if (IS_PROD) {
     const distDir = path.resolve(__dirname);
+    app.use((req, res, next) => {
+      if (req.path === '/server.mjs' || req.path === '/server.mjs.map') {
+        res.status(404).end();
+        return;
+      }
+      next();
+    });
     app.use(express.static(distDir));
     app.get('*', (req, res) => {
-      if (req.path.startsWith('/api/')) {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
         res.status(404).json({ error: 'Không tìm thấy endpoint.' });
         return;
       }

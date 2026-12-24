@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   AlertTriangle,
+  ArrowLeft,
   BarChart3,
   Bell,
+  BellRing,
+  Camera,
+  Check,
   ClipboardList,
-  Database,
   Download,
   Eye,
   EyeOff,
@@ -12,22 +16,35 @@ import {
   History,
   ImagePlus,
   KeyRound,
+  Layers,
   Link2,
+  ListChecks,
   Lock,
   LogOut,
+  Mail,
   Menu,
   MessageSquare,
   Package,
+  Pencil,
+  Phone,
+  Pin,
   Plus,
   Printer,
+  QrCode,
+  RefreshCw,
   RotateCcw,
   Send,
   Shield,
   Shirt,
   Sparkles,
+  StickyNote,
+  Store,
   Tag,
   Trash2,
+  TrendingUp,
+  Truck,
   Upload,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -46,21 +63,49 @@ import {
   YAxis,
 } from 'recharts';
 import { useApp } from '../contexts/AppContext';
-import { SEED_PRODUCTS } from '../data/seedCatalog';
+import teeObsidianImg from '../assets/images/tee_heavy_obsidian_1797908459396.jpg';
+import teeChalkImg from '../assets/images/tee_heavy_chalk_1797908460163.jpg';
+import teeCobaltImg from '../assets/images/tee_cobalt_pocket_1797908458336.jpg';
+import teeBabyImg from '../assets/images/tee_women_baby_1797908458427.jpg';
+import teeSlateImg from '../assets/images/tee_men_slate_1797908459213.jpg';
 import {
   buildOrdersCsv,
   canAccessAdminSection,
   CATEGORY_LABELS,
   computeExtendedAnalytics,
+  computeProfitAnalytics,
   computeRevenueStats,
+  formatPaymentMethodLabel,
   formatVND,
+  getOrderTimestampValue,
   isSafeImageUrl,
+  normalizePhoneForLookup,
   ORDER_STATUS_LABELS,
   variantStockKey,
 } from '../utils/commerce';
+import {
+  assessCodRisk,
+  buildCustomerCrmProfiles,
+  COD_RISK_LABELS,
+  CUSTOMER_TIER_LABELS,
+} from '../utils/crm';
+import { aggregateAttributionStats, formatAttributionLabel } from '../utils/attribution';
+import { formatCarrierLabel, getCarrierTrackingUrl } from '../utils/shipping';
+import { canDeleteStaffMember } from '../utils/features';
+import { BOOTSTRAP_ADMIN_EMAIL } from '../lib/firebase';
+import { isPermanentImageUrl, prepareImageDataUrlForUpload, uploadImageDataUrl } from '../utils/mediaUpload';
+import {
+  countOrdersByStatus,
+  getAdminBottomTabShortLabel,
+  getOrderStatusBadgeClass,
+  ORDER_STATUS_SHORT_LABELS,
+  ORDER_STATUS_TAB_ORDER,
+  pickAdminMobileBottomTabs,
+} from '../utils/adminMobile';
 import { ProductImage } from './ProductImage';
 import type {
   Category,
+  CustomerTier,
   DiscountType,
   Order,
   OrderStatus,
@@ -70,39 +115,82 @@ import type {
   ReturnRequestStatus,
   RoleTitle,
   SizeOption,
+  UniformRequestStatus,
+  Voucher,
 } from '../types';
+import {
+  computeExpenseTotals,
+  computePerSizeLowStock,
+  computeTrueNetProfit,
+  getNextOrderStatus,
+} from '../utils/adminOps';
 import { ToastStack } from './ToastStack';
+import { AdminShopInfoTab } from './AdminShopInfoTab';
+import { AdminQuickRepliesTab } from './AdminQuickRepliesTab';
+import { QrOrderScannerModal } from './QrOrderScannerModal';
+import { BatchPrintModal } from './BatchPrintModal';
+import {
+  CustomerNoteModal,
+  DailyDigestCard,
+  ExpensesAndStaffPanel,
+  OrderNoteModal,
+  PerSizeLowStockPanel,
+} from './AdminOpsExtras';
+import { AdminExtensionsPanel } from './AdminExtensionsPanel';
+import { ImageCropperModal } from './ImageCropperModal';
+import { GoogleDriveShirtPanel } from './GoogleDriveShirtPanel';
+import { PackingProofModal } from './PackingProofModal';
+import {
+  buildPublicDriveImageUrl,
+  buildShirtDriveFileName,
+  clearDriveAccessToken,
+  connectGoogleDrive,
+  DEFAULT_DRIVE_FOLDER_NAME,
+  deleteDriveFile,
+  DriveAuthError,
+  type DriveFileItem,
+  type DriveFolderInfo,
+  ensureDriveFilePublicImageUrl,
+  extractGoogleDriveFileId,
+  findOrCreateShirtFolder,
+  getDriveAccessToken,
+  getDriveUserEmail,
+  listFilesInDriveFolder,
+  loadDrivePreferences,
+  normalizeDriveShareImageUrl,
+  saveDrivePreferences,
+  uploadImageDataUrlToDrive,
+} from '../lib/googleDrive';
+import { AdminChecklistTab } from './AdminChecklistTab';
+import { AdminSuite100Panel } from './suite100/AdminSuite100Panel';
 
 type AdminSection =
   | 'analytics'
   | 'orders'
+  | 'crm'
+  | 'uniforms'
   | 'returns'
   | 'products'
   | 'inventory'
   | 'vouchers'
+  | 'notifications'
   | 'reviews'
   | 'support'
+  | 'quick_replies'
+  | 'checklist'
+  | 'extensions'
+  | 'suite100'
   | 'audit'
+  | 'shop'
   | 'roles';
 
-const QUICK_REPLIES = [
-  {
-    label: 'Tư vấn size',
-    text: 'Dạ chào bạn! Bạn cho SỢI biết chiều cao và cân nặng để mình tư vấn size áo chuẩn nhất nhé.',
-  },
-  {
-    label: 'Phí ship & Freeship',
-    text: 'Dạ SỢI Studio đồng giá ship 30.000₫ toàn quốc và miễn phí vận chuyển cho đơn từ 499.000₫ ạ.',
-  },
-  {
-    label: 'Đổi size 30 ngày',
-    text: 'Dạ shop hỗ trợ đổi size miễn phí trong 30 ngày kể từ khi nhận hàng (áo còn nguyên tem mác). Bạn có thể tạo yêu cầu trong mục Tài khoản nhé.',
-  },
-  {
-    label: 'Ưu đãi Combo',
-    text: 'Dạ khi mua tự chọn 2 áo bất kỳ sẽ tự giảm ngay 10%, từ 3 áo trở lên giảm 15% trực tiếp trong giỏ hàng ạ!',
-  },
-];
+const UNIFORM_STATUS_LABELS: Record<UniformRequestStatus, string> = {
+  pending: 'Chờ báo giá',
+  quoted: 'Đã gửi báo giá',
+  approved: 'Đã duyệt mẫu',
+  completed: 'Đã hoàn tất',
+  cancelled: 'Đã hủy',
+};
 
 const RETURN_STATUS_LABELS: Record<ReturnRequestStatus, string> = {
   pending: 'Chờ duyệt',
@@ -124,10 +212,13 @@ interface AdminPortalProps {
   onExitToStore: () => void;
 }
 
-const IMAGE_PRESETS = SEED_PRODUCTS.slice(0, 5).map((p) => ({
-  label: p.name.replace('Áo Thun ', ''),
-  url: p.imageUrl,
-}));
+const IMAGE_PRESETS = [
+  { label: 'Obsidian Boxy', url: teeObsidianImg },
+  { label: 'Chalk Heavy', url: teeChalkImg },
+  { label: 'Cobalt Pocket', url: teeCobaltImg },
+  { label: 'Baby Tee Nữ', url: teeBabyImg },
+  { label: 'Slate Cổ Tròn', url: teeSlateImg },
+];
 
 export function AdminPortal({ onExitToStore }: AdminPortalProps) {
   const {
@@ -148,9 +239,19 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
     returnRequests,
     inventoryLogs,
     auditLogs,
+    adminExpenses,
+    orderInternalMetaMap,
+    customerInternalNotesMap,
     storedChatRooms,
+    uniformRequests,
+    restockAlerts,
+    customerNotifications,
+    notifyServiceConfig,
+    refreshAdminOpsData,
     flashSale,
     saveFlashSale,
+    shopInfo,
+    quickReplies,
     chatMessages,
     chatThreads,
     joinChatRoom,
@@ -162,18 +263,28 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
     notificationsEnabled,
     requestNotificationPermission,
     wsConnected,
-    seedCatalogToFirestore,
     saveProduct,
     deleteProduct,
     recordInventoryAdjustment,
     updateOrderStatus,
+    deleteOrder,
+    createOrderWaybill,
     updateReturnRequestStatus,
+    updateUniformRequestStatus,
+    notifyRestockAlerts,
+    deleteRestockAlert,
+    sendCustomerNotification,
     saveVoucher,
     deleteVoucher,
     toggleReviewVisibility,
     deleteReview,
     addAdminMember,
     removeAdminMember,
+    addAdminExpense,
+    deleteAdminExpense,
+    saveOrderInternalMeta,
+    saveCustomerInternalNote,
+    sendDailyDigestAlert,
     notify,
   } = useApp();
 
@@ -183,8 +294,64 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
   // Orders filter & printable invoice
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [orderCodRiskOnly, setOrderCodRiskOnly] = useState(false);
   const [trackingDrafts, setTrackingDrafts] = useState<Record<string, string>>({});
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
+  const [invoiceLayout, setInvoiceLayout] = useState<'a5' | 'a6'>('a5');
+  const [invoiceQrDataUrl, setInvoiceQrDataUrl] = useState('');
+  const [checkedPickItems, setCheckedPickItems] = useState<Record<number, boolean>>({});
+  const [waybillCreatingId, setWaybillCreatingId] = useState<string | null>(null);
+  const [notifyingOrderId, setNotifyingOrderId] = useState<string | null>(null);
+  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState<string | null>(null);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [batchPrintOpen, setBatchPrintOpen] = useState(false);
+  const [packingOrder, setPackingOrder] = useState<Order | null>(null);
+  const [noteTargetOrder, setNoteTargetOrder] = useState<Order | null>(null);
+  const [noteTargetCustomer, setNoteTargetCustomer] = useState<{
+    phoneKey: string;
+    name: string;
+    phone: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!invoiceOrder) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInvoiceOrder(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [invoiceOrder]);
+
+  useEffect(() => {
+    setCheckedPickItems({});
+    if (!invoiceOrder) {
+      setInvoiceQrDataUrl('');
+      return;
+    }
+    const codVal = invoiceOrder.paymentStatus === 'paid' ? 0 : Math.round(invoiceOrder.total);
+    const payload = `SOI:${invoiceOrder.orderCode}|${invoiceOrder.waybillCode || ''}|COD:${codVal}`;
+    let cancelled = false;
+    QRCode.toDataURL(payload, { width: 128, margin: 1 })
+      .then((url) => {
+        if (!cancelled) setInvoiceQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setInvoiceQrDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoiceOrder]);
+
+  // CRM, Uniforms & Notifications state
+  const [crmSearch, setCrmSearch] = useState('');
+  const [crmTierFilter, setCrmTierFilter] = useState<'all' | CustomerTier>('all');
+  const [uniformNoteDrafts, setUniformNoteDrafts] = useState<Record<string, string>>({});
+  const [notifyingAlertId, setNotifyingAlertId] = useState<string | null>(null);
+  const [notifyingAllRestock, setNotifyingAllRestock] = useState(false);
 
   // Product form
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -192,6 +359,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
   const [prodSku, setProdSku] = useState('');
   const [prodCat, setProdCat] = useState<Category>('unisex');
   const [prodPrice, setProdPrice] = useState('349000');
+  const [prodCostPrice, setProdCostPrice] = useState('150000');
   const [prodStock, setProdStock] = useState('30');
   const [prodMaterial, setProdMaterial] = useState('100% Cotton Organic 280GSM');
   const [prodFit, setProdFit] = useState('Boxy Unisex');
@@ -203,6 +371,19 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
   const [prodVariantStock, setProdVariantStock] = useState<Record<string, number>>({});
   const [uploadingImage, setUploadingImage] = useState<'primary' | 'secondary' | null>(null);
   const [imageUploadError, setImageUploadError] = useState('');
+  const [drivePrefs, setDrivePrefs] = useState(() => loadDrivePreferences());
+  const [driveConnected, setDriveConnected] = useState(() => Boolean(getDriveAccessToken()));
+  const [driveConnecting, setDriveConnecting] = useState(false);
+  const [driveUserEmail, setDriveUserEmail] = useState<string | null>(() => getDriveUserEmail());
+  const [driveFolder, setDriveFolder] = useState<DriveFolderInfo | null>(() => loadDrivePreferences().cachedFolder || null);
+  const [driveFiles, setDriveFiles] = useState<DriveFileItem[]>([]);
+  const [driveLoadingFiles, setDriveLoadingFiles] = useState(false);
+  const [driveError, setDriveError] = useState('');
+  const [cropState, setCropState] = useState<{ open: boolean; slot: 'primary' | 'secondary'; dataUrl: string }>({
+    open: false,
+    slot: 'primary',
+    dataUrl: '',
+  });
   const [showProductForm, setShowProductForm] = useState(false);
   const [copyLoading, setCopyLoading] = useState(false);
   const [copyError, setCopyError] = useState('');
@@ -217,6 +398,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
 
   // Inventory adjustment form
   const [invProductId, setInvProductId] = useState('');
+  const [invVariantKey, setInvVariantKey] = useState('ALL');
   const [invType, setInvType] = useState<'restock' | 'adjust' | 'return'>('restock');
   const [invQty, setInvQty] = useState('10');
   const [invReason, setInvReason] = useState('');
@@ -225,14 +407,17 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
   const [rmaNoteDrafts, setRmaNoteDrafts] = useState<Record<string, string>>({});
 
   // Voucher form
+  const [editingVoucherId, setEditingVoucherId] = useState<string | null>(null);
   const [vCode, setVCode] = useState('');
   const [vTitle, setVTitle] = useState('');
+  const [vDescription, setVDescription] = useState('');
   const [vType, setVType] = useState<DiscountType>('percent');
   const [vValue, setVValue] = useState('10');
   const [vMin, setVMin] = useState('300000');
   const [vMax, setVMax] = useState('50000');
   const [vLimit, setVLimit] = useState('100');
   const [vExpires, setVExpires] = useState('2028-12-31');
+  const voucherFormRef = useRef<HTMLFormElement | null>(null);
 
   // Flash Sale form
   const [fsEnabled, setFsEnabled] = useState(false);
@@ -259,13 +444,25 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
   // Support chat inbox
   const [selectedRoomId, setSelectedRoomId] = useState('');
   const [chatReply, setChatReply] = useState('');
+  const [autoSendQuickReply, setAutoSendQuickReply] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const slashQuery = chatReply.startsWith('/') ? chatReply.slice(1).trim().toLowerCase() : null;
+  const slashMatches = useMemo(() => {
+    if (slashQuery === null) return [];
+    return quickReplies.filter(
+      (qr) =>
+        qr.shortcut.toLowerCase().includes(`/${slashQuery}`) ||
+        qr.label.toLowerCase().includes(slashQuery) ||
+        qr.text.toLowerCase().includes(slashQuery),
+    );
+  }, [slashQuery, quickReplies]);
 
   useEffect(() => {
     if (section === 'support' && selectedRoomId) {
-      joinChatRoom(selectedRoomId, 'admin', user?.displayName || 'CSKH SỢI Studio');
+      joinChatRoom(selectedRoomId, 'admin', user?.displayName || `CSKH ${shopInfo.brandName}`);
     }
-  }, [section, selectedRoomId, user?.displayName, joinChatRoom]);
+  }, [section, selectedRoomId, user?.displayName, shopInfo.brandName, joinChatRoom]);
 
   useEffect(() => {
     if (section === 'support') {
@@ -273,11 +470,19 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
     }
   }, [chatMessages, section]);
 
+  useEffect(() => {
+    if (isAdmin && (section === 'notifications' || section === 'uniforms' || section === 'orders' || section === 'products')) {
+      void refreshAdminOpsData();
+    }
+  }, [isAdmin, section, refreshAdminOpsData]);
+
   // Role form
   const [roleUid, setRoleUid] = useState('');
   const [roleEmail, setRoleEmail] = useState('');
   const [roleName, setRoleName] = useState('');
   const [roleTitle, setRoleTitle] = useState<RoleTitle>('manager');
+  const [confirmDeleteStaffUid, setConfirmDeleteStaffUid] = useState<string | null>(null);
+  const [deletingStaffUid, setDeletingStaffUid] = useState<string | null>(null);
 
   // Separate Admin Portal passcode gate (Layer 1 before Google Auth + RBAC)
   const GATE_STORAGE_KEY = 'soi_studio_admin_gate_v1';
@@ -334,27 +539,198 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
     () => computeExtendedAnalytics(adminOrders),
     [adminOrders],
   );
+  const profitStats = useMemo(
+    () => computeProfitAnalytics(adminOrders, adminProducts),
+    [adminOrders, adminProducts],
+  );
+  const crmProfiles = useMemo(
+    () => buildCustomerCrmProfiles(adminOrders),
+    [adminOrders],
+  );
+  const highRiskCrmCount = useMemo(
+    () => crmProfiles.filter((c) => c.codRisk.level === 'high').length,
+    [crmProfiles],
+  );
+  const filteredCrmProfiles = useMemo(() => {
+    const q = crmSearch.trim().toLowerCase();
+    const list = crmProfiles.filter((c) => {
+      if (crmTierFilter !== 'all' && c.tier !== crmTierFilter) return false;
+      if (!q) return true;
+      const phoneKey = normalizePhoneForLookup(c.phone);
+      const cNote = phoneKey ? customerInternalNotesMap[phoneKey] : undefined;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        Boolean(cNote?.note?.toLowerCase().includes(q)) ||
+        Boolean(cNote?.usualSize?.toLowerCase().includes(q)) ||
+        Boolean(cNote?.tags?.some((t) => t.toLowerCase().includes(q)))
+      );
+    });
+    return [...list].sort((a, b) => {
+      const aKey = normalizePhoneForLookup(a.phone);
+      const bKey = normalizePhoneForLookup(b.phone);
+      const aPin = aKey && customerInternalNotesMap[aKey]?.pinned ? 1 : 0;
+      const bPin = bKey && customerInternalNotesMap[bKey]?.pinned ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return b.totalSpent - a.totalSpent;
+    });
+  }, [crmProfiles, crmSearch, crmTierFilter, customerInternalNotesMap]);
+
+  const attributionStats = useMemo(
+    () => aggregateAttributionStats(adminOrders),
+    [adminOrders],
+  );
   const lowStockProducts = useMemo(
     () => adminProducts.filter((p) => p.stock <= 10),
     [adminProducts],
   );
+  const perSizeLowStock = useMemo(
+    () => computePerSizeLowStock(adminProducts, 5),
+    [adminProducts],
+  );
+  const canManageExpenses = isBootstrapAdmin || adminRoleTitle === 'owner' || adminRoleTitle === 'manager';
+  const expenseTotals = useMemo(() => computeExpenseTotals(adminExpenses), [adminExpenses]);
+  const trueProfit = useMemo(
+    () => computeTrueNetProfit(profitStats.netProductRevenue, profitStats.totalCogs, expenseTotals.grandTotal),
+    [profitStats.netProductRevenue, profitStats.totalCogs, expenseTotals.grandTotal],
+  );
+  const todayDigestStats = useMemo(() => {
+    const todayKey = new Date().toLocaleDateString('vi-VN');
+    let todayOrdersCount = 0;
+    let todayRevenue = 0;
+    let highRiskCodCount = 0;
+    for (const o of adminOrders) {
+      if (o.status !== 'cancelled') {
+        const ts = getOrderTimestampValue(o);
+        if (ts > 0 && new Date(ts).toLocaleDateString('vi-VN') === todayKey) {
+          todayOrdersCount += 1;
+          todayRevenue += o.total;
+        }
+        if (o.paymentMethod === 'cod') {
+          const r = assessCodRisk(adminOrders, o.customerPhone, o.paymentMethod, o.id);
+          if (r.level === 'high') highRiskCodCount += 1;
+        }
+      }
+    }
+    return { todayOrdersCount, todayRevenue, highRiskCodCount };
+  }, [adminOrders]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
-    return adminOrders.filter((o) => {
+    const list = adminOrders.filter((o) => {
       if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
+      if (orderCodRiskOnly) {
+        const risk = assessCodRisk(adminOrders, o.customerPhone, o.paymentMethod, o.id);
+        if (o.paymentMethod !== 'cod' || risk.level === 'low') return false;
+      }
       if (!q) return true;
+      const meta = orderInternalMetaMap[o.id];
       return (
         o.orderCode.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
-        o.customerPhone.toLowerCase().includes(q)
+        o.customerPhone.toLowerCase().includes(q) ||
+        Boolean(meta?.internalNote?.toLowerCase().includes(q))
       );
     });
-  }, [adminOrders, orderSearch, orderStatusFilter]);
+    return [...list].sort((a, b) => {
+      const aPin = orderInternalMetaMap[a.id]?.internalPinned ? 1 : 0;
+      const bPin = orderInternalMetaMap[b.id]?.internalPinned ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return getOrderTimestampValue(b) - getOrderTimestampValue(a);
+    });
+  }, [adminOrders, orderSearch, orderStatusFilter, orderCodRiskOnly, orderInternalMetaMap]);
+
+  const selectedOrders = useMemo(
+    () => adminOrders.filter((o) => selectedOrderIds.includes(o.id)),
+    [adminOrders, selectedOrderIds],
+  );
+  const allFilteredSelected =
+    filteredOrders.length > 0 && filteredOrders.every((o) => selectedOrderIds.includes(o.id));
+
+  const toggleOrderSelected = (orderId: string) => {
+    setSelectedOrderIds((prev) =>
+      prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId],
+    );
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      const visibleSet = new Set(filteredOrders.map((o) => o.id));
+      setSelectedOrderIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const next = new Set(selectedOrderIds);
+      for (const o of filteredOrders) next.add(o.id);
+      setSelectedOrderIds(Array.from(next));
+    }
+  };
+
+  const runBulkStatus = async (targetStatus: OrderStatus) => {
+    if (selectedOrders.length === 0) return;
+    setBulkBusy(targetStatus);
+    try {
+      let okCount = 0;
+      for (const ord of selectedOrders) {
+        if (ord.status === targetStatus || ord.status === 'cancelled') continue;
+        await updateOrderStatus(ord.id, targetStatus, ord.paymentStatus, ord.trackingNote);
+        okCount += 1;
+      }
+      if (okCount > 0) {
+        notify(`Đã cập nhật ${okCount} đơn sang "${ORDER_STATUS_LABELS[targetStatus]}".`, 'success');
+      }
+      setSelectedOrderIds([]);
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
+  const runBulkWaybills = async () => {
+    const candidates = selectedOrders.filter((o) => !o.waybillCode && o.status !== 'cancelled');
+    if (candidates.length === 0) {
+      notify('Các đơn đã chọn đều đã có mã vận đơn hoặc đã hủy.', 'info');
+      return;
+    }
+    setBulkBusy('waybill');
+    try {
+      let created = 0;
+      for (const ord of candidates) {
+        const code = await createOrderWaybill(ord);
+        if (code) created += 1;
+      }
+      notify(`Đã tạo thành công ${created}/${candidates.length} vận đơn.`, 'success');
+      setSelectedOrderIds([]);
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
+  const handleCopyDigestText = (text: string) => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(text)
+        .then(() => notify('Đã sao chép báo cáo để dán vào Zalo / Telegram.', 'success'))
+        .catch(() => notify('Không thể sao chép tự động, vui lòng thử lại.', 'error'));
+    } else {
+      notify('Trình duyệt không hỗ trợ sao chép tự động.', 'error');
+    }
+  };
+
+  const orderStatusCounts = useMemo(
+    () => countOrdersByStatus(adminOrders),
+    [adminOrders],
+  );
 
   const pendingReturnsCount = useMemo(
     () => returnRequests.filter((r) => r.status === 'pending').length,
     [returnRequests],
+  );
+  const pendingUniformsCount = useMemo(
+    () => uniformRequests.filter((u) => u.status === 'pending').length,
+    [uniformRequests],
+  );
+  const waitingRestockCount = useMemo(
+    () => restockAlerts.filter((a) => a.status === 'waiting').length,
+    [restockAlerts],
   );
 
   const mergedChatThreads = useMemo(() => {
@@ -705,27 +1081,36 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
   }
 
   const allNavItems: Array<{ id: AdminSection; label: string; icon: typeof BarChart3; badge?: number }> = [
-    { id: 'analytics', label: 'Thống kê doanh thu', icon: BarChart3 },
+    { id: 'analytics', label: 'Doanh thu & Lợi nhuận', icon: BarChart3 },
     { id: 'orders', label: 'Quản lý đơn hàng', icon: Package, badge: unreadOrdersCount || stats.pendingOrdersCount || undefined },
+    { id: 'crm', label: 'Khách hàng (CRM)', icon: Users, badge: highRiskCrmCount || undefined },
+    { id: 'uniforms', label: 'Đặt đồng phục & Sỉ', icon: Layers, badge: pendingUniformsCount || undefined },
     { id: 'returns', label: 'Đổi size / Trả hàng', icon: RotateCcw, badge: pendingReturnsCount || undefined },
     { id: 'products', label: 'Sản phẩm & kho', icon: Shirt, badge: lowStockProducts.length || undefined },
     { id: 'inventory', label: 'Nhập hàng & lịch sử kho', icon: History },
     { id: 'vouchers', label: 'Voucher & Flash Sale', icon: Tag },
+    { id: 'notifications', label: 'Nhắc hàng & ZNS/Email', icon: BellRing, badge: waitingRestockCount || undefined },
     { id: 'reviews', label: 'Đánh giá sản phẩm', icon: MessageSquare },
     { id: 'support', label: 'Tin nhắn hỗ trợ', icon: Headphones, badge: mergedChatThreads.length || undefined },
+    { id: 'quick_replies', label: 'Tin nhắn nhanh', icon: Zap, badge: quickReplies.length || undefined },
+    { id: 'checklist', label: 'Checklist vận hành', icon: ListChecks },
+    { id: 'extensions', label: 'Tính năng mở rộng', icon: Sparkles },
+    { id: 'suite100', label: 'Trung tâm 100 tính năng', icon: Layers },
     { id: 'audit', label: 'Nhật ký quản trị', icon: ClipboardList },
+    { id: 'shop', label: 'Thông tin shop', icon: Store },
     { id: 'roles', label: 'Phân quyền', icon: Shield },
   ];
   const navItems = allNavItems.filter((item) =>
     canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, item.id),
   );
+  const mobileBottomTabs = pickAdminMobileBottomTabs(navItems);
 
   const handleExportCsv = () => {
     if (adminOrders.length === 0) {
       notify('Chưa có đơn hàng để xuất CSV.', 'info');
       return;
     }
-    const csv = buildOrdersCsv(adminOrders);
+    const csv = buildOrdersCsv(adminOrders, adminProducts);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -735,7 +1120,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    notify('Đã xuất báo cáo doanh thu CSV.', 'success');
+    notify('Đã xuất báo cáo doanh thu & lợi nhuận CSV.', 'success');
   };
 
   const handleSaveFlashSale = async (e: React.FormEvent) => {
@@ -758,6 +1143,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
     setProdSku(`SOI-${Math.floor(100 + Math.random() * 899)}`);
     setProdCat('unisex');
     setProdPrice('349000');
+    setProdCostPrice('150000');
     setProdStock('30');
     setProdMaterial('100% Cotton Organic 280GSM');
     setProdFit('Boxy Unisex');
@@ -779,6 +1165,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
     setProdSku(p.sku);
     setProdCat(p.category);
     setProdPrice(String(p.price));
+    setProdCostPrice(String(p.costPrice ?? 0));
     setProdStock(String(p.stock));
     setProdMaterial(p.material);
     setProdFit(p.fit);
@@ -861,49 +1248,367 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
       delta,
       type: invType,
       reason: invReason.trim() || INVENTORY_TYPE_LABELS[invType],
+      ...(invVariantKey && invVariantKey !== 'ALL' ? { variantKey: invVariantKey } : {}),
     });
     setInvQty('10');
     setInvReason('');
+    setInvVariantKey('ALL');
   };
 
-  const handleUploadImage = async (file: File | undefined, slot: 'primary' | 'secondary') => {
-    if (!file) return;
-    setImageUploadError('');
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setImageUploadError('Vui lòng chọn ảnh định dạng JPG, PNG hoặc WebP.');
-      return;
-    }
-    if (file.size > 4 * 1024 * 1024) {
-      setImageUploadError('Dung lượng ảnh tối đa là 4MB.');
-      return;
-    }
+  const syncDriveFolderAndFiles = async (accessToken: string) => {
+    const folder = await findOrCreateShirtFolder(accessToken, drivePrefs.folderName || DEFAULT_DRIVE_FOLDER_NAME);
+    setDriveFolder(folder);
+    const nextPrefs = { ...drivePrefs, cachedFolder: folder };
+    setDrivePrefs(nextPrefs);
+    saveDrivePreferences(nextPrefs);
+    const files = await listFilesInDriveFolder(accessToken, folder.id);
+    setDriveFiles(files);
+    return folder;
+  };
 
-    setUploadingImage(slot);
+  const handleConnectDrive = async () => {
+    setDriveConnecting(true);
+    setDriveError('');
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh.'));
-        reader.readAsDataURL(file);
-      });
-      const resp = await fetch('/api/uploads', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataUrl }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
-      if (!resp.ok || !data.url) {
-        throw new Error(data.error || 'Tải ảnh lên thất bại.');
+      const { accessToken, user: driveUser } = await connectGoogleDrive();
+      setDriveConnected(true);
+      setDriveUserEmail(driveUser.email || null);
+      setDriveLoadingFiles(true);
+      const folder = await syncDriveFolderAndFiles(accessToken);
+      notify(`Đã kết nối Google Drive & sẵn sàng thư mục "${folder.name}".`, 'success');
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        setDriveConnected(false);
+        setDriveError(err.message);
+      } else {
+        setDriveError(err instanceof Error ? err.message : 'Chưa thể kết nối Google Drive. Vui lòng thử lại.');
       }
-      if (slot === 'primary') setProdImg(data.url);
-      else setProdSecondaryImg(data.url);
-      notify('Đã tải ảnh sản phẩm thành công.', 'success');
+    } finally {
+      setDriveConnecting(false);
+      setDriveLoadingFiles(false);
+    }
+  };
+
+  const handleDisconnectDrive = () => {
+    clearDriveAccessToken();
+    setDriveConnected(false);
+    setDriveUserEmail(null);
+    setDriveFiles([]);
+    setDriveError('');
+    notify('Đã ngắt phiên kết nối Google Drive.', 'info');
+  };
+
+  const handleToggleDriveAutoUpload = (enabled: boolean) => {
+    const nextPrefs = { ...drivePrefs, autoUpload: enabled };
+    setDrivePrefs(nextPrefs);
+    saveDrivePreferences(nextPrefs);
+  };
+
+  const handleRefreshDrive = async () => {
+    const token = getDriveAccessToken();
+    if (!token) {
+      setDriveConnected(false);
+      setDriveError('Phiên kết nối Google Drive đã hết hạn. Vui lòng kết nối lại.');
+      return;
+    }
+    setDriveLoadingFiles(true);
+    setDriveError('');
+    try {
+      await syncDriveFolderAndFiles(token);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        setDriveConnected(false);
+        setDriveError(err.message);
+      } else {
+        setDriveError(err instanceof Error ? err.message : 'Không thể làm mới thư mục Drive.');
+      }
+    } finally {
+      setDriveLoadingFiles(false);
+    }
+  };
+
+  const handleDeleteDriveFile = async (file: DriveFileItem) => {
+    const token = getDriveAccessToken();
+    if (!token) {
+      setDriveConnected(false);
+      setDriveError('Phiên kết nối Google Drive đã hết hạn. Vui lòng kết nối lại.');
+      return;
+    }
+    try {
+      await deleteDriveFile(token, file.id);
+      setDriveFiles((prev) => prev.filter((f) => f.id !== file.id));
+      notify(`Đã xóa "${file.name}" khỏi Google Drive.`, 'info');
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        setDriveConnected(false);
+        setDriveError(err.message);
+      } else {
+        notify(err instanceof Error ? err.message : 'Không thể xóa ảnh trên Google Drive.', 'error');
+      }
+    }
+  };
+
+  const syncEditedProductImageUrl = async (
+    slot: 'primary' | 'secondary',
+    nextUrl: string,
+  ): Promise<boolean> => {
+    if (!editingProductId) return false;
+    const existingProd = adminProducts.find((item) => item.id === editingProductId);
+    if (!existingProd) return false;
+    const rawColors = prodColors.length > 0 ? prodColors : existingProd.colors;
+    const sanitizedColors = rawColors.slice(0, 8).map((c) => {
+      const cleanColorImg = c.imageUrl ? normalizeDriveShareImageUrl(c.imageUrl) : '';
+      return {
+        name: c.name.trim().slice(0, 40) || 'Mặc định',
+        hex: c.hex || '#232325',
+        ...(cleanColorImg && isSafeImageUrl(cleanColorImg) && cleanColorImg.length <= 500
+          ? { imageUrl: cleanColorImg }
+          : {}),
+      };
+    });
+    const rawSku = (prodSku.trim() || existingProd.sku || 'SOI-ITEM').slice(0, 40);
+    const safeSku = rawSku.length >= 2 ? rawSku : 'SOI-ITEM';
+    const rawName = (prodName.trim() || existingProd.name || 'Sản phẩm').slice(0, 120);
+    const safeName = rawName.length >= 2 ? rawName : 'Sản phẩm';
+    await saveProduct({
+      id: existingProd.id,
+      sku: safeSku,
+      name: safeName,
+      category: prodCat || existingProd.category,
+      price: Math.min(50000000, Math.max(1000, Math.round(Number(prodPrice) || existingProd.price))),
+      costPrice: Math.min(50000000, Math.max(0, Math.round(Number(prodCostPrice) || existingProd.costPrice || 0))),
+      compareAtPrice: Math.min(50000000, Math.max(0, Math.round(existingProd.compareAtPrice || 0))),
+      description: (prodDesc.trim() || existingProd.description).slice(0, 1200),
+      material: (prodMaterial.trim() || existingProd.material || '100% Cotton').slice(0, 160),
+      fit: (prodFit.trim() || existingProd.fit || 'Relaxed').slice(0, 80),
+      imageUrl: (slot === 'primary' ? nextUrl : (normalizeDriveShareImageUrl(prodImg) || existingProd.imageUrl)).slice(0, 500),
+      secondaryImageUrl: (
+        slot === 'secondary'
+          ? nextUrl
+          : (normalizeDriveShareImageUrl(prodSecondaryImg) || existingProd.secondaryImageUrl || '')
+      ).slice(0, 500),
+      colors: sanitizedColors.length > 0 ? sanitizedColors : [{ name: 'Đen', hex: '#232325' }],
+      sizes: (prodSizes.length > 0 ? prodSizes : existingProd.sizes).slice(0, 6),
+      stock: Math.min(100000, Math.max(0, Math.floor(existingProd.stock))),
+      ...(existingProd.variantStock ? { variantStock: existingProd.variantStock } : {}),
+      featured: existingProd.featured,
+      active: existingProd.active,
+    });
+    return true;
+  };
+
+  const uploadPreparedDataUrl = async (
+    uploadDataUrl: string,
+    slot: 'primary' | 'secondary',
+    options?: { forceDriveToken?: string; preferDrive?: boolean },
+  ) => {
+    setUploadingImage(slot);
+    setImageUploadError('');
+    try {
+      const activeDriveToken = options?.forceDriveToken || getDriveAccessToken();
+      const shouldUseDrive = Boolean(
+        activeDriveToken && (options?.preferDrive ?? drivePrefs.autoUpload),
+      );
+      let driveFallbackNote = '';
+
+      if (shouldUseDrive && activeDriveToken) {
+        try {
+          const targetFolder =
+            driveFolder ||
+            (await findOrCreateShirtFolder(
+              activeDriveToken,
+              drivePrefs.folderName || DEFAULT_DRIVE_FOLDER_NAME,
+            ));
+          if (!driveFolder) {
+            setDriveFolder(targetFolder);
+            const nextPrefs = { ...drivePrefs, cachedFolder: targetFolder };
+            setDrivePrefs(nextPrefs);
+            saveDrivePreferences(nextPrefs);
+          }
+          const fileName = buildShirtDriveFileName(
+            prodName.trim() || 'ao-thun',
+            slot,
+            'image/jpeg',
+          );
+          const savedFile = await uploadImageDataUrlToDrive(activeDriveToken, {
+            dataUrl: uploadDataUrl,
+            fileName,
+            folderId: targetFolder.id,
+            makePublic: true,
+          });
+          const publicUrl = savedFile.publicImageUrl || buildPublicDriveImageUrl(savedFile.id);
+          if (slot === 'primary') setProdImg(publicUrl);
+          else setProdSecondaryImg(publicUrl);
+          setDriveFiles((prev) => [
+            savedFile,
+            ...prev.filter((item) => item.id !== savedFile.id),
+          ]);
+          const synced = await syncEditedProductImageUrl(slot, publicUrl);
+          notify(
+            `Đã lưu ảnh lên Google Drive "${targetFolder.name}" & tự đổi thành link ảnh cố định${
+              synced ? ' (đã đồng bộ lên web)' : ''
+            }.`,
+            'success',
+          );
+          return;
+        } catch (driveErr) {
+          if (driveErr instanceof DriveAuthError) {
+            setDriveConnected(false);
+            setDriveError(driveErr.message);
+            driveFallbackNote = ' (Phiên Drive vừa hết hạn, đã chuyển sang lưu dự phòng.)';
+          } else {
+            const msg =
+              driveErr instanceof Error ? driveErr.message : 'Không thể lưu lên Google Drive.';
+            setDriveError(msg);
+            driveFallbackNote = ' (Chưa lưu được lên Drive, đã chuyển sang lưu dự phòng.)';
+          }
+        }
+      }
+
+      const uploaded = await uploadImageDataUrl(uploadDataUrl);
+      if (slot === 'primary') setProdImg(uploaded.url);
+      else setProdSecondaryImg(uploaded.url);
+      const syncedFallback =
+        uploaded.provider === 'cloudinary'
+          ? await syncEditedProductImageUrl(slot, uploaded.url)
+          : false;
+
+      notify(
+        (uploaded.provider === 'cloudinary'
+          ? `Đã cắt khung 4:3 và lưu ảnh vĩnh viễn lên Cloudinary${syncedFallback ? ' (đã đồng bộ lên web)' : ''}.`
+          : 'Đã tải ảnh lên bộ nhớ tạm (/uploads/). Để giữ ảnh vĩnh viễn khi tải lại trang, hãy kết nối Google Drive ở khung trên.') +
+          driveFallbackNote,
+        uploaded.provider === 'cloudinary' ? 'success' : 'info',
+      );
     } catch (err) {
       setImageUploadError(err instanceof Error ? err.message : 'Không thể tải ảnh lên.');
     } finally {
       setUploadingImage(null);
       if (slot === 'primary' && primaryFileRef.current) primaryFileRef.current.value = '';
       if (slot === 'secondary' && secondaryFileRef.current) secondaryFileRef.current.value = '';
+    }
+  };
+
+  const handleConnectDriveAndUpload = async (
+    croppedDataUrl: string,
+    slot: 'primary' | 'secondary',
+  ) => {
+    // Call connectGoogleDrive immediately inside click handler so Safari iOS allows the auth popup.
+    const driveAuthPromise = connectGoogleDrive();
+    setDriveConnecting(true);
+    setDriveError('');
+    setImageUploadError('');
+    setUploadingImage(slot);
+    try {
+      const { accessToken, user: driveUser } = await driveAuthPromise;
+      setDriveConnected(true);
+      setDriveUserEmail(driveUser.email || null);
+      if (!drivePrefs.autoUpload) {
+        const nextPrefs = { ...drivePrefs, autoUpload: true };
+        setDrivePrefs(nextPrefs);
+        saveDrivePreferences(nextPrefs);
+      }
+      await uploadPreparedDataUrl(croppedDataUrl, slot, {
+        forceDriveToken: accessToken,
+        preferDrive: true,
+      });
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        setDriveConnected(false);
+        setDriveError(err.message);
+      } else {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Chưa thể kết nối Google Drive. Vui lòng thử lại.';
+        setDriveError(msg);
+        setImageUploadError(msg);
+      }
+    } finally {
+      setDriveConnecting(false);
+      setUploadingImage(null);
+    }
+  };
+
+  const resolveDriveFilePublicUrl = async (file: DriveFileItem): Promise<string> => {
+    if (file.shared && file.publicImageUrl) {
+      return file.publicImageUrl;
+    }
+    let token = getDriveAccessToken();
+    if (!token) {
+      // Trigger popup synchronously before await when token is missing.
+      const authRes = await connectGoogleDrive();
+      token = authRes.accessToken;
+      setDriveConnected(true);
+      setDriveUserEmail(authRes.user.email || null);
+    }
+    const publicUrl = await ensureDriveFilePublicImageUrl(token, file.id);
+    setDriveFiles((prev) =>
+      prev.map((item) =>
+        item.id === file.id ? { ...item, shared: true, publicImageUrl: publicUrl } : item,
+      ),
+    );
+    return publicUrl;
+  };
+
+  const handleUseDriveFile = async (file: DriveFileItem, slot: 'primary' | 'secondary') => {
+    try {
+      const publicUrl = await resolveDriveFilePublicUrl(file);
+      if (slot === 'primary') setProdImg(publicUrl);
+      else setProdSecondaryImg(publicUrl);
+      setImageUploadError('');
+      setShowProductForm(true);
+      const synced = await syncEditedProductImageUrl(slot, publicUrl);
+      notify(
+        `Đã gắn link ảnh Google Drive vào ${slot === 'primary' ? 'Ảnh chính' : 'Ảnh phụ'}${
+          synced ? ' & đồng bộ lên web' : ''
+        }.`,
+        'success',
+      );
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        setDriveConnected(false);
+        setDriveError(err.message);
+      }
+      notify(
+        err instanceof Error ? err.message : 'Không thể bật link công khai cho ảnh Drive này.',
+        'error',
+      );
+    }
+  };
+
+  const handleCopyDriveFileLink = async (file: DriveFileItem) => {
+    try {
+      const publicUrl = await resolveDriveFilePublicUrl(file);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(publicUrl);
+      }
+      notify('Đã sao chép link ảnh công khai từ Google Drive.', 'success');
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        setDriveConnected(false);
+        setDriveError(err.message);
+      }
+      notify(
+        err instanceof Error ? err.message : 'Không thể sao chép link ảnh Google Drive.',
+        'error',
+      );
+    }
+  };
+
+  const handleUploadImage = async (file: File | undefined, slot: 'primary' | 'secondary') => {
+    if (!file) return;
+    setImageUploadError('');
+    setUploadingImage(slot);
+    try {
+      const preparedDataUrl = await prepareImageDataUrlForUpload(file, { maxDim: 1600, quality: 0.88 });
+      setCropState({ open: true, slot, dataUrl: preparedDataUrl });
+      if (slot === 'primary' && primaryFileRef.current) primaryFileRef.current.value = '';
+      if (slot === 'secondary' && secondaryFileRef.current) secondaryFileRef.current.value = '';
+    } catch (err) {
+      setImageUploadError(err instanceof Error ? err.message : 'Không thể tải ảnh lên.');
+    } finally {
+      setUploadingImage(null);
     }
   };
 
@@ -934,54 +1639,130 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
         ? variantSum
         : Math.max(0, Number(prodStock) || 0);
 
+    const normalizedPrimaryImg = normalizeDriveShareImageUrl(prodImg);
+    const normalizedSecondaryImg = normalizeDriveShareImageUrl(prodSecondaryImg);
+    if (normalizedPrimaryImg.length > 500) {
+      setImageUploadError('Đường dẫn ảnh chính quá dài (tối đa 500 ký tự).');
+      return;
+    }
+    if (normalizedSecondaryImg.length > 500) {
+      setImageUploadError('Đường dẫn ảnh phụ quá dài (tối đa 500 ký tự).');
+      return;
+    }
+
+    const existingProd = editingProductId
+      ? adminProducts.find((item) => item.id === editingProductId)
+      : undefined;
+    const rawSku = (prodSku.trim() || existingProd?.sku || 'SOI-NEW').slice(0, 40);
+    const safeSku = rawSku.length >= 2 ? rawSku : 'SOI-NEW';
+    const safeName = prodName.trim().slice(0, 120);
+    const safePrice = Math.min(50000000, Math.max(1000, Math.round(Number(prodPrice) || 0)));
+    const safeCostPrice = Math.min(50000000, Math.max(0, Math.round(Number(prodCostPrice) || 0)));
+    const safeCompareAtPrice = Math.min(50000000, Math.max(0, Math.round(existingProd?.compareAtPrice || 0)));
+    const safeStock = Math.min(100000, Math.max(0, Math.floor(totalStock)));
+    const safeColors = prodColors.slice(0, 8).map((c) => {
+      const cleanColorImg = c.imageUrl ? normalizeDriveShareImageUrl(c.imageUrl) : '';
+      return {
+        name: c.name.trim().slice(0, 40) || 'Mặc định',
+        hex: c.hex || '#232325',
+        ...(cleanColorImg && isSafeImageUrl(cleanColorImg) && cleanColorImg.length <= 500
+          ? { imageUrl: cleanColorImg }
+          : {}),
+      };
+    });
+    const safeSizes = (prodSizes.length > 0 ? prodSizes : existingProd?.sizes || ['M', 'L']).slice(0, 6);
+
     await saveProduct({
       id,
-      sku: prodSku.trim() || 'SOI-NEW',
-      name: prodName.trim(),
+      sku: safeSku,
+      name: safeName,
       category: prodCat,
-      price: Math.max(1000, Number(prodPrice) || 0),
-      description: prodDesc.trim() || 'Áo thun cotton chất lượng cao từ SỢI Studio.',
-      material: prodMaterial.trim() || '100% Cotton',
-      fit: prodFit.trim() || 'Relaxed',
-      imageUrl: prodImg.trim(),
-      secondaryImageUrl: prodSecondaryImg.trim(),
-      colors: prodColors.map((c) => ({
-        name: c.name.trim() || 'Mặc định',
-        hex: c.hex || '#232325',
-        ...(c.imageUrl && isSafeImageUrl(c.imageUrl) ? { imageUrl: c.imageUrl.trim() } : {}),
-      })),
-      sizes: prodSizes,
-      stock: totalStock,
+      price: safePrice,
+      costPrice: safeCostPrice,
+      compareAtPrice: safeCompareAtPrice,
+      description: (prodDesc.trim() || 'Áo thun cotton chất lượng cao từ SỢI Studio.').slice(0, 1200),
+      material: (prodMaterial.trim() || '100% Cotton').slice(0, 160),
+      fit: (prodFit.trim() || 'Relaxed').slice(0, 80),
+      imageUrl: normalizedPrimaryImg,
+      secondaryImageUrl: normalizedSecondaryImg,
+      colors: safeColors.length > 0 ? safeColors : [{ name: 'Đen', hex: '#232325' }],
+      sizes: safeSizes,
+      stock: safeStock,
       ...(Object.keys(cleanVariantStock).length > 0 ? { variantStock: cleanVariantStock } : {}),
-      featured: true,
-      active: true,
+      featured: existingProd ? existingProd.featured : true,
+      active: existingProd ? existingProd.active : true,
     });
     setShowProductForm(false);
   };
 
-  const handleCreateVoucher = async (e: React.FormEvent) => {
+  const resetVoucherForm = () => {
+    setEditingVoucherId(null);
+    setVCode('');
+    setVTitle('');
+    setVDescription('');
+    setVType('percent');
+    setVValue('10');
+    setVMin('300000');
+    setVMax('50000');
+    setVLimit('100');
+    setVExpires('2028-12-31');
+  };
+
+  const openEditVoucher = (v: Voucher) => {
+    setEditingVoucherId(v.id);
+    setVCode(v.code);
+    setVTitle(v.title);
+    setVDescription(v.description || v.title);
+    setVType(v.discountType);
+    setVValue(String(v.discountValue));
+    setVMin(String(v.minOrderAmount));
+    setVMax(String(v.maxDiscountAmount));
+    setVLimit(String(v.usageLimit));
+    const datePart = typeof v.expiresAt === 'string' && v.expiresAt.length >= 10
+      ? v.expiresAt.slice(0, 10)
+      : '2028-12-31';
+    setVExpires(datePart);
+    voucherFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const handleSaveVoucher = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = vCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     if (code.length < 3 || vTitle.trim().length < 2) {
       notify('Vui lòng nhập mã voucher (>=3 ký tự) và tiêu đề.', 'error');
       return;
     }
+    const existingById = editingVoucherId
+      ? adminVouchers.find((item) => item.id === editingVoucherId)
+      : undefined;
+    const duplicateCode = adminVouchers.find(
+      (item) => item.code.toUpperCase() === code && item.id !== editingVoucherId,
+    );
+    if (duplicateCode) {
+      notify(`Mã voucher "${code}" đã tồn tại. Vui lòng chọn mã khác.`, 'error');
+      return;
+    }
+    const targetId = editingVoucherId || `voucher-${code.toLowerCase()}`;
+    const cleanTitle = vTitle.trim().slice(0, 100);
+    const cleanDescription = (vDescription.trim() || cleanTitle).slice(0, 300);
+    const safeExpiresDate = /^\d{4}-\d{2}-\d{2}$/.test(vExpires) ? vExpires : '2028-12-31';
+    const numericValue = Math.max(0, Number(vValue) || 0);
+    const clampedValue = vType === 'percent' ? Math.min(100, numericValue) : Math.min(10000000, numericValue);
     await saveVoucher({
-      id: `voucher-${code.toLowerCase()}`,
+      id: targetId,
       code,
-      title: vTitle.trim(),
-      description: vTitle.trim(),
+      title: cleanTitle,
+      description: cleanDescription,
       discountType: vType,
-      discountValue: Math.max(0, Number(vValue) || 0),
-      minOrderAmount: Math.max(0, Number(vMin) || 0),
-      maxDiscountAmount: Math.max(0, Number(vMax) || 0),
-      usageLimit: Math.max(1, Number(vLimit) || 100),
-      usedCount: 0,
-      active: true,
-      expiresAt: `${vExpires}T23:59:59Z`,
+      discountValue: clampedValue,
+      minOrderAmount: Math.min(50000000, Math.max(0, Number(vMin) || 0)),
+      maxDiscountAmount: Math.min(50000000, Math.max(0, Number(vMax) || 0)),
+      usageLimit: Math.min(1000000, Math.max(1, Number(vLimit) || 100)),
+      usedCount: existingById ? existingById.usedCount : 0,
+      active: existingById ? existingById.active : true,
+      expiresAt: `${safeExpiresDate}T23:59:59Z`,
     });
-    setVCode('');
-    setVTitle('');
+    resetVoucherForm();
   };
 
   const handleAddRole = async (e: React.FormEvent) => {
@@ -990,15 +1771,19 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
       notify('Điền đầy đủ UID, email và họ tên nhân sự.', 'error');
       return;
     }
-    await addAdminMember({
-      uid: roleUid.trim(),
-      email: roleEmail.trim(),
-      displayName: roleName.trim(),
-      roleTitle,
-    });
-    setRoleUid('');
-    setRoleEmail('');
-    setRoleName('');
+    try {
+      await addAdminMember({
+        uid: roleUid.trim(),
+        email: roleEmail.trim(),
+        displayName: roleName.trim(),
+        roleTitle,
+      });
+      setRoleUid('');
+      setRoleEmail('');
+      setRoleName('');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể cấp quyền nhân sự.', 'error');
+    }
   };
 
   return (
@@ -1015,25 +1800,39 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-[#0F172A] text-slate-200 transition-transform duration-200 print:hidden lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-72 max-w-[85vw] flex-col overflow-hidden border-r border-slate-200 bg-[#0F172A] text-slate-200 transition-transform duration-200 print:hidden lg:static lg:h-auto lg:min-h-screen lg:w-64 lg:max-w-none lg:translate-x-0 lg:overflow-visible ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-slate-800 px-5">
-          <span className="font-display text-base font-bold text-white whitespace-nowrap">
-            SỢI Quản lý
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-800 px-5">
+          <span className="truncate font-display text-base font-bold text-white whitespace-nowrap">
+            {shopInfo.brandName} · Quản lý
           </span>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Đóng menu"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 lg:hidden"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 lg:hidden"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3 print:hidden" aria-label="Menu quản trị">
+        <div className="shrink-0 border-b border-slate-800/80 p-3 pb-2 lg:hidden">
+          <button
+            type="button"
+            onClick={onExitToStore}
+            className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg bg-slate-800 px-3 text-sm font-semibold text-white transition-colors hover:bg-slate-700"
+          >
+            <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Quay lại cửa hàng
+          </button>
+        </div>
+
+        <nav
+          className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain touch-pan-y p-3 print:hidden"
+          aria-label="Menu quản trị"
+        >
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -1066,7 +1865,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
           })}
         </nav>
 
-        <div className="border-t border-slate-800 p-4 text-xs">
+        <div className="shrink-0 border-t border-slate-800 p-4 pb-safe text-xs">
           <p className="truncate font-semibold text-white">{user.displayName || user.email}</p>
           <p className="truncate text-slate-400">
             {isBootstrapAdmin || adminRoleTitle === 'owner'
@@ -1080,7 +1879,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
             <button
               type="button"
               onClick={onExitToStore}
-              className="flex-1 rounded-md border border-slate-700 py-2 font-medium text-slate-200 hover:bg-slate-800"
+              className="flex-1 min-h-[40px] rounded-md border border-slate-700 py-2 font-medium text-slate-200 hover:bg-slate-800"
             >
               Xem shop
             </button>
@@ -1090,7 +1889,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                 onClick={handleLockPortal}
                 title="Khóa cổng quản lý"
                 aria-label="Khóa cổng quản lý"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-200 hover:bg-slate-800"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-slate-700 text-slate-200 hover:bg-slate-800"
               >
                 <KeyRound className="h-4 w-4" />
               </button>
@@ -1099,7 +1898,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
               type="button"
               onClick={logout}
               aria-label="Đăng xuất quản lý"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-200 hover:bg-slate-800"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-slate-700 text-slate-200 hover:bg-slate-800"
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -1109,22 +1908,32 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 print:hidden sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 print:hidden sm:gap-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Mở menu quản trị"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-700 lg:hidden"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-700 lg:hidden"
             >
               <Menu className="h-5 w-5" />
             </button>
             <p className="truncate text-sm font-semibold text-slate-900">
-              Quản trị / {navItems.find((n) => n.id === section)?.label}
+              <span className="hidden sm:inline">Quản trị / </span>
+              {navItems.find((n) => n.id === section)?.label}
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={onExitToStore}
+              aria-label="Quay lại cửa hàng"
+              className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-100 whitespace-nowrap lg:hidden"
+            >
+              <Store className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+              <span>Xem shop</span>
+            </button>
             <button
               type="button"
               onClick={toggleSound}
@@ -1150,20 +1959,10 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
               <Bell className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{notificationsEnabled ? 'Đã bật TB' : 'Thông báo'}</span>
             </button>
-            {adminProducts.length === 0 && (
-              <button
-                type="button"
-                onClick={seedCatalogToFirestore}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white hover:bg-[#1E40AF] whitespace-nowrap"
-              >
-                <Database className="h-3.5 w-3.5" aria-hidden="true" />
-                Khởi tạo dữ liệu mẫu
-              </button>
-            )}
           </div>
         </header>
 
-        <main className="flex-1 p-4 print:hidden sm:p-6 lg:p-8">
+        <main className="flex-1 p-3 pb-24 print:hidden sm:p-6 lg:p-8 lg:pb-8">
           {/* 1. Analytics */}
           {section === 'analytics' && (
             <div className="space-y-6">
@@ -1200,6 +1999,25 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                 </div>
               )}
 
+              <DailyDigestCard
+                brandName={shopInfo.brandName}
+                todayOrdersCount={todayDigestStats.todayOrdersCount}
+                todayRevenue={todayDigestStats.todayRevenue}
+                totalExpenses={expenseTotals.grandTotal}
+                trueNetProfit={trueProfit.trueNetProfit}
+                pendingOrdersCount={stats.pendingOrdersCount}
+                highRiskCodCount={todayDigestStats.highRiskCodCount}
+                pendingUniformsCount={pendingUniformsCount}
+                lowStockVariantCount={perSizeLowStock.length}
+                onSendDigest={sendDailyDigestAlert}
+                onCopyText={handleCopyDigestText}
+              />
+
+              <PerSizeLowStockPanel
+                items={perSizeLowStock}
+                onQuickRestock={recordInventoryAdjustment}
+              />
+
               <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
                 {[
                   { label: 'Tổng doanh thu', value: formatVND(stats.totalRevenue), sub: `${stats.paidOrdersCount} đơn hợp lệ` },
@@ -1216,6 +2034,49 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                     <p className="mt-1 text-xs text-slate-500">{kpi.sub}</p>
                   </div>
                 ))}
+              </div>
+
+              {/* Net Profit & Margin KPI Row */}
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-emerald-800">Lợi nhuận ròng thực tế</p>
+                    <TrendingUp className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                  </div>
+                  <p className="mt-2 font-mono text-xl font-bold text-emerald-900 tabular-nums">
+                    {formatVND(profitStats.netProfit)}
+                  </p>
+                  <p className="mt-1 text-xs text-emerald-700">
+                    Biên lãi ròng: <strong className="font-mono">{profitStats.profitMarginPct}%</strong>
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Doanh thu thuần (sau giảm giá)</p>
+                  <p className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
+                    {formatVND(profitStats.netProductRevenue)}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Tổng giảm giá: -{formatVND(profitStats.totalDiscounts)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Tổng giá vốn nhập (COGS)</p>
+                  <p className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
+                    {formatVND(profitStats.totalCogs)}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Độ phủ giá vốn: {profitStats.ordersWithCostCoveragePct}% đơn hàng
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Phí ship thu khách</p>
+                  <p className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
+                    {formatVND(profitStats.totalShippingCollected)}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Khách sỉ/VIP: {crmProfiles.filter((c) => c.tier === 'wholesale' || c.tier === 'vip').length} khách
+                  </p>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -1355,70 +2216,406 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                   </dl>
                 </section>
               </div>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-slate-900">
+                      Hiệu quả nguồn đơn &amp; Chiến dịch (UTM)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Phân tích doanh thu theo nguồn truy cập (Facebook, TikTok, Google, Zalo hoặc Trực tiếp).
+                    </p>
+                  </div>
+                </div>
+                {attributionStats.length === 0 ? (
+                  <p className="mt-4 text-xs text-slate-500">Chưa có dữ liệu nguồn đơn hàng.</p>
+                ) : (
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full min-w-[560px] text-left text-xs">
+                      <thead className="border-b border-slate-200 text-slate-500">
+                        <tr>
+                          <th className="pb-2 pr-4 font-semibold">Nguồn / Chiến dịch</th>
+                          <th className="pb-2 px-4 text-right font-semibold">Số đơn</th>
+                          <th className="pb-2 px-4 text-right font-semibold">Doanh thu</th>
+                          <th className="pb-2 pl-4 font-semibold">Tỷ trọng</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {attributionStats.map((row) => {
+                          const maxRev = Math.max(1, ...attributionStats.map((r) => r.revenue));
+                          const widthPct = Math.round((row.revenue / maxRev) * 100);
+                          return (
+                            <tr key={row.key}>
+                              <td className="py-2.5 pr-4 font-semibold text-slate-900">{row.label}</td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">{row.ordersCount}</td>
+                              <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums text-[#1D4ED8]">
+                                {formatVND(row.revenue)}
+                              </td>
+                              <td className="py-2.5 pl-4 w-44">
+                                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                                  <div
+                                    className="h-full rounded-full bg-[#1D4ED8]"
+                                    style={{ width: `${Math.max(4, widthPct)}%` }}
+                                  />
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              {/* Product Profit & Margin Breakdown */}
+              <section className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-slate-900">
+                      Biên lợi nhuận theo sản phẩm (Gross Margin)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Tính trên giá vốn nhập kho đã cài đặt cho từng mẫu áo (cập nhật trong tab Sản phẩm & kho).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSection('products')}
+                    className="text-xs font-semibold text-[#1D4ED8] hover:underline"
+                  >
+                    Cập nhật giá vốn sản phẩm →
+                  </button>
+                </div>
+                {profitStats.productProfits.length === 0 ? (
+                  <p className="mt-4 text-xs text-slate-500">Chưa có dữ liệu bán hàng để tính biên lợi nhuận.</p>
+                ) : (
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full min-w-[640px] text-left text-xs">
+                      <thead className="border-b border-slate-200 text-slate-500">
+                        <tr>
+                          <th className="pb-2 pr-4 font-semibold">Sản phẩm</th>
+                          <th className="pb-2 px-3 text-right font-semibold">Đã bán</th>
+                          <th className="pb-2 px-3 text-right font-semibold">Giá vốn/áo</th>
+                          <th className="pb-2 px-3 text-right font-semibold">Doanh thu gộp</th>
+                          <th className="pb-2 px-3 text-right font-semibold">Tổng giá vốn</th>
+                          <th className="pb-2 px-3 text-right font-semibold">Lãi gộp</th>
+                          <th className="pb-2 pl-3 text-right font-semibold">Margin</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {profitStats.productProfits.map((row) => (
+                          <tr key={row.productId}>
+                            <td className="py-2.5 pr-4 font-semibold text-slate-900">
+                              {row.name}
+                              {row.missingCost && (
+                                <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 border border-amber-200">
+                                  Chưa nhập giá vốn
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">{row.soldQty}</td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
+                              {row.unitCostPrice > 0 ? formatVND(row.unitCostPrice) : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatVND(row.grossRevenue)}</td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">{formatVND(row.cogs)}</td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                              {formatVND(row.grossProfit)}
+                            </td>
+                            <td className="py-2.5 pl-3 text-right font-mono font-bold tabular-nums text-[#1D4ED8]">
+                              {row.marginPct}%
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <ExpensesAndStaffPanel
+                canManageExpenses={canManageExpenses}
+                netProductRevenue={profitStats.netProductRevenue}
+                totalCogs={profitStats.totalCogs}
+                expenses={adminExpenses}
+                orders={adminOrders}
+                orderMetaMap={orderInternalMetaMap}
+                onAddExpense={addAdminExpense}
+                onDeleteExpense={deleteAdminExpense}
+              />
             </div>
           )}
 
           {/* 2. Orders */}
           {section === 'orders' && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-3">
+              {/* Swipeable Order Status Tabs */}
+              <div
+                role="tablist"
+                aria-label="Lọc đơn hàng theo trạng thái"
+                className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-1 -mx-1 px-1 touch-pan-x overscroll-x-contain"
+              >
+                {ORDER_STATUS_TAB_ORDER.map((key) => {
+                  const active = orderStatusFilter === key;
+                  const count = orderStatusCounts[key] ?? 0;
+                  const label = key === 'all' ? 'Tất cả' : ORDER_STATUS_SHORT_LABELS[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setOrderStatusFilter(key)}
+                      className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                        active
+                          ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                          active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
                 <input
                   type="search"
                   value={orderSearch}
                   onChange={(e) => setOrderSearch(e.target.value)}
-                  placeholder="Tìm mã đơn, tên khách, SĐT..."
+                  placeholder="Tìm mã đơn, tên khách, SĐT, ghi chú..."
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm sm:w-64"
                 />
-                <select
-                  value={orderStatusFilter}
-                  onChange={(e) => setOrderStatusFilter(e.target.value as 'all' | OrderStatus)}
-                  className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
+                <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={orderCodRiskOnly}
+                    onChange={(e) => setOrderCodRiskOnly(e.target.checked)}
+                    className="h-4 w-4 accent-[#1D4ED8]"
+                  />
+                  Chỉ COD rủi ro
+                </label>
+                <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredSelected}
+                    onChange={toggleSelectAllFiltered}
+                    className="h-4 w-4 accent-[#1D4ED8]"
+                  />
+                  Chọn tất cả ({filteredOrders.length})
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setQrScannerOpen(true)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#141413] px-3.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
                 >
-                  <option value="all">Tất cả trạng thái</option>
-                  {(Object.keys(ORDER_STATUS_LABELS) as OrderStatus[]).map((st) => (
-                    <option key={st} value={st}>{ORDER_STATUS_LABELS[st]}</option>
-                  ))}
-                </select>
+                  <QrCode className="h-4 w-4" aria-hidden="true" />
+                  Quét QR vận đơn
+                </button>
               </div>
 
-              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <table className="w-full min-w-[780px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <tr>
-                      <th className="px-4 py-3">Mã đơn</th>
-                      <th className="px-4 py-3">Khách hàng</th>
-                      <th className="px-4 py-3">Sản phẩm</th>
-                      <th className="px-4 py-3 text-right">Tổng tiền</th>
-                      <th className="px-4 py-3">Thanh toán</th>
-                      <th className="px-4 py-3">Trạng thái</th>
-                      <th className="px-4 py-3">Ghi chú vận đơn</th>
-                      <th className="px-4 py-3 text-right">Phiếu in</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredOrders.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
-                          Chưa có đơn hàng phù hợp.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredOrders.map((order) => (
-                        <tr key={order.id} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-900">
-                            {order.orderCode}
-                          </td>
-                          <td className="px-4 py-3">
-                            <p className="font-medium text-slate-900">{order.customerName}</p>
-                            <p className="text-xs text-slate-500">{order.customerPhone}</p>
-                          </td>
-                          <td className="px-4 py-3 text-xs text-slate-600">
-                            {order.items.reduce((s, i) => s + i.quantity, 0)} áo
-                          </td>
-                          <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums">
-                            {formatVND(order.total)}
-                          </td>
-                          <td className="px-4 py-3">
+              {selectedOrders.length > 0 && (
+                <div className="sticky top-[57px] z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 shadow-sm sm:px-4">
+                  <p className="text-xs font-bold text-[#1D4ED8]">
+                    Đã chọn <span className="font-mono">{selectedOrders.length}</span> đơn hàng
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={bulkBusy !== null}
+                      onClick={() => void runBulkStatus('confirmed')}
+                      className="h-8 rounded-lg bg-white px-2.5 text-xs font-semibold text-slate-800 border border-slate-200 hover:border-[#1D4ED8] disabled:opacity-50"
+                    >
+                      {bulkBusy === 'confirmed' ? '...' : 'Xác nhận'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy !== null}
+                      onClick={() => void runBulkStatus('shipping')}
+                      className="h-8 rounded-lg bg-white px-2.5 text-xs font-semibold text-slate-800 border border-slate-200 hover:border-[#1D4ED8] disabled:opacity-50"
+                    >
+                      {bulkBusy === 'shipping' ? '...' : 'Đang giao'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy !== null}
+                      onClick={() => void runBulkStatus('delivered')}
+                      className="h-8 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      {bulkBusy === 'delivered' ? '...' : 'Hoàn tất'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy !== null}
+                      onClick={() => void runBulkWaybills()}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1D4ED8] px-2.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50"
+                    >
+                      <Truck className="h-3.5 w-3.5" aria-hidden="true" />
+                      {bulkBusy === 'waybill' ? '...' : 'Lên vận đơn'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBatchPrintOpen(true)}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#141413] px-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                      In hàng loạt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOrderIds([])}
+                      className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                    >
+                      Bỏ chọn
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Mobile Orders Card View */}
+              <div className="space-y-3 md:hidden">
+                {filteredOrders.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500">
+                    Chưa có đơn hàng phù hợp.
+                  </div>
+                ) : (
+                  filteredOrders.map((order) => {
+                    const attrLabel = formatAttributionLabel(order.attribution);
+                    const trackUrl = order.waybillCode
+                      ? getCarrierTrackingUrl(order.shippingCarrier, order.waybillCode)
+                      : '';
+                    const codRisk = assessCodRisk(
+                      adminOrders,
+                      order.customerPhone,
+                      order.paymentMethod,
+                      order.id,
+                    );
+                    const showCodWarn =
+                      order.paymentMethod === 'cod' &&
+                      (codRisk.level === 'high' || codRisk.requiresConfirmation);
+                    const meta = orderInternalMetaMap[order.id];
+                    const nextStep = getNextOrderStatus(order.status);
+                    const isSelected = selectedOrderIds.includes(order.id);
+                    return (
+                      <article
+                        key={order.id}
+                        className={`space-y-3 rounded-xl border p-3.5 shadow-xs ${
+                          meta?.internalPinned
+                            ? 'border-amber-300 bg-amber-50/30'
+                            : isSelected
+                              ? 'border-[#1D4ED8] bg-blue-50/20'
+                              : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleOrderSelected(order.id)}
+                              aria-label={`Chọn đơn ${order.orderCode}`}
+                              className="mt-0.5 h-4 w-4 shrink-0 accent-[#1D4ED8]"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                {meta?.internalPinned && (
+                                  <Pin className="h-3 w-3 shrink-0 text-amber-600" aria-hidden="true" />
+                                )}
+                                <p className="font-mono text-xs font-bold text-slate-900">{order.orderCode}</p>
+                              </div>
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                <span
+                                  className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${getOrderStatusBadgeClass(order.status)}`}
+                                >
+                                  {ORDER_STATUS_SHORT_LABELS[order.status]}
+                                </span>
+                                {showCodWarn && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                      codRisk.level === 'high'
+                                        ? 'border-red-200 bg-red-50 text-red-700'
+                                        : 'border-amber-200 bg-amber-50 text-amber-800'
+                                    }`}
+                                  >
+                                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                                    COD {COD_RISK_LABELS[codRisk.level]}
+                                  </span>
+                                )}
+                                {order.isGuest && (
+                                  <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                    Vãng lai
+                                  </span>
+                                )}
+                                {order.attribution && attrLabel !== 'Trực tiếp' && (
+                                  <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                    {attrLabel}
+                                  </span>
+                                )}
+                                {meta?.processedByName && (
+                                  <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                    XL: {meta.processedByName}
+                                  </span>
+                                )}
+                                {order.packingProofUrl && (
+                                  <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                    Đã chụp đóng gói
+                                  </span>
+                                )}
+                              </div>
+                              {(meta?.internalNote || meta?.followUpAt) && (
+                                <p className="mt-1.5 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
+                                  {meta.internalNote && <span>{meta.internalNote}</span>}
+                                  {meta.followUpAt && (
+                                    <span className="ml-1.5 font-mono text-[10px] font-semibold text-amber-700">
+                                      (Hẹn: {meta.followUpAt})
+                                    </span>
+                                  )}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <p className="font-mono text-sm font-bold text-[#1D4ED8] tabular-nums">
+                              {formatVND(order.total)}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {order.items.reduce((s, i) => s + i.quantity, 0)} áo
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-slate-900">{order.customerName}</p>
+                            <p className="truncate text-[11px] text-slate-500">
+                              {order.customerPhone}
+                              {order.customerEmail ? ` · ${order.customerEmail}` : ''}
+                            </p>
+                          </div>
+                          <a
+                            href={`tel:${order.customerPhone}`}
+                            aria-label={`Gọi ${order.customerName}`}
+                            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700"
+                          >
+                            <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                            Gọi
+                          </a>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                              Thanh toán
+                            </label>
                             <select
                               aria-label={`Trạng thái thanh toán ${order.orderCode}`}
                               value={order.paymentStatus}
@@ -1430,14 +2627,17 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                                   order.trackingNote,
                                 )
                               }
-                              className="h-8 rounded border border-slate-200 bg-white px-2 text-xs"
+                              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium"
                             >
                               <option value="unpaid">Chưa TT</option>
                               <option value="paid">Đã TT</option>
                               <option value="refunded">Hoàn tiền</option>
                             </select>
-                          </td>
-                          <td className="px-4 py-3">
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                              Trạng thái đơn
+                            </label>
                             <select
                               aria-label={`Trạng thái đơn ${order.orderCode}`}
                               value={order.status}
@@ -1449,10 +2649,1084 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                                   order.trackingNote,
                                 )
                               }
-                              className="h-8 rounded border border-slate-200 bg-white px-2 text-xs font-medium"
+                              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold"
                             >
                               {(Object.keys(ORDER_STATUS_LABELS) as OrderStatus[]).map((st) => (
                                 <option key={st} value={st}>{ORDER_STATUS_LABELS[st]}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        {(order.shippingCarrier || order.waybillCode) && (
+                          <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px]">
+                            {order.shippingCarrier && (
+                              <span className="font-semibold text-slate-700">
+                                {formatCarrierLabel(order.shippingCarrier)}
+                              </span>
+                            )}
+                            {order.waybillCode && (
+                              trackUrl ? (
+                                <a
+                                  href={trackUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-mono font-bold text-[#1D4ED8] hover:underline"
+                                >
+                                  {order.waybillCode}
+                                </a>
+                              ) : (
+                                <span className="font-mono font-bold text-slate-800">{order.waybillCode}</span>
+                              )
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={trackingDrafts[order.id] ?? order.trackingNote}
+                            onChange={(e) =>
+                              setTrackingDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
+                            }
+                            placeholder="Ghi chú / mã vận đơn..."
+                            className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateOrderStatus(
+                                order.id,
+                                order.status,
+                                order.paymentStatus,
+                                trackingDrafts[order.id] ?? order.trackingNote,
+                              )
+                            }
+                            className="h-10 shrink-0 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                          >
+                            Lưu
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+                          {nextStep && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateOrderStatus(order.id, nextStep.status, order.paymentStatus, order.trackingNote)
+                              }
+                              className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#1D4ED8] px-3 text-xs font-bold text-white hover:bg-[#1E40AF]"
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              {nextStep.label}
+                            </button>
+                          )}
+                          {(order.status === 'confirmed' || order.status === 'shipping') && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateOrderStatus(
+                                  order.id,
+                                  'cancelled',
+                                  order.paymentStatus,
+                                  'Giao không thành công — tự động hoàn kho',
+                                )
+                              }
+                              className="inline-flex h-9 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                              Giao thất bại
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setNoteTargetOrder(order)}
+                            className={`inline-flex h-9 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold ${
+                              meta?.internalPinned || meta?.internalNote
+                                ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                : 'border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+                            Ghi chú
+                          </button>
+                          {!order.waybillCode && order.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              disabled={waybillCreatingId === order.id}
+                              onClick={async () => {
+                                setWaybillCreatingId(order.id);
+                                try {
+                                  await createOrderWaybill(order);
+                                } finally {
+                                  setWaybillCreatingId(null);
+                                }
+                              }}
+                              className="inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-[#1D4ED8] disabled:opacity-50"
+                            >
+                              <Truck className="h-3.5 w-3.5" aria-hidden="true" />
+                              {waybillCreatingId === order.id ? 'Đang tạo...' : 'Lên vận đơn'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={notifyingOrderId === order.id}
+                            onClick={async () => {
+                              setNotifyingOrderId(order.id);
+                              try {
+                                await sendCustomerNotification({
+                                  event: order.waybillCode ? 'shipping_waybill' : 'order_confirmed',
+                                  recipientPhone: order.customerPhone,
+                                  recipientEmail: order.customerEmail,
+                                  recipientName: order.customerName,
+                                  orderCode: order.orderCode,
+                                  waybillCode: order.waybillCode,
+                                  total: order.total,
+                                });
+                              } finally {
+                                setNotifyingOrderId(null);
+                              }
+                            }}
+                            className="inline-flex h-9 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 disabled:opacity-50"
+                          >
+                            <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                            {notifyingOrderId === order.id ? 'Đang gửi...' : 'Gửi TB'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPackingOrder(order)}
+                            className={`inline-flex h-9 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold ${
+                              order.packingProofUrl
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                            }`}
+                          >
+                            <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                            {order.packingProofUrl ? 'Ảnh gói ✓' : 'Chụp gói'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceOrder(order)}
+                            className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700"
+                          >
+                            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                            In
+                          </button>
+                          {confirmDeleteOrderId === order.id ? (
+                            <div className="ml-auto inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deletingOrderId === order.id}
+                                onClick={async () => {
+                                  setDeletingOrderId(order.id);
+                                  try {
+                                    await deleteOrder(order.id);
+                                    setConfirmDeleteOrderId(null);
+                                  } finally {
+                                    setDeletingOrderId(null);
+                                  }
+                                }}
+                                className="inline-flex h-9 items-center rounded-lg bg-red-600 px-2.5 text-xs font-semibold text-white disabled:opacity-50"
+                              >
+                                {deletingOrderId === order.id ? '...' : 'Xác nhận'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteOrderId(null)}
+                                className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-2 text-xs text-slate-600"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteOrderId(order.id)}
+                              aria-label={`Xóa đơn ${order.orderCode}`}
+                              className="ml-auto inline-flex h-9 items-center gap-1 rounded-lg border border-red-200 bg-red-50/70 px-2.5 text-xs font-semibold text-red-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Xóa
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
+                <table className="w-full min-w-[860px] text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <tr>
+                      <th className="w-9 px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={allFilteredSelected}
+                          onChange={toggleSelectAllFiltered}
+                          aria-label="Chọn tất cả đơn đang hiển thị"
+                          className="h-4 w-4 accent-[#1D4ED8]"
+                        />
+                      </th>
+                      <th className="px-4 py-3">Mã đơn</th>
+                      <th className="px-4 py-3">Khách hàng</th>
+                      <th className="px-4 py-3">Sản phẩm</th>
+                      <th className="px-4 py-3 text-right">Tổng tiền</th>
+                      <th className="px-4 py-3">Thanh toán</th>
+                      <th className="px-4 py-3">Trạng thái</th>
+                      <th className="px-4 py-3">Ghi chú vận đơn</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredOrders.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="px-4 py-10 text-center text-slate-500">
+                          Chưa có đơn hàng phù hợp.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredOrders.map((order) => {
+                        const attrLabel = formatAttributionLabel(order.attribution);
+                        const trackUrl = order.waybillCode
+                          ? getCarrierTrackingUrl(order.shippingCarrier, order.waybillCode)
+                          : '';
+                        const codRisk = assessCodRisk(
+                          adminOrders,
+                          order.customerPhone,
+                          order.paymentMethod,
+                          order.id,
+                        );
+                        const showCodWarn =
+                          order.paymentMethod === 'cod' &&
+                          (codRisk.level === 'high' || codRisk.requiresConfirmation);
+                        const meta = orderInternalMetaMap[order.id];
+                        const nextStep = getNextOrderStatus(order.status);
+                        const isSelected = selectedOrderIds.includes(order.id);
+                        return (
+                          <tr
+                            key={order.id}
+                            className={
+                              meta?.internalPinned
+                                ? 'bg-amber-50/35 hover:bg-amber-50/60'
+                                : isSelected
+                                  ? 'bg-blue-50/30'
+                                  : 'hover:bg-slate-50/70'
+                            }
+                          >
+                            <td className="px-3 py-3">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleOrderSelected(order.id)}
+                                aria-label={`Chọn đơn ${order.orderCode}`}
+                                className="h-4 w-4 accent-[#1D4ED8]"
+                              />
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-1">
+                                {meta?.internalPinned && (
+                                  <Pin className="h-3 w-3 shrink-0 text-amber-600" aria-hidden="true" />
+                                )}
+                                <p className="font-mono text-xs font-semibold text-slate-900">{order.orderCode}</p>
+                              </div>
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {showCodWarn && (
+                                  <span
+                                    title={codRisk.reasons.join(' ')}
+                                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold border ${
+                                      codRisk.level === 'high'
+                                        ? 'border-red-200 bg-red-50 text-red-700'
+                                        : 'border-amber-200 bg-amber-50 text-amber-800'
+                                    }`}
+                                  >
+                                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                                    COD {COD_RISK_LABELS[codRisk.level]}
+                                  </span>
+                                )}
+                                {order.isGuest && (
+                                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200">
+                                    Khách vãng lai
+                                  </span>
+                                )}
+                                {order.attribution && attrLabel !== 'Trực tiếp' && (
+                                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 border border-indigo-200">
+                                    {attrLabel}
+                                  </span>
+                                )}
+                                {meta?.processedByName && (
+                                  <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                    XL: {meta.processedByName}
+                                  </span>
+                                )}
+                                {order.packingProofUrl && (
+                                  <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                    Đã chụp đóng gói
+                                  </span>
+                                )}
+                              </div>
+                              {(meta?.internalNote || meta?.followUpAt) && (
+                                <p className="mt-1 max-w-[200px] truncate text-[11px] font-medium text-amber-800" title={meta.internalNote}>
+                                  {meta.internalNote || `Hẹn: ${meta.followUpAt}`}
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <p className="font-medium text-slate-900">{order.customerName}</p>
+                              <p className="text-xs text-slate-500">{order.customerPhone}</p>
+                              {order.customerEmail && (
+                                <p className="text-[11px] text-slate-400">{order.customerEmail}</p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-600">
+                              {order.items.reduce((s, i) => s + i.quantity, 0)} áo
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums">
+                              {formatVND(order.total)}
+                            </td>
+                            <td className="px-4 py-3">
+                              <select
+                                aria-label={`Trạng thái thanh toán ${order.orderCode}`}
+                                value={order.paymentStatus}
+                                onChange={(e) =>
+                                  updateOrderStatus(
+                                    order.id,
+                                    order.status,
+                                    e.target.value as PaymentStatus,
+                                    order.trackingNote,
+                                  )
+                                }
+                                className="h-8 rounded border border-slate-200 bg-white px-2 text-xs"
+                              >
+                                <option value="unpaid">Chưa TT</option>
+                                <option value="paid">Đã TT</option>
+                                <option value="refunded">Hoàn tiền</option>
+                              </select>
+                            </td>
+                            <td className="px-4 py-3">
+                              <select
+                                aria-label={`Trạng thái đơn ${order.orderCode}`}
+                                value={order.status}
+                                onChange={(e) =>
+                                  updateOrderStatus(
+                                    order.id,
+                                    e.target.value as OrderStatus,
+                                    order.paymentStatus,
+                                    order.trackingNote,
+                                  )
+                                }
+                                className="h-8 rounded border border-slate-200 bg-white px-2 text-xs font-medium"
+                              >
+                                {(Object.keys(ORDER_STATUS_LABELS) as OrderStatus[]).map((st) => (
+                                  <option key={st} value={st}>{ORDER_STATUS_LABELS[st]}</option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="px-4 py-3">
+                              {(order.shippingCarrier || order.waybillCode) && (
+                                <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                  {order.shippingCarrier && (
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
+                                      {formatCarrierLabel(order.shippingCarrier)}
+                                    </span>
+                                  )}
+                                  {order.waybillCode && (
+                                    trackUrl ? (
+                                      <a
+                                        href={trackUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="font-mono font-bold text-[#1D4ED8] hover:underline"
+                                      >
+                                        {order.waybillCode}
+                                      </a>
+                                    ) : (
+                                      <span className="font-mono font-bold text-slate-800">{order.waybillCode}</span>
+                                    )
+                                  )}
+                                </div>
+                              )}
+                              <div className="flex gap-1.5">
+                                <input
+                                  type="text"
+                                  value={trackingDrafts[order.id] ?? order.trackingNote}
+                                  onChange={(e) =>
+                                    setTrackingDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
+                                  }
+                                  placeholder="Mã vận đơn..."
+                                  className="h-8 w-36 rounded border border-slate-200 px-2 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateOrderStatus(
+                                      order.id,
+                                      order.status,
+                                      order.paymentStatus,
+                                      trackingDrafts[order.id] ?? order.trackingNote,
+                                    )
+                                  }
+                                  className="h-8 rounded bg-slate-900 px-2.5 text-xs font-medium text-white hover:bg-[#1D4ED8]"
+                                >
+                                  Lưu
+                                </button>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                {!order.waybillCode && order.status !== 'cancelled' && (
+                                  <button
+                                    type="button"
+                                    disabled={waybillCreatingId === order.id}
+                                    onClick={async () => {
+                                      setWaybillCreatingId(order.id);
+                                      try {
+                                        await createOrderWaybill(order);
+                                      } finally {
+                                        setWaybillCreatingId(null);
+                                      }
+                                    }}
+                                    className="inline-flex h-8 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+                                  >
+                                    <Truck className="h-3.5 w-3.5" aria-hidden="true" />
+                                    {waybillCreatingId === order.id ? 'Đang tạo...' : 'Lên vận đơn'}
+                                  </button>
+                                )}
+                                {nextStep && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateOrderStatus(order.id, nextStep.status, order.paymentStatus, order.trackingNote)
+                                    }
+                                    className="inline-flex h-8 items-center gap-1 rounded bg-[#1D4ED8] px-2.5 text-xs font-semibold text-white hover:bg-[#1E40AF] whitespace-nowrap"
+                                  >
+                                    {nextStep.label}
+                                  </button>
+                                )}
+                                {(order.status === 'confirmed' || order.status === 'shipping') && (
+                                  <button
+                                    type="button"
+                                    title="Đánh dấu giao không thành công và tự động hoàn số lượng về kho"
+                                    onClick={() =>
+                                      updateOrderStatus(
+                                        order.id,
+                                        'cancelled',
+                                        order.paymentStatus,
+                                        'Giao không thành công — tự động hoàn kho',
+                                      )
+                                    }
+                                    className="inline-flex h-8 items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 whitespace-nowrap"
+                                  >
+                                    Giao thất bại
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setNoteTargetOrder(order)}
+                                  title="Ghi chú nội bộ & lịch hẹn gọi lại"
+                                  className={`inline-flex h-8 items-center gap-1 rounded border px-2 text-xs font-semibold whitespace-nowrap ${
+                                    meta?.internalPinned || meta?.internalNote
+                                      ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                      : 'border-slate-200 text-slate-700 hover:border-slate-400'
+                                  }`}
+                                >
+                                  <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Ghi chú
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={notifyingOrderId === order.id}
+                                  onClick={async () => {
+                                    setNotifyingOrderId(order.id);
+                                    try {
+                                      await sendCustomerNotification({
+                                        event: order.waybillCode ? 'shipping_waybill' : 'order_confirmed',
+                                        recipientPhone: order.customerPhone,
+                                        recipientEmail: order.customerEmail,
+                                        recipientName: order.customerName,
+                                        orderCode: order.orderCode,
+                                        waybillCode: order.waybillCode,
+                                        total: order.total,
+                                      });
+                                    } finally {
+                                      setNotifyingOrderId(null);
+                                    }
+                                  }}
+                                  title="Gửi thông báo Email / Zalo ZNS cho khách"
+                                  className="inline-flex h-8 items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                                  {notifyingOrderId === order.id ? 'Đang gửi...' : 'Gửi TB'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPackingOrder(order)}
+                                  title="Soạn hàng & chụp ảnh xác thực đóng gói"
+                                  className={`inline-flex h-8 items-center gap-1 rounded border px-2 text-xs font-semibold whitespace-nowrap ${
+                                    order.packingProofUrl
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                      : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                                  }`}
+                                >
+                                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                                  {order.packingProofUrl ? 'Ảnh gói ✓' : 'Ảnh gói'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setInvoiceOrder(order)}
+                                  aria-label={`In phiếu đơn ${order.orderCode}`}
+                                  className="inline-flex h-8 items-center gap-1 rounded border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:border-slate-500"
+                                >
+                                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                                  In
+                                </button>
+                                {confirmDeleteOrderId === order.id ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={deletingOrderId === order.id}
+                                      onClick={async () => {
+                                        setDeletingOrderId(order.id);
+                                        try {
+                                          await deleteOrder(order.id);
+                                          setConfirmDeleteOrderId(null);
+                                        } finally {
+                                          setDeletingOrderId(null);
+                                        }
+                                      }}
+                                      className="inline-flex h-8 items-center rounded bg-red-600 px-2.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                      {deletingOrderId === order.id ? 'Đang xóa...' : 'Xác nhận'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteOrderId(null)}
+                                      className="inline-flex h-8 items-center rounded border border-slate-200 px-2 text-xs text-slate-600 hover:bg-slate-100"
+                                    >
+                                      Hủy
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteOrderId(order.id)}
+                                    aria-label={`Xóa đơn ${order.orderCode}`}
+                                    title="Xóa đơn hàng test / rác"
+                                    className="inline-flex h-8 items-center gap-1 rounded border border-red-200 bg-red-50/70 px-2.5 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Xóa
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* CRM & COD Risk Assessment */}
+          {section === 'crm' && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs text-slate-500">Tổng khách hàng định danh</p>
+                  <p className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">{crmProfiles.length}</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs text-slate-500">Khách VIP &amp; Thân thiết</p>
+                  <p className="mt-1 font-mono text-xl font-bold text-[#1D4ED8] tabular-nums">
+                    {crmProfiles.filter((c) => c.tier === 'vip' || c.tier === 'loyal').length}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs text-slate-500">Khách sỉ (≥5 áo/đơn hoặc ≥10 áo)</p>
+                  <p className="mt-1 font-mono text-xl font-bold text-emerald-700 tabular-nums">
+                    {crmProfiles.filter((c) => c.tier === 'wholesale').length}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-red-200 bg-red-50/60 p-4">
+                  <p className="text-xs font-semibold text-red-800">SĐT cảnh báo rủi ro COD</p>
+                  <p className="mt-1 font-mono text-xl font-bold text-red-700 tabular-nums">
+                    {crmProfiles.filter((c) => c.codRisk.level !== 'low').length}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="search"
+                  value={crmSearch}
+                  onChange={(e) => setCrmSearch(e.target.value)}
+                  placeholder="Tìm theo tên, SĐT, email..."
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm sm:w-64"
+                />
+                <select
+                  value={crmTierFilter}
+                  onChange={(e) => setCrmTierFilter(e.target.value as 'all' | CustomerTier)}
+                  className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">Tất cả phân hạng</option>
+                  {(Object.keys(CUSTOMER_TIER_LABELS) as CustomerTier[]).map((t) => (
+                    <option key={t} value={t}>{CUSTOMER_TIER_LABELS[t]}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Mobile CRM Card View */}
+              <div className="space-y-2.5 md:hidden">
+                {filteredCrmProfiles.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500">
+                    Chưa có dữ liệu khách hàng phù hợp.
+                  </div>
+                ) : (
+                  filteredCrmProfiles.map((prof) => {
+                    const phoneKey = normalizePhoneForLookup(prof.phone);
+                    const cNote = phoneKey ? customerInternalNotesMap[phoneKey] : undefined;
+                    return (
+                      <article
+                        key={prof.customerKey}
+                        className={`space-y-2 rounded-xl border p-3.5 ${
+                          cNote?.pinned ? 'border-amber-300 bg-amber-50/30' : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              {cNote?.pinned && (
+                                <Pin className="h-3 w-3 shrink-0 text-amber-600" aria-hidden="true" />
+                              )}
+                              <p className="truncate font-semibold text-slate-900">{prof.name}</p>
+                            </div>
+                            <p className="font-mono text-xs text-slate-500">{prof.phone}</p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {phoneKey && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setNoteTargetCustomer({ phoneKey, name: prof.name, phone: prof.phone })
+                                }
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700"
+                              >
+                                <StickyNote className="h-3 w-3" aria-hidden="true" />
+                                Note
+                              </button>
+                            )}
+                            <a
+                              href={`tel:${prof.phone}`}
+                              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700"
+                            >
+                              <Phone className="h-3 w-3" aria-hidden="true" />
+                              Gọi
+                            </a>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-bold ${
+                              prof.tier === 'wholesale'
+                                ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                                : prof.tier === 'vip'
+                                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                  : prof.tier === 'loyal'
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                    : 'border-slate-200 bg-slate-50 text-slate-700'
+                            }`}
+                          >
+                            {prof.tierLabel}
+                          </span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-semibold ${
+                              prof.codRisk.level === 'high'
+                                ? 'border-red-200 bg-red-50 text-red-700'
+                                : prof.codRisk.level === 'medium'
+                                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            COD: {COD_RISK_LABELS[prof.codRisk.level]}
+                          </span>
+                          {cNote?.usualSize && (
+                            <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-semibold text-[#1D4ED8]">
+                              Size quen: {cNote.usualSize}
+                            </span>
+                          )}
+                          {cNote?.tags?.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-medium text-slate-700"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                        {cNote?.note && (
+                          <p className="rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
+                            {cNote.note}
+                          </p>
+                        )}
+                        <div className="flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
+                          <span className="text-slate-600">
+                            {prof.validOrders} đơn{prof.cancelledOrders > 0 ? ` (${prof.cancelledOrders} hủy)` : ''} · {prof.totalItemsBought} áo
+                          </span>
+                          <span className="font-mono font-bold text-[#1D4ED8] tabular-nums">
+                            {formatVND(prof.totalSpent)}
+                          </span>
+                        </div>
+                        {prof.codRisk.reasons.length > 0 && (
+                          <p className="text-[11px] text-slate-500">{prof.codRisk.reasons[0]}</p>
+                        )}
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
+                <table className="w-full min-w-[900px] text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">Khách hàng</th>
+                      <th className="px-4 py-3">Phân hạng</th>
+                      <th className="px-4 py-3 text-right">Đơn hợp lệ / Hủy</th>
+                      <th className="px-4 py-3 text-right">Số áo đã mua</th>
+                      <th className="px-4 py-3 text-right">Tổng chi tiêu</th>
+                      <th className="px-4 py-3">Đánh giá rủi ro COD</th>
+                      <th className="px-4 py-3 text-right">Ghi chú</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredCrmProfiles.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                          Chưa có dữ liệu khách hàng phù hợp.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredCrmProfiles.map((prof) => {
+                        const phoneKey = normalizePhoneForLookup(prof.phone);
+                        const cNote = phoneKey ? customerInternalNotesMap[phoneKey] : undefined;
+                        return (
+                          <tr
+                            key={prof.customerKey}
+                            className={cNote?.pinned ? 'bg-amber-50/35 hover:bg-amber-50/60' : 'hover:bg-slate-50/70'}
+                          >
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-1.5">
+                                {cNote?.pinned && (
+                                  <Pin className="h-3 w-3 shrink-0 text-amber-600" aria-hidden="true" />
+                                )}
+                                <p className="font-semibold text-slate-900">{prof.name}</p>
+                              </div>
+                              <p className="font-mono text-xs text-slate-600">{prof.phone}</p>
+                              {prof.email && <p className="text-[11px] text-slate-400">{prof.email}</p>}
+                              {(cNote?.usualSize || (cNote?.tags && cNote.tags.length > 0)) && (
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {cNote.usualSize && (
+                                    <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
+                                      Size {cNote.usualSize}
+                                    </span>
+                                  )}
+                                  {cNote.tags?.map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-700"
+                                    >
+                                      {tag}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {cNote?.note && (
+                                <p className="mt-1 max-w-[240px] truncate text-[11px] text-amber-800" title={cNote.note}>
+                                  {cNote.note}
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span
+                                className={`inline-block rounded px-2 py-0.5 text-xs font-bold border ${
+                                  prof.tier === 'wholesale'
+                                    ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                                    : prof.tier === 'vip'
+                                      ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                      : prof.tier === 'loyal'
+                                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                        : 'border-slate-200 bg-slate-50 text-slate-700'
+                                }`}
+                              >
+                                {prof.tierLabel}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
+                              <span className="font-semibold text-slate-900">{prof.validOrders}</span>
+                              {prof.cancelledOrders > 0 && (
+                                <span className="ml-1.5 text-red-600">/ {prof.cancelledOrders} hủy</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
+                              {prof.totalItemsBought} áo
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-xs font-bold text-[#1D4ED8] tabular-nums">
+                              {formatVND(prof.totalSpent)}
+                            </td>
+                            <td className="px-4 py-3 text-xs">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold border ${
+                                  prof.codRisk.level === 'high'
+                                    ? 'border-red-200 bg-red-50 text-red-700'
+                                    : prof.codRisk.level === 'medium'
+                                      ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                      : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                }`}
+                              >
+                                {COD_RISK_LABELS[prof.codRisk.level]}
+                              </span>
+                              {prof.codRisk.reasons.length > 0 && (
+                                <p className="mt-1 text-[11px] text-slate-600">{prof.codRisk.reasons[0]}</p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              {phoneKey && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setNoteTargetCustomer({ phoneKey, name: prof.name, phone: prof.phone })
+                                  }
+                                  className={`inline-flex h-8 items-center gap-1 rounded border px-2.5 text-xs font-semibold ${
+                                    cNote?.pinned || cNote?.note
+                                      ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                                  }`}
+                                >
+                                  <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Ghi chú
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Uniform & Wholesale Requests */}
+          {section === 'uniforms' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900">
+                    Yêu cầu đặt đồng phục &amp; Giá sỉ ({uniformRequests.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Danh sách khách gửi file logo đặt in áo nhóm, lớp, công ty kèm phân bổ size và chiết khấu sỉ.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshAdminOpsData()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-slate-500"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Làm mới
+                </button>
+              </div>
+
+              {/* Mobile Uniforms Card View */}
+              <div className="space-y-3 md:hidden">
+                {uniformRequests.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500">
+                    Chưa có yêu cầu đặt đồng phục nào.
+                  </div>
+                ) : (
+                  uniformRequests.map((req) => (
+                    <article
+                      key={req.id}
+                      className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-mono font-bold text-[#1D4ED8]">{req.requestCode}</p>
+                            {(req.requestType === 'custom_print' || req.requestCode.startsWith('IN-')) && (
+                              <span className="rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                                In riêng
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 font-semibold text-slate-900">{req.organizationName || req.customerName}</p>
+                          <p className="text-slate-500">{req.customerName} · {req.customerPhone}</p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">{formatVND(req.estimatedTotal)}</p>
+                          <p className="text-[11px] text-emerald-700">Giảm {req.estimatedDiscountPct}%</p>
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 p-2.5 text-slate-700">
+                        <p className="font-medium text-slate-900">{req.productName} ({req.color}) · {req.totalQty} áo</p>
+                        <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                          {Object.entries(req.sizeBreakdown || {})
+                            .filter(([, count]) => count > 0)
+                            .map(([sz, count]) => `${sz}:${count}`)
+                            .join(' · ')}
+                        </p>
+                        {req.logoUrl && isSafeImageUrl(req.logoUrl) && (
+                          <a
+                            href={req.logoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1D4ED8] underline"
+                          >
+                            Xem mockup / file in
+                          </a>
+                        )}
+                      </div>
+                      <select
+                        aria-label={`Trạng thái YC ${req.requestCode}`}
+                        value={req.status}
+                        onChange={(e) =>
+                          void updateUniformRequestStatus(
+                            req.id,
+                            e.target.value as UniformRequestStatus,
+                            uniformNoteDrafts[req.id] ?? req.adminNote,
+                          )
+                        }
+                        className="h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium"
+                      >
+                        {(Object.keys(UNIFORM_STATUS_LABELS) as UniformRequestStatus[]).map((st) => (
+                          <option key={st} value={st}>{UNIFORM_STATUS_LABELS[st]}</option>
+                        ))}
+                      </select>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={uniformNoteDrafts[req.id] ?? req.adminNote}
+                          onChange={(e) =>
+                            setUniformNoteDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))
+                          }
+                          placeholder="Ghi chú báo giá..."
+                          className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void updateUniformRequestStatus(
+                              req.id,
+                              req.status,
+                              uniformNoteDrafts[req.id] ?? req.adminNote,
+                            )
+                          }
+                          className="h-10 shrink-0 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white"
+                        >
+                          Lưu
+                        </button>
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
+                <table className="w-full min-w-[860px] text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">Mã YC / Logo</th>
+                      <th className="px-4 py-3">Khách / Đơn vị</th>
+                      <th className="px-4 py-3">Áo &amp; Chi tiết size</th>
+                      <th className="px-4 py-3 text-right">Ước tính sỉ</th>
+                      <th className="px-4 py-3">Trạng thái</th>
+                      <th className="px-4 py-3">Ghi chú báo giá</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {uniformRequests.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
+                          Chưa có yêu cầu đặt đồng phục nào.
+                        </td>
+                      </tr>
+                    ) : (
+                      uniformRequests.map((req) => (
+                        <tr key={req.id} className="align-top hover:bg-slate-50/70">
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="font-mono text-xs font-bold text-[#1D4ED8]">{req.requestCode}</p>
+                              {(req.requestType === 'custom_print' || req.requestCode.startsWith('IN-')) && (
+                                <span className="rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                                  In riêng
+                                </span>
+                              )}
+                            </div>
+                            {req.logoUrl && isSafeImageUrl(req.logoUrl) ? (
+                              <a
+                                href={req.logoUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 hover:text-[#1D4ED8]"
+                              >
+                                <img src={req.logoUrl} alt="Mockup / Logo in" className="h-12 w-12 rounded border border-slate-200 object-contain bg-white" />
+                                <span className="underline">Xem mockup / file</span>
+                              </a>
+                            ) : (
+                              <p className="mt-1 text-[11px] text-slate-400">Chưa đính kèm hình</p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-xs">
+                            <p className="font-semibold text-slate-900">{req.organizationName || req.customerName}</p>
+                            <p className="text-slate-600">{req.customerName} · {req.customerPhone}</p>
+                            {req.customerEmail && <p className="text-slate-400">{req.customerEmail}</p>}
+                          </td>
+                          <td className="px-4 py-3 text-xs">
+                            <p className="font-medium text-slate-900">
+                              {req.productName} ({req.color})
+                            </p>
+                            {req.customText && (
+                              <p className="mt-0.5 text-[11px] text-[#1D4ED8]">
+                                Chữ in: <strong>"{req.customText}"</strong>
+                                {req.customPrintScale ? ` (${req.customPrintScale}%)` : ''}
+                              </p>
+                            )}
+                            <p className="mt-0.5 text-slate-600">
+                              Vị trí in: <strong>{req.printPosition === 'both' ? '2 mặt' : req.printPosition === 'back' ? 'Lưng' : 'Trước'}</strong> · Tổng <strong>{req.totalQty} áo</strong>
+                            </p>
+                            <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                              {Object.entries(req.sizeBreakdown || {})
+                                .filter(([, count]) => count > 0)
+                                .map(([sz, count]) => `${sz}:${count}`)
+                                .join(' · ')}
+                            </p>
+                            {req.note && <p className="mt-1 italic text-slate-500">{req.note}</p>}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
+                            <p className="font-bold text-slate-900">{formatVND(req.estimatedTotal)}</p>
+                            <p className="text-[11px] text-emerald-700">Giảm {req.estimatedDiscountPct}%</p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <select
+                              aria-label={`Trạng thái YC ${req.requestCode}`}
+                              value={req.status}
+                              onChange={(e) =>
+                                void updateUniformRequestStatus(
+                                  req.id,
+                                  e.target.value as UniformRequestStatus,
+                                  uniformNoteDrafts[req.id] ?? req.adminNote,
+                                )
+                              }
+                              className="h-8 rounded border border-slate-200 bg-white px-2 text-xs font-medium"
+                            >
+                              {(Object.keys(UNIFORM_STATUS_LABELS) as UniformRequestStatus[]).map((st) => (
+                                <option key={st} value={st}>{UNIFORM_STATUS_LABELS[st]}</option>
                               ))}
                             </select>
                           </td>
@@ -1460,21 +3734,20 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                             <div className="flex gap-1.5">
                               <input
                                 type="text"
-                                value={trackingDrafts[order.id] ?? order.trackingNote}
+                                value={uniformNoteDrafts[req.id] ?? req.adminNote}
                                 onChange={(e) =>
-                                  setTrackingDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
+                                  setUniformNoteDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))
                                 }
-                                placeholder="Mã vận đơn..."
-                                className="h-8 w-36 rounded border border-slate-200 px-2 text-xs"
+                                placeholder="Ghi chú báo giá..."
+                                className="h-8 w-40 rounded border border-slate-200 px-2 text-xs"
                               />
                               <button
                                 type="button"
                                 onClick={() =>
-                                  updateOrderStatus(
-                                    order.id,
-                                    order.status,
-                                    order.paymentStatus,
-                                    trackingDrafts[order.id] ?? order.trackingNote,
+                                  void updateUniformRequestStatus(
+                                    req.id,
+                                    req.status,
+                                    uniformNoteDrafts[req.id] ?? req.adminNote,
                                   )
                                 }
                                 className="h-8 rounded bg-slate-900 px-2.5 text-xs font-medium text-white hover:bg-[#1D4ED8]"
@@ -1482,17 +3755,6 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                                 Lưu
                               </button>
                             </div>
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setInvoiceOrder(order)}
-                              aria-label={`In phiếu đơn ${order.orderCode}`}
-                              className="inline-flex h-8 items-center gap-1 rounded border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:border-slate-500"
-                            >
-                              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                              In
-                            </button>
                           </td>
                         </tr>
                       ))
@@ -1519,6 +3781,30 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                   Thêm áo thun
                 </button>
               </div>
+
+              <PerSizeLowStockPanel
+                items={perSizeLowStock}
+                onQuickRestock={recordInventoryAdjustment}
+              />
+
+              <GoogleDriveShirtPanel
+                connected={driveConnected}
+                connecting={driveConnecting}
+                userEmail={driveUserEmail}
+                folder={driveFolder}
+                autoUpload={drivePrefs.autoUpload}
+                files={driveFiles}
+                loadingFiles={driveLoadingFiles}
+                error={driveError}
+                onConnect={handleConnectDrive}
+                onDisconnect={handleDisconnectDrive}
+                onToggleAutoUpload={handleToggleDriveAutoUpload}
+                onRefresh={handleRefreshDrive}
+                onDeleteFile={handleDeleteDriveFile}
+                onUseAsPrimary={(file) => handleUseDriveFile(file, 'primary')}
+                onUseAsSecondary={(file) => handleUseDriveFile(file, 'secondary')}
+                onCopyPublicLink={handleCopyDriveFileLink}
+              />
 
               {showProductForm && (
                 <form
@@ -1567,7 +3853,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                           <input
                             ref={primaryFileRef}
                             type="file"
-                            accept="image/jpeg,image/png,image/webp"
+                            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
                             onChange={(e) => handleUploadImage(e.target.files?.[0], 'primary')}
                             className="sr-only"
                             id="prod-img-file"
@@ -1588,14 +3874,47 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                               type="text"
                               value={prodImg}
                               onChange={(e) => {
-                                setProdImg(e.target.value);
+                                const nextVal = e.target.value;
+                                setProdImg(
+                                  nextVal.includes('drive.google.com')
+                                    ? normalizeDriveShareImageUrl(nextVal)
+                                    : nextVal,
+                                );
                                 setImageUploadError('');
                               }}
-                              placeholder="Hoặc dán URL ảnh (https://...)"
+                              onBlur={(e) => {
+                                const normalized = normalizeDriveShareImageUrl(e.target.value);
+                                if (normalized !== prodImg) setProdImg(normalized);
+                              }}
+                              placeholder="Hoặc dán URL ảnh (https://... hoặc link Google Drive)"
                               className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-800 focus:border-[#1D4ED8] focus:outline-none"
                             />
                           </div>
                         </div>
+                        {prodImg.trim().startsWith('/uploads/') && (
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
+                            <span>
+                              Ảnh <span className="font-mono">/uploads/</span> chỉ lưu tạm nên dễ mất khi tải lại máy chủ. Hãy tải ảnh lên sau khi kết nối Google Drive để tự động chuyển sang link cố định.
+                            </span>
+                            {!driveConnected && (
+                              <button
+                                type="button"
+                                disabled={driveConnecting}
+                                onClick={() => void handleConnectDrive()}
+                                className="rounded-md bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60 whitespace-nowrap"
+                              >
+                                {driveConnecting ? 'Đang kết nối...' : 'Kết nối Drive ngay'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {isPermanentImageUrl(prodImg) && (
+                          <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-medium text-emerald-800">
+                            {extractGoogleDriveFileId(prodImg)
+                              ? 'Đang đồng bộ bằng link ảnh Google Drive công khai — giữ nguyên khi tải lại trang và hiển thị ổn định trên iPhone.'
+                              : 'Đang dùng link ảnh HTTPS cố định — an toàn khi khởi động lại và hiển thị ổn định trên iPhone.'}
+                          </p>
+                        )}
                       </div>
 
                       <div>
@@ -1606,7 +3925,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                           <input
                             ref={secondaryFileRef}
                             type="file"
-                            accept="image/jpeg,image/png,image/webp"
+                            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
                             onChange={(e) => handleUploadImage(e.target.files?.[0], 'secondary')}
                             className="sr-only"
                             id="prod-img-secondary-file"
@@ -1625,10 +3944,19 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                             type="text"
                             value={prodSecondaryImg}
                             onChange={(e) => {
-                              setProdSecondaryImg(e.target.value);
+                              const nextVal = e.target.value;
+                              setProdSecondaryImg(
+                                nextVal.includes('drive.google.com')
+                                  ? normalizeDriveShareImageUrl(nextVal)
+                                  : nextVal,
+                              );
                               setImageUploadError('');
                             }}
-                            placeholder="URL ảnh phụ (tùy chọn)"
+                            onBlur={(e) => {
+                              const normalized = normalizeDriveShareImageUrl(e.target.value);
+                              if (normalized !== prodSecondaryImg) setProdSecondaryImg(normalized);
+                            }}
+                            placeholder="URL ảnh phụ hoặc link Google Drive (tùy chọn)"
                             className="h-9 flex-1 min-w-[180px] rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-800 focus:border-[#1D4ED8] focus:outline-none"
                           />
                           {prodSecondaryImg && (
@@ -1726,6 +4054,26 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                         onChange={(e) => setProdPrice(e.target.value)}
                         className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
                       />
+                    </div>
+                    <div>
+                      <label htmlFor="prod-cost-price" className="mb-1 block text-xs font-semibold text-slate-700">
+                        Giá vốn nhập kho (VNĐ)
+                      </label>
+                      <input
+                        id="prod-cost-price"
+                        type="number"
+                        min={0}
+                        value={prodCostPrice}
+                        onChange={(e) => setProdCostPrice(e.target.value)}
+                        placeholder="VD: 150000"
+                        className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                      />
+                      {Number(prodPrice) > 0 && Number(prodCostPrice) > 0 && (
+                        <p className="mt-1 text-[11px] font-medium text-emerald-700">
+                          Lãi gộp/áo: {formatVND(Number(prodPrice) - Number(prodCostPrice))} (
+                          {Math.round(((Number(prodPrice) - Number(prodCostPrice)) / Number(prodPrice)) * 100)}%)
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label htmlFor="prod-stock" className="mb-1 block text-xs font-semibold text-slate-700">Tồn kho</label>
@@ -1842,11 +4190,38 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                     <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-slate-800">
-                          Tồn kho biến thể (Màu × Size) & ảnh theo màu
+                          Tồn kho biến thể (Màu × Size) &amp; ảnh theo màu
                         </span>
-                        <span className="text-[11px] text-slate-500">
-                          Để trống nếu muốn dùng tổng tồn kho chung ({prodStock || 0} áo).
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const zeroed: Record<string, number> = {};
+                              for (const c of prodColors) {
+                                for (const s of prodSizes) {
+                                  zeroed[variantStockKey(c.name, s)] = 0;
+                                }
+                              }
+                              setProdVariantStock(zeroed);
+                              setProdStock('0');
+                            }}
+                            className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            Đặt hết hàng (0)
+                          </button>
+                          {Object.keys(prodVariantStock).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setProdVariantStock({})}
+                              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:border-slate-500"
+                            >
+                              Dùng tồn kho chung
+                            </button>
+                          )}
+                          <span className="text-[11px] text-slate-500">
+                            Để trống nếu dùng tổng tồn kho ({prodStock || 0} áo).
+                          </span>
+                        </div>
                       </div>
                       <div className="space-y-3">
                         {prodColors.map((col, cIdx) => (
@@ -1921,47 +4296,69 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                 </form>
               )}
 
-              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <table className="w-full min-w-[700px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <tr>
-                      <th className="px-4 py-3">Ảnh</th>
-                      <th className="px-4 py-3">SKU</th>
-                      <th className="px-4 py-3">Sản phẩm</th>
-                      <th className="px-4 py-3">Danh mục</th>
-                      <th className="px-4 py-3 text-right">Giá bán</th>
-                      <th className="px-4 py-3 text-right">Tồn kho</th>
-                      <th className="px-4 py-3 text-right">Thao tác</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {adminProducts.map((p) => (
-                      <tr key={p.id}>
-                        <td className="px-4 py-2.5">
-                          <div className="h-12 w-14 overflow-hidden rounded-md border border-slate-200 bg-slate-100">
-                            <ProductImage
-                              src={p.imageUrl}
-                              secondarySrc={p.secondaryImageUrl}
-                              alt={p.name}
-                              className="h-full w-full"
-                            />
+              {/* Mobile Products Card View */}
+              <div className="space-y-2.5 md:hidden">
+                {adminProducts.map((p) => {
+                  const cost = p.costPrice || 0;
+                  const marginPct = p.price > 0 && cost > 0 ? Math.round(((p.price - cost) / p.price) * 100) : null;
+                  const waitingCnt = restockAlerts.filter((a) => a.status === 'waiting' && a.productId === p.id).length;
+                  return (
+                    <article
+                      key={p.id}
+                      className="flex gap-3 rounded-xl border border-slate-200 bg-white p-3"
+                    >
+                      <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                        <ProductImage
+                          src={p.imageUrl}
+                          secondarySrc={p.secondaryImageUrl}
+                          alt={p.name}
+                          className="h-full w-full"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-900">
+                              {p.name}
+                              {p.imageUrl.trim().startsWith('/uploads/') && (
+                                <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  Link tạm
+                                </span>
+                              )}
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-500">
+                              {p.sku} · {CATEGORY_LABELS[p.category]}
+                            </p>
                           </div>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-600">{p.sku}</td>
-                        <td className="px-4 py-3 font-medium text-slate-900">{p.name}</td>
-                        <td className="px-4 py-3 text-xs text-slate-600">{CATEGORY_LABELS[p.category]}</td>
-                        <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">{formatVND(p.price)}</td>
-                        <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
-                          <span className={p.stock <= 10 ? 'font-bold text-amber-700' : ''}>
-                            {p.stock}{p.stock <= 10 ? ' ⚠' : ''}
+                          <span
+                            className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                              p.stock <= 10 ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            Kho: {p.stock}
                           </span>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex gap-2">
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
+                          <span className="font-mono font-bold text-[#1D4ED8] tabular-nums">
+                            {formatVND(p.price)}
+                            {marginPct !== null && (
+                              <span className="ml-1.5 font-normal text-emerald-700">({marginPct}% lãi)</span>
+                            )}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {waitingCnt > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => void notifyRestockAlerts({ productId: p.id })}
+                                className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700"
+                              >
+                                Báo ({waitingCnt})
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => openEditProduct(p)}
-                              className="text-xs font-semibold text-[#1D4ED8] hover:underline"
+                              className="rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#1D4ED8]"
                             >
                               Sửa
                             </button>
@@ -1969,14 +4366,105 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                               type="button"
                               onClick={() => deleteProduct(p.id)}
                               aria-label={`Xóa ${p.name}`}
-                              className="text-slate-400 hover:text-red-600"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-red-100 text-red-600"
                             >
-                              <Trash2 className="h-4 w-4" />
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
-                        </td>
-                      </tr>
-                    ))}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
+                <table className="w-full min-w-[780px] text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">Ảnh</th>
+                      <th className="px-4 py-3">SKU</th>
+                      <th className="px-4 py-3">Sản phẩm</th>
+                      <th className="px-4 py-3">Danh mục</th>
+                      <th className="px-4 py-3 text-right">Giá vốn</th>
+                      <th className="px-4 py-3 text-right">Giá bán</th>
+                      <th className="px-4 py-3 text-right">Biên lãi</th>
+                      <th className="px-4 py-3 text-right">Tồn kho</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {adminProducts.map((p) => {
+                      const cost = p.costPrice || 0;
+                      const marginPct = p.price > 0 && cost > 0 ? Math.round(((p.price - cost) / p.price) * 100) : null;
+                      return (
+                        <tr key={p.id}>
+                          <td className="px-4 py-2.5">
+                            <div className="h-12 w-14 overflow-hidden rounded-md border border-slate-200 bg-slate-100">
+                              <ProductImage
+                                src={p.imageUrl}
+                                secondarySrc={p.secondaryImageUrl}
+                                alt={p.name}
+                                className="h-full w-full"
+                              />
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-slate-600">{p.sku}</td>
+                          <td className="px-4 py-3 font-medium text-slate-900">
+                            {p.name}
+                            {p.imageUrl.trim().startsWith('/uploads/') && (
+                              <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Link tạm
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-slate-600">{CATEGORY_LABELS[p.category]}</td>
+                          <td className="px-4 py-3 text-right font-mono text-xs text-slate-500 tabular-nums">
+                            {cost > 0 ? formatVND(cost) : '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums">
+                            {formatVND(p.price)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-emerald-700 tabular-nums">
+                            {marginPct !== null ? `${marginPct}%` : '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
+                            <span className={p.stock <= 10 ? 'font-bold text-amber-700' : ''}>
+                              {p.stock}{p.stock <= 10 ? ' ⚠' : ''}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              {restockAlerts.some((a) => a.status === 'waiting' && a.productId === p.id) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void notifyRestockAlerts({ productId: p.id })}
+                                  className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 whitespace-nowrap"
+                                >
+                                  <BellRing className="h-3 w-3" aria-hidden="true" />
+                                  Báo hàng ({restockAlerts.filter((a) => a.status === 'waiting' && a.productId === p.id).length})
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openEditProduct(p)}
+                                className="text-xs font-semibold text-[#1D4ED8] hover:underline"
+                              >
+                                Sửa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteProduct(p.id)}
+                                aria-label={`Xóa ${p.name}`}
+                                className="text-slate-400 hover:text-red-600"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2044,118 +4532,448 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
               </form>
 
               <form
-                onSubmit={handleCreateVoucher}
-                className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-2 lg:grid-cols-4"
+                ref={voucherFormRef}
+                onSubmit={handleSaveVoucher}
+                className={`rounded-xl border p-5 space-y-4 transition-colors ${
+                  editingVoucherId
+                    ? 'border-[#1D4ED8]/50 bg-[#EFF6FF]/40'
+                    : 'border-slate-200 bg-white'
+                }`}
               >
-                <input
-                  required
-                  value={vCode}
-                  onChange={(e) => setVCode(e.target.value.toUpperCase())}
-                  placeholder="Mã (VD: HE2027)"
-                  className="h-10 rounded-lg border border-slate-200 px-3 font-mono text-xs uppercase"
-                />
-                <input
-                  required
-                  value={vTitle}
-                  onChange={(e) => setVTitle(e.target.value)}
-                  placeholder="Tiêu đề ưu đãi"
-                  className="h-10 rounded-lg border border-slate-200 px-3 text-sm"
-                />
-                <select
-                  value={vType}
-                  onChange={(e) => setVType(e.target.value as DiscountType)}
-                  className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium"
-                >
-                  <option value="percent">Giảm %</option>
-                  <option value="fixed">Giảm tiền cố định</option>
-                  <option value="freeship">Miễn phí ship</option>
-                </select>
-                <input
-                  type="number"
-                  value={vValue}
-                  onChange={(e) => setVValue(e.target.value)}
-                  placeholder="Giá trị giảm"
-                  className="h-10 rounded-lg border border-slate-200 px-3 font-mono text-xs"
-                />
-                <input
-                  type="number"
-                  value={vMin}
-                  onChange={(e) => setVMin(e.target.value)}
-                  placeholder="Đơn tối thiểu"
-                  className="h-10 rounded-lg border border-slate-200 px-3 font-mono text-xs"
-                />
-                <input
-                  type="number"
-                  value={vMax}
-                  onChange={(e) => setVMax(e.target.value)}
-                  placeholder="Giảm tối đa"
-                  className="h-10 rounded-lg border border-slate-200 px-3 font-mono text-xs"
-                />
-                <input
-                  type="number"
-                  value={vLimit}
-                  onChange={(e) => setVLimit(e.target.value)}
-                  placeholder="Giới hạn lượt"
-                  className="h-10 rounded-lg border border-slate-200 px-3 font-mono text-xs"
-                />
-                <div className="flex gap-2">
-                  <input
-                    type="date"
-                    value={vExpires}
-                    onChange={(e) => setVExpires(e.target.value)}
-                    className="h-10 flex-1 rounded-lg border border-slate-200 px-2 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] whitespace-nowrap"
-                  >
-                    Tạo mã
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    {editingVoucherId ? `Chỉnh sửa mã voucher ${vCode}` : 'Tạo mã voucher mới'}
+                  </h2>
+                  {editingVoucherId && (
+                    <button
+                      type="button"
+                      onClick={resetVoucherForm}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      Hủy chỉnh sửa
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-600">Mã voucher *</span>
+                    <input
+                      required
+                      value={vCode}
+                      onChange={(e) => setVCode(e.target.value.toUpperCase())}
+                      placeholder="VD: HE2027"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs uppercase"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-600">Tiêu đề ưu đãi *</span>
+                    <input
+                      required
+                      value={vTitle}
+                      onChange={(e) => setVTitle(e.target.value)}
+                      placeholder="Tiêu đề ưu đãi"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-600">Loại giảm giá</span>
+                    <select
+                      value={vType}
+                      onChange={(e) => setVType(e.target.value as DiscountType)}
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium"
+                    >
+                      <option value="percent">Giảm %</option>
+                      <option value="fixed">Giảm tiền cố định</option>
+                      <option value="freeship">Miễn phí ship</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      Giá trị giảm {vType === 'percent' ? '(%)' : '(₫)'}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={vType === 'percent' ? 100 : 10000000}
+                      value={vValue}
+                      onChange={(e) => setVValue(e.target.value)}
+                      placeholder="Giá trị giảm"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-600">Đơn tối thiểu (₫)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={vMin}
+                      onChange={(e) => setVMin(e.target.value)}
+                      placeholder="Đơn tối thiểu"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-600">Giảm tối đa (₫)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={vMax}
+                      onChange={(e) => setVMax(e.target.value)}
+                      placeholder="Giảm tối đa"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-600">Giới hạn lượt dùng</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={vLimit}
+                      onChange={(e) => setVLimit(e.target.value)}
+                      placeholder="Giới hạn lượt"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                    />
+                  </label>
+                  <div className="space-y-1">
+                    <span className="block text-[11px] font-semibold text-slate-600">Hạn sử dụng</span>
+                    <div className="flex gap-2">
+                      <input
+                        type="date"
+                        value={vExpires}
+                        onChange={(e) => setVExpires(e.target.value)}
+                        className="h-10 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] whitespace-nowrap"
+                      >
+                        {editingVoucherId ? 'Lưu thay đổi' : 'Tạo mã'}
+                      </button>
+                    </div>
+                  </div>
+                  <label className="block space-y-1 sm:col-span-2 lg:col-span-4">
+                    <span className="text-[11px] font-semibold text-slate-600">Mô tả chi tiết (tùy chọn)</span>
+                    <input
+                      value={vDescription}
+                      onChange={(e) => setVDescription(e.target.value)}
+                      maxLength={300}
+                      placeholder="VD: Áp dụng cho toàn bộ áo thun Cotton 280GSM..."
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs"
+                    />
+                  </label>
                 </div>
               </form>
 
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <table className="w-full min-w-[640px] text-left text-sm">
+                <table className="w-full min-w-[720px] text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                     <tr>
                       <th className="px-4 py-3">Mã</th>
-                      <th className="px-4 py-3">Mô tả</th>
+                      <th className="px-4 py-3">Mô tả & Mức giảm</th>
+                      <th className="px-4 py-3">Hạn dùng</th>
                       <th className="px-4 py-3 text-right">Đã dùng</th>
                       <th className="px-4 py-3">Trạng thái</th>
-                      <th className="px-4 py-3 text-right">Xóa</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {adminVouchers.map((v) => (
-                      <tr key={v.id}>
-                        <td className="px-4 py-3 font-mono text-xs font-bold text-[#1D4ED8]">{v.code}</td>
-                        <td className="px-4 py-3 text-slate-800">{v.title}</td>
-                        <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
-                          {v.usedCount}/{v.usageLimit}
-                        </td>
-                        <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => saveVoucher({ ...v, active: !v.active })}
-                            className="text-xs font-semibold text-slate-700 underline"
-                          >
-                            {v.active ? 'Đang bật' : 'Đã tạm ngưng'}
-                          </button>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => deleteVoucher(v.id)}
-                            aria-label={`Xóa mã ${v.code}`}
-                            className="text-slate-400 hover:text-red-600"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {adminVouchers.map((v) => {
+                      const isEditing = editingVoucherId === v.id;
+                      const discountSummary =
+                        v.discountType === 'freeship'
+                          ? `Freeship tối đa ${formatVND(v.maxDiscountAmount || 30000)}`
+                          : v.discountType === 'percent'
+                            ? `Giảm ${v.discountValue}%${v.maxDiscountAmount > 0 ? ` (tối đa ${formatVND(v.maxDiscountAmount)})` : ''}`
+                            : `Giảm ${formatVND(v.discountValue)}`;
+                      return (
+                        <tr key={v.id} className={isEditing ? 'bg-[#EFF6FF]/60' : undefined}>
+                          <td className="px-4 py-3 font-mono text-xs font-bold text-[#1D4ED8]">{v.code}</td>
+                          <td className="px-4 py-3">
+                            <p className="font-medium text-slate-800">{v.title}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {discountSummary}
+                              {v.minOrderAmount > 0 ? ` · Đơn từ ${formatVND(v.minOrderAmount)}` : ''}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                            {typeof v.expiresAt === 'string' && v.expiresAt.length >= 10 ? v.expiresAt.slice(0, 10) : '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
+                            {v.usedCount}/{v.usageLimit}
+                          </td>
+                          <td className="px-4 py-3">
+                            <button
+                              type="button"
+                              onClick={() => saveVoucher({ ...v, active: !v.active })}
+                              className="text-xs font-semibold text-slate-700 underline"
+                            >
+                              {v.active ? 'Đang bật' : 'Đã tạm ngưng'}
+                            </button>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openEditVoucher(v)}
+                                aria-label={`Chỉnh sửa mã ${v.code}`}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                Sửa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editingVoucherId === v.id) resetVoucherForm();
+                                  void deleteVoucher(v.id);
+                                }}
+                                aria-label={`Xóa mã ${v.code}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              >
+                                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* Customer Notifications & Restock Queue */}
+          {section === 'notifications' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5">
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Kênh gửi thông báo tự động (Zalo ZNS / Email / Webhook)
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {notifyServiceConfig?.zaloZnsConfigured ||
+                    notifyServiceConfig?.emailConfigured ||
+                    notifyServiceConfig?.webhookConfigured
+                      ? `Đang bật gửi Live qua: ${[
+                          notifyServiceConfig?.zaloZnsConfigured ? 'Zalo ZNS' : '',
+                          notifyServiceConfig?.emailConfigured ? 'Resend Email' : '',
+                          notifyServiceConfig?.webhookConfigured ? 'Webhook' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}`
+                      : 'Chưa gắn API key gửi thật — các sự kiện thông báo đang được ghi nhận nhật ký đầy đủ trên máy chủ.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSection('shop')}
+                    className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-slate-500"
+                  >
+                    Cài đặt kênh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void refreshAdminOpsData()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 text-xs font-semibold text-white hover:bg-[#1E40AF]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Làm mới
+                  </button>
+                </div>
+              </div>
+
+              {/* Restock Alert Queue */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-bold text-slate-900">
+                    Khách chờ báo có hàng lại ({waitingRestockCount} đang chờ)
+                  </h3>
+                  {waitingRestockCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={notifyingAllRestock}
+                      onClick={async () => {
+                        setNotifyingAllRestock(true);
+                        try {
+                          await notifyRestockAlerts({});
+                        } finally {
+                          setNotifyingAllRestock(false);
+                        }
+                      }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      <BellRing className="h-3.5 w-3.5" aria-hidden="true" />
+                      {notifyingAllRestock ? 'Đang báo tất cả...' : `Báo tất cả (${waitingRestockCount})`}
+                    </button>
+                  )}
+                </div>
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full min-w-[780px] text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <tr>
+                        <th className="px-4 py-3">Sản phẩm &amp; Phân loại</th>
+                        <th className="px-4 py-3">SĐT / Email khách</th>
+                        <th className="px-4 py-3">Trạng thái</th>
+                        <th className="px-4 py-3 text-right">Hành động</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {restockAlerts.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-8 text-center text-slate-500">
+                            Chưa có khách nào đăng ký nhận tin khi về hàng lại.
+                          </td>
+                        </tr>
+                      ) : (
+                        restockAlerts.map((alert) => {
+                          const phoneDigits = normalizePhoneForLookup(alert.customerPhone || '');
+                          const zaloHref = /^0[0-9]{8,10}$/.test(phoneDigits) ? `https://zalo.me/${phoneDigits}` : '';
+                          const emailText = (alert.customerEmail || '').trim();
+                          const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailText);
+                          const mailHref = emailValid
+                            ? `mailto:${emailText}?subject=${encodeURIComponent(`[${shopInfo.brandName}] Đã có hàng lại: ${alert.productName}`)}&body=${encodeURIComponent(`Tin vui! Mẫu ${alert.productName} màu ${alert.color} size ${alert.size} bạn chờ đã về hàng lại tại ${shopInfo.brandName}.`)}`
+                            : '';
+
+                          return (
+                            <tr key={alert.id} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-3 text-xs">
+                                <p className="font-semibold text-slate-900">{alert.productName}</p>
+                                <p className="text-slate-500">{alert.color} · Size {alert.size}</p>
+                              </td>
+                              <td className="px-4 py-3 text-xs">
+                                {alert.customerPhone && <p className="font-mono font-semibold text-slate-800">{alert.customerPhone}</p>}
+                                {alert.customerEmail && <p className="text-slate-500">{alert.customerEmail}</p>}
+                              </td>
+                              <td className="px-4 py-3 text-xs">
+                                <span
+                                  className={`inline-block rounded px-2 py-0.5 font-semibold border ${
+                                    alert.status === 'notified'
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                                  }`}
+                                >
+                                  {alert.status === 'notified' ? 'Đã gửi báo hàng' : 'Đang chờ'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={notifyingAlertId === alert.id}
+                                    onClick={async () => {
+                                      setNotifyingAlertId(alert.id);
+                                      try {
+                                        await notifyRestockAlerts({
+                                          alertId: alert.id,
+                                          force: alert.status === 'notified',
+                                        });
+                                      } finally {
+                                        setNotifyingAlertId(null);
+                                      }
+                                    }}
+                                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-50 ${
+                                      alert.status === 'waiting'
+                                        ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                                        : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                    }`}
+                                  >
+                                    <BellRing className="h-3.5 w-3.5" aria-hidden="true" />
+                                    {notifyingAlertId === alert.id
+                                      ? 'Đang báo...'
+                                      : alert.status === 'waiting'
+                                        ? 'Báo có hàng ngay'
+                                        : 'Nhắc lại'}
+                                  </button>
+                                  {zaloHref && (
+                                    <a
+                                      href={zaloHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex h-8 items-center rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100"
+                                    >
+                                      Zalo
+                                    </a>
+                                  )}
+                                  {mailHref && (
+                                    <a
+                                      href={mailHref}
+                                      className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:border-slate-400"
+                                    >
+                                      Email
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => void deleteRestockAlert(alert.id)}
+                                    aria-label={`Xóa nhắc hàng ${alert.productName}`}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:border-red-200 hover:text-red-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Customer Notification Audit Log */}
+              <div className="space-y-3">
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  Nhật ký thông báo đã gửi tới khách ({customerNotifications.length})
+                </h3>
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full min-w-[780px] text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <tr>
+                        <th className="px-4 py-3">Sự kiện</th>
+                        <th className="px-4 py-3">Người nhận</th>
+                        <th className="px-4 py-3">Nội dung</th>
+                        <th className="px-4 py-3">Kênh / Chế độ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {customerNotifications.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-8 text-center text-slate-500">
+                            Chưa có thông báo khách hàng nào được gửi.
+                          </td>
+                        </tr>
+                      ) : (
+                        customerNotifications.map((log) => (
+                          <tr key={log.id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3 text-xs">
+                              <p className="font-mono font-semibold text-[#1D4ED8]">{log.event}</p>
+                              {log.orderCode && <p className="font-mono text-[11px] text-slate-500">{log.orderCode}</p>}
+                            </td>
+                            <td className="px-4 py-3 text-xs">
+                              <p className="font-semibold text-slate-900">{log.recipientName || 'Khách hàng'}</p>
+                              <p className="font-mono text-[11px] text-slate-500">
+                                {[log.recipientPhone, log.recipientEmail].filter(Boolean).join(' · ') || '—'}
+                              </p>
+                            </td>
+                            <td className="max-w-md px-4 py-3 text-xs text-slate-700">
+                              <p className="font-semibold text-slate-900">{log.subject}</p>
+                              <p className="mt-0.5 text-slate-600 line-clamp-2">{log.message}</p>
+                            </td>
+                            <td className="px-4 py-3 text-xs">
+                              <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                                {log.channel} · {log.deliveryMode === 'live' ? 'Live API' : 'Recorded'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -2225,7 +5043,93 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                   {pendingReturnsCount} yêu cầu đang chờ duyệt
                 </span>
               </div>
-              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+              {/* Mobile Returns Card View */}
+              <div className="space-y-3 md:hidden">
+                {returnRequests.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500">
+                    Chưa có yêu cầu đổi size hoặc trả hàng nào.
+                  </div>
+                ) : (
+                  returnRequests.map((req) => (
+                    <article
+                      key={req.id}
+                      className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-mono font-bold text-slate-900">{req.orderCode}</p>
+                          <p className="font-semibold text-slate-800">{req.customerName} · {req.customerPhone}</p>
+                        </div>
+                        <span className="shrink-0 rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-800">
+                          {req.type === 'exchange' ? 'Đổi size' : 'Trả hàng'}
+                          {req.requestedSize ? ` → ${req.requestedSize}` : ''}
+                        </span>
+                      </div>
+                      <p className="text-slate-600">{req.reason}</p>
+                      <select
+                        aria-label={`Trạng thái RMA ${req.orderCode}`}
+                        value={req.status}
+                        onChange={(e) =>
+                          updateReturnRequestStatus(
+                            req.id,
+                            e.target.value as ReturnRequestStatus,
+                            rmaNoteDrafts[req.id] ?? req.adminNote,
+                          )
+                        }
+                        className="h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium"
+                      >
+                        {(Object.keys(RETURN_STATUS_LABELS) as ReturnRequestStatus[]).map((st) => (
+                          <option key={st} value={st}>{RETURN_STATUS_LABELS[st]}</option>
+                        ))}
+                      </select>
+                      {req.status === 'pending' && (
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateReturnRequestStatus(req.id, 'approved', rmaNoteDrafts[req.id] ?? req.adminNote)
+                            }
+                            className="h-9 rounded-lg bg-emerald-600 font-semibold text-white"
+                          >
+                            Duyệt nhanh
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateReturnRequestStatus(req.id, 'completed', rmaNoteDrafts[req.id] ?? req.adminNote)
+                            }
+                            className="h-9 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700"
+                          >
+                            Hoàn tất
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={rmaNoteDrafts[req.id] ?? req.adminNote}
+                          onChange={(e) =>
+                            setRmaNoteDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))
+                          }
+                          placeholder="Ghi chú xử lý..."
+                          className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateReturnRequestStatus(req.id, req.status, rmaNoteDrafts[req.id] ?? req.adminNote)
+                          }
+                          className="h-10 shrink-0 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white"
+                        >
+                          Lưu
+                        </button>
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
                 <table className="w-full min-w-[760px] text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                     <tr>
@@ -2248,7 +5152,12 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                       returnRequests.map((req) => (
                         <tr key={req.id} className="align-top hover:bg-slate-50/70">
                           <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-900">
-                            {req.orderCode}
+                            <p>{req.orderCode}</p>
+                            {req.isGuest && (
+                              <span className="mt-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-slate-600">
+                                Khách vãng lai
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <p className="text-xs font-semibold text-slate-900">{req.customerName}</p>
@@ -2263,8 +5172,28 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                                 → {req.requestedSize}
                               </span>
                             )}
+                            {req.itemSummary && (
+                              <p className="mt-1 text-[11px] text-slate-500">{req.itemSummary}</p>
+                            )}
                           </td>
-                          <td className="max-w-xs px-4 py-3 text-xs text-slate-600">{req.reason}</td>
+                          <td className="max-w-xs px-4 py-3 text-xs text-slate-600">
+                            <p>{req.reason}</p>
+                            {req.imageUrl && isSafeImageUrl(req.imageUrl) && (
+                              <a
+                                href={req.imageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#1D4ED8] hover:underline"
+                              >
+                                <img
+                                  src={req.imageUrl}
+                                  alt="Ảnh lỗi/đổi trả"
+                                  className="h-10 w-10 rounded border border-slate-200 object-cover bg-white"
+                                />
+                                <span>Xem ảnh</span>
+                              </a>
+                            )}
+                          </td>
                           <td className="px-4 py-3">
                             <select
                               aria-label={`Trạng thái RMA ${req.orderCode}`}
@@ -2282,6 +5211,36 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                                 <option key={st} value={st}>{RETURN_STATUS_LABELS[st]}</option>
                               ))}
                             </select>
+                            {req.status === 'pending' && (
+                              <div className="mt-1.5 flex gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateReturnRequestStatus(
+                                      req.id,
+                                      'approved',
+                                      rmaNoteDrafts[req.id] ?? req.adminNote,
+                                    )
+                                  }
+                                  className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  Duyệt nhanh
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateReturnRequestStatus(
+                                      req.id,
+                                      'completed',
+                                      rmaNoteDrafts[req.id] ?? req.adminNote,
+                                    )
+                                  }
+                                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:border-slate-900"
+                                >
+                                  Hoàn tất
+                                </button>
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <div className="flex gap-1.5">
@@ -2336,7 +5295,10 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   <select
                     value={invProductId}
-                    onChange={(e) => setInvProductId(e.target.value)}
+                    onChange={(e) => {
+                      setInvProductId(e.target.value);
+                      setInvVariantKey('ALL');
+                    }}
                     className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium lg:col-span-2"
                   >
                     {adminProducts.map((p) => (
@@ -2368,6 +5330,31 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                     Ghi nhận kho
                   </button>
                 </div>
+                {(() => {
+                  const selProd = adminProducts.find((p) => p.id === invProductId);
+                  const varEntries = selProd?.variantStock ? Object.entries(selProd.variantStock) : [];
+                  if (varEntries.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label htmlFor="inv-variant-select" className="text-xs font-semibold text-slate-700">
+                        Biến thể nhập:
+                      </label>
+                      <select
+                        id="inv-variant-select"
+                        value={invVariantKey}
+                        onChange={(e) => setInvVariantKey(e.target.value)}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium"
+                      >
+                        <option value="ALL">Chia đều vào các size đang hết hàng (0)</option>
+                        {varEntries.map(([vk, qty]) => (
+                          <option key={vk} value={vk}>
+                            {vk.replace('__', ' · Size ')} (hiện còn {qty})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })()}
                 <input
                   value={invReason}
                   onChange={(e) => setInvReason(e.target.value)}
@@ -2426,7 +5413,11 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
           {/* 6. Live Support Chat Inbox */}
           {section === 'support' && (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              <section className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-4">
+              <section
+                className={`rounded-xl border border-slate-200 bg-white p-4 lg:col-span-4 lg:block ${
+                  selectedRoomId ? 'hidden' : 'block'
+                }`}
+              >
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <h2 className="font-display text-sm font-bold text-slate-900">
                     Cuộc trò chuyện ({mergedChatThreads.length})
@@ -2463,18 +5454,43 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                 )}
               </section>
 
-              <section className="flex h-[520px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white lg:col-span-8">
+              <section
+                className={`h-[calc(100dvh-165px)] min-h-[420px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white lg:col-span-8 lg:flex lg:h-[520px] ${
+                  selectedRoomId ? 'flex' : 'hidden'
+                }`}
+              >
                 {!selectedRoomId ? (
                   <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-slate-500">
                     Chọn một cuộc trò chuyện bên trái để bắt đầu tư vấn trực tiếp cho khách hàng.
                   </div>
                 ) : (
                   <>
-                    <div className="border-b border-slate-100 px-4 py-3">
-                      <p className="text-sm font-bold text-slate-900">
-                        {mergedChatThreads.find((t) => t.roomId === selectedRoomId)?.customerName || selectedRoomId}
-                      </p>
-                      <p className="font-mono text-[11px] text-slate-500">{selectedRoomId}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2.5 sm:px-4 sm:py-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRoomId('')}
+                          aria-label="Quay lại danh sách trò chuyện"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-700 lg:hidden"
+                        >
+                          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-slate-900">
+                            {mergedChatThreads.find((t) => t.roomId === selectedRoomId)?.customerName || selectedRoomId}
+                          </p>
+                          <p className="truncate font-mono text-[11px] text-slate-500">{selectedRoomId}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSection('quick_replies')}
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                      >
+                        <Zap className="h-3 w-3 text-[#1D4ED8]" aria-hidden="true" />
+                        <span className="hidden sm:inline">Cài đặt tin nhắn nhanh</span>
+                        <span className="sm:hidden">Mẫu nhanh</span>
+                      </button>
                     </div>
                     <div className="flex-1 space-y-2.5 overflow-y-auto bg-slate-50 p-4 text-xs">
                       {chatMessages
@@ -2496,23 +5512,105 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                         })}
                       <div ref={chatEndRef} />
                     </div>
-                    <div className="flex flex-wrap gap-1.5 border-t border-slate-100 bg-slate-50/60 px-3 py-2">
-                      {QUICK_REPLIES.map((qr) => (
-                        <button
-                          key={qr.label}
-                          type="button"
-                          onClick={() => setChatReply(qr.text)}
-                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
-                        >
-                          {qr.label}
-                        </button>
-                      ))}
+                    <div className="relative border-t border-slate-100 bg-slate-50/70">
+                      {slashMatches.length > 0 && (
+                        <div className="absolute right-3 bottom-full left-3 z-20 mb-1 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+                          <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Chọn nhanh bằng lệnh (nhấn Enter hoặc bấm chọn)
+                          </p>
+                          {slashMatches.map((qr) => (
+                            <button
+                              key={qr.id}
+                              type="button"
+                              onClick={() => {
+                                if (autoSendQuickReply) {
+                                  sendChatMessage(selectedRoomId, qr.text, 'admin', user.displayName || `CSKH ${shopInfo.brandName}`);
+                                  setChatReply('');
+                                } else {
+                                  setChatReply(qr.text);
+                                }
+                              }}
+                              className="flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-50"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <span className="text-xs font-bold text-slate-900">{qr.label}</span>
+                                <p className="truncate text-[11px] text-slate-500">{qr.text}</p>
+                              </div>
+                              {qr.shortcut && (
+                                <span className="shrink-0 rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                  {qr.shortcut}
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between gap-2 px-3 pt-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Tin nhắn nhanh (hoặc gõ /lệnh)
+                        </span>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={autoSendQuickReply}
+                            onChange={(e) => setAutoSendQuickReply(e.target.checked)}
+                            className="h-3.5 w-3.5 accent-[#1D4ED8]"
+                          />
+                          Tự gửi ngay khi bấm
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 px-3 py-2">
+                        {quickReplies.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setSection('quick_replies')}
+                            className="text-[11px] font-medium text-[#1D4ED8] hover:underline"
+                          >
+                            + Tạo mẫu tin nhắn nhanh đầu tiên
+                          </button>
+                        ) : (
+                          quickReplies.map((qr) => (
+                            <button
+                              key={qr.id}
+                              type="button"
+                              title={qr.text}
+                              onClick={() => {
+                                if (autoSendQuickReply) {
+                                  sendChatMessage(selectedRoomId, qr.text, 'admin', user.displayName || `CSKH ${shopInfo.brandName}`);
+                                  setChatReply('');
+                                } else {
+                                  setChatReply(qr.text);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                            >
+                              {qr.shortcut && (
+                                <span className="font-mono text-[10px] font-bold text-[#1D4ED8]">{qr.shortcut}</span>
+                              )}
+                              <span>{qr.label}</span>
+                            </button>
+                          ))
+                        )}
+                      </div>
                     </div>
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
-                        if (!chatReply.trim()) return;
-                        sendChatMessage(selectedRoomId, chatReply, 'admin', user.displayName || 'CSKH SỢI Studio');
+                        const trimmed = chatReply.trim();
+                        if (!trimmed) return;
+                        if (trimmed.startsWith('/')) {
+                          const exact = quickReplies.find((qr) => qr.shortcut.toLowerCase() === trimmed.toLowerCase());
+                          if (exact) {
+                            if (autoSendQuickReply) {
+                              sendChatMessage(selectedRoomId, exact.text, 'admin', user.displayName || `CSKH ${shopInfo.brandName}`);
+                              setChatReply('');
+                            } else {
+                              setChatReply(exact.text);
+                            }
+                            return;
+                          }
+                        }
+                        sendChatMessage(selectedRoomId, trimmed, 'admin', user.displayName || `CSKH ${shopInfo.brandName}`);
                         setChatReply('');
                       }}
                       className="flex items-center gap-2 border-t border-slate-100 p-3"
@@ -2520,7 +5618,7 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                       <input
                         value={chatReply}
                         onChange={(e) => setChatReply(e.target.value)}
-                        placeholder="Nhập câu trả lời..."
+                        placeholder="Nhập câu trả lời hoặc gõ / để chọn tin nhắn nhanh..."
                         maxLength={600}
                         className="h-10 flex-1 rounded-lg border border-slate-200 px-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
                       />
@@ -2538,6 +5636,9 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
               </section>
             </div>
           )}
+
+          {/* Quick Replies Settings */}
+          {section === 'quick_replies' && <AdminQuickRepliesTab />}
 
           {/* Admin Audit Logs */}
           {section === 'audit' && (
@@ -2585,6 +5686,13 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
               </div>
             </div>
           )}
+
+          {/* Shop Info & Payment Configuration */}
+          {section === 'checklist' && <AdminChecklistTab />}
+          {section === 'extensions' && <AdminExtensionsPanel />}
+          {section === 'suite100' && <AdminSuite100Panel />}
+
+          {section === 'shop' && <AdminShopInfoTab />}
 
           {/* 7. Admin Roles */}
           {section === 'roles' && (
@@ -2684,34 +5792,98 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
               )}
 
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <table className="w-full min-w-[540px] text-left text-sm">
+                <div className="border-b border-slate-100 px-4 py-3">
+                  <p className="text-xs text-slate-500">
+                    Khi nhân viên ngừng làm việc, chủ sở hữu hệ thống có thể xóa tài khoản khỏi bảng phân quyền; quyền truy cập Cổng quản lý sẽ bị thu hồi ngay lập tức.
+                  </p>
+                </div>
+                <table className="w-full min-w-[560px] text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                     <tr>
                       <th className="px-4 py-3">Nhân sự</th>
                       <th className="px-4 py-3">Email</th>
                       <th className="px-4 py-3">Vai trò</th>
-                      <th className="px-4 py-3 text-right">Thu hồi</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {adminMembers.map((m) => (
-                      <tr key={m.uid}>
-                        <td className="px-4 py-3 font-medium text-slate-900">{m.displayName}</td>
-                        <td className="px-4 py-3 text-xs text-slate-600">{m.email}</td>
-                        <td className="px-4 py-3 text-xs font-medium text-[#1D4ED8]">{m.roleTitle}</td>
-                        <td className="px-4 py-3 text-right">
-                          {isBootstrapAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => removeAdminMember(m.uid)}
-                              className="text-xs font-semibold text-red-600 hover:underline"
-                            >
-                              Gỡ quyền
-                            </button>
-                          )}
+                    {adminMembers.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-8 text-center text-xs text-slate-500">
+                          Chưa có tài khoản quản lý hoặc nhân viên phụ nào.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      adminMembers.map((m) => {
+                        const deleteGuard = canDeleteStaffMember(
+                          { uid: m.uid, email: m.email },
+                          { uid: user?.uid, email: user?.email, isBootstrapAdmin },
+                          BOOTSTRAP_ADMIN_EMAIL,
+                        );
+                        const isConfirming = confirmDeleteStaffUid === m.uid;
+                        const isOwnerRow =
+                          (m.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL;
+                        const isSelfRow = Boolean(user?.uid && m.uid === user.uid);
+                        return (
+                          <tr key={m.uid}>
+                            <td className="px-4 py-3 font-medium text-slate-900">{m.displayName}</td>
+                            <td className="px-4 py-3 text-xs text-slate-600">{m.email}</td>
+                            <td className="px-4 py-3 text-xs font-medium text-[#1D4ED8]">{m.roleTitle}</td>
+                            <td className="px-4 py-3 text-right">
+                              {isOwnerRow ? (
+                                <span className="text-[11px] font-medium text-slate-400">Chủ sở hữu</span>
+                              ) : isSelfRow ? (
+                                <span className="text-[11px] font-medium text-slate-400">Đang đăng nhập</span>
+                              ) : !deleteGuard.allowed ? (
+                                <span className="text-[11px] text-slate-400">Chỉ chủ sở hữu</span>
+                              ) : isConfirming ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={deletingStaffUid === m.uid}
+                                    onClick={async () => {
+                                      setDeletingStaffUid(m.uid);
+                                      try {
+                                        await removeAdminMember(m.uid, {
+                                          email: m.email,
+                                          displayName: m.displayName,
+                                        });
+                                        setConfirmDeleteStaffUid(null);
+                                      } catch {
+                                        // toast already displayed by removeAdminMember
+                                      } finally {
+                                        setDeletingStaffUid(null);
+                                      }
+                                    }}
+                                    className="inline-flex h-7 items-center rounded-md bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                  >
+                                    {deletingStaffUid === m.uid ? 'Đang xóa...' : 'Xác nhận xóa'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={deletingStaffUid === m.uid}
+                                    onClick={() => setConfirmDeleteStaffUid(null)}
+                                    className="inline-flex h-7 items-center rounded-md border border-slate-200 px-2 text-[11px] text-slate-600 hover:bg-slate-50"
+                                  >
+                                    Hủy
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  aria-label={`Xóa tài khoản nhân viên ${m.displayName}`}
+                                  onClick={() => setConfirmDeleteStaffUid(m.uid)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Xóa
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -2720,84 +5892,262 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
         </main>
       </div>
 
-      {/* Inline Printable Shipping Label / Invoice Modal (no window.open) */}
+      {/* Fixed Mobile Admin Bottom Navigation */}
+      <nav
+        aria-label="Điều hướng nhanh quản trị"
+        className="fixed bottom-0 left-0 right-0 z-30 h-[62px] border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe print:hidden lg:hidden"
+      >
+        <div className="flex h-full items-center">
+          {mobileBottomTabs.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setSection(item.id);
+                  if (item.id === 'orders') clearUnreadOrders();
+                }}
+                className={`relative flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium whitespace-nowrap ${
+                  active ? 'font-semibold text-[#1D4ED8]' : 'text-slate-600'
+                }`}
+              >
+                {active && (
+                  <span aria-hidden="true" className="absolute top-0 h-[2px] w-7 rounded-full bg-[#1D4ED8]" />
+                )}
+                <div className="relative">
+                  <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.2 : 1.8} />
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span className="absolute -right-2.5 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
+                      {item.badge}
+                    </span>
+                  )}
+                </div>
+                <span className="truncate">{getAdminBottomTabShortLabel(item.id, item.label)}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            className="relative flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-slate-600 whitespace-nowrap"
+          >
+            <Menu className="h-[18px] w-[18px]" strokeWidth={1.8} />
+            <span className="truncate">Tất cả</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Inline Printable QR Packing Slip & Shipping Label Modal (A5 / A6) */}
       {invoiceOrder && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:static print:bg-white print:p-0"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 p-4 print:static print:bg-white print:p-0"
           role="dialog"
           aria-modal="true"
+          aria-label="Phiếu gói hàng & Tem vận đơn QR"
           onClick={() => setInvoiceOrder(null)}
         >
           <div
-            className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl print:max-w-none print:rounded-none print:border-0 print:shadow-none"
+            className={`my-auto max-h-[94vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl print:max-h-none print:max-w-none print:rounded-none print:border-0 print:p-2 print:shadow-none ${
+              invoiceLayout === 'a6' ? 'w-full max-w-[390px]' : 'w-full max-w-2xl'
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-              <div>
-                <p className="font-display text-xl font-bold text-slate-900">SỢI Studio</p>
-                <p className="text-xs text-slate-500">Phiếu giao hàng & Hóa đơn bán lẻ</p>
+            {/* Screen-only toolbar: A5 vs A6 toggle & picking count */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 print:hidden">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setInvoiceLayout('a5')}
+                  className={`rounded-md px-3 py-1.5 font-semibold ${
+                    invoiceLayout === 'a5' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Phiếu giao A5
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInvoiceLayout('a6')}
+                  className={`rounded-md px-3 py-1.5 font-semibold ${
+                    invoiceLayout === 'a6' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Tem gói hàng A6
+                </button>
               </div>
-              <div className="text-right">
-                <p className="font-mono text-base font-bold text-[#1D4ED8]">{invoiceOrder.orderCode}</p>
-                <p className="text-xs text-slate-500">{ORDER_STATUS_LABELS[invoiceOrder.status]}</p>
-              </div>
+              <span className="font-mono text-xs font-semibold text-slate-600">
+                Đã soạn:{' '}
+                <strong className="text-[#1D4ED8]">
+                  {invoiceOrder.items.filter((_, idx) => checkedPickItems[idx]).length}/{invoiceOrder.items.length}
+                </strong>{' '}
+                dòng
+              </span>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-              <div>
-                <p className="font-semibold text-slate-700">Người nhận</p>
-                <p className="mt-0.5 text-slate-900">{invoiceOrder.customerName}</p>
-                <p className="text-slate-600">{invoiceOrder.customerPhone}</p>
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
+              <div className="min-w-0 flex-1">
+                <p className="font-display text-xl font-bold text-slate-900">{shopInfo.brandName}</p>
+                <p className="text-xs text-slate-500">
+                  {invoiceLayout === 'a6' ? 'Tem gói hàng QR · Kiện chuẩn' : 'Phiếu soạn hàng (Picking Slip) & Hóa đơn QR'}
+                </p>
+                {(shopInfo.address || shopInfo.hotline) && (
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {[shopInfo.address, shopInfo.hotline ? `ĐT: ${shopInfo.hotline}` : '', shopInfo.email].filter(Boolean).join(' · ')}
+                  </p>
+                )}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-sm font-bold text-[#1D4ED8]">{invoiceOrder.orderCode}</span>
+                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                    {ORDER_STATUS_LABELS[invoiceOrder.status]}
+                  </span>
+                </div>
               </div>
-              <div>
-                <p className="font-semibold text-slate-700">Địa chỉ giao hàng</p>
+              {invoiceQrDataUrl && (
+                <div className="shrink-0 rounded-lg border border-slate-200 bg-white p-1 text-center">
+                  <img
+                    src={invoiceQrDataUrl}
+                    alt={`Mã QR đơn ${invoiceOrder.orderCode}`}
+                    className={invoiceLayout === 'a6' ? 'h-20 w-20' : 'h-24 w-24'}
+                  />
+                  <p className="mt-0.5 font-mono text-[9px] font-semibold text-slate-500">QUÉT ĐỐI SOÁT</p>
+                </div>
+              )}
+            </div>
+
+            {(invoiceOrder.shippingCarrier || invoiceOrder.waybillCode) && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs">
+                <div>
+                  <span className="text-slate-500">ĐVVC: </span>
+                  <strong className="text-slate-900">
+                    {formatCarrierLabel(invoiceOrder.shippingCarrier || 'standard')}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Vận đơn: </span>
+                  <strong className="font-mono text-sm tracking-wide text-[#1D4ED8]">
+                    {invoiceOrder.waybillCode || 'Chưa cấp mã'}
+                  </strong>
+                </div>
+              </div>
+            )}
+
+            <div className={`mt-4 grid gap-3 text-xs ${invoiceLayout === 'a6' ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
+              <div className="rounded-lg border border-slate-200 p-2.5">
+                <p className="font-semibold text-slate-500">Người nhận</p>
+                <p className="mt-0.5 text-sm font-bold text-slate-900">{invoiceOrder.customerName}</p>
+                <p className="font-mono text-slate-700">{invoiceOrder.customerPhone}</p>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5">
+                <p className="font-semibold text-slate-500">Địa chỉ giao hàng</p>
                 <p className="mt-0.5 text-slate-900">{invoiceOrder.shippingAddress}</p>
               </div>
             </div>
 
-            <table className="mt-5 w-full border-y border-slate-200 text-left text-xs">
+            {invoiceOrder.giftWrap && (
+              <div className="mt-3 rounded-lg border border-[#1D4ED8]/35 bg-[#EFF6FF] p-3 text-xs">
+                <p className="font-bold text-[#1D4ED8]">
+                  YÊU CẦU GÓI HỘP QUÀ + THIỆP VIẾT TAY
+                </p>
+                {invoiceOrder.giftMessage ? (
+                  <p className="mt-1 italic text-slate-900">Lời nhắn thiệp: "{invoiceOrder.giftMessage}"</p>
+                ) : (
+                  <p className="mt-1 text-slate-600">Đính kèm thiệp SỢI Studio tiêu chuẩn (không có lời nhắn riêng).</p>
+                )}
+              </div>
+            )}
+
+            <table className="mt-4 w-full border-y border-slate-200 text-left text-xs">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
+                  <th className="w-8 py-2 pl-2 print:w-6">Soạn</th>
                   <th className="py-2 pr-2">Sản phẩm</th>
-                  <th className="py-2 px-2">Phân loại</th>
+                  <th className="py-2 px-2">Màu / Size</th>
                   <th className="py-2 px-2 text-center">SL</th>
-                  <th className="py-2 pl-2 text-right">Thành tiền</th>
+                  {invoiceLayout === 'a5' && (
+                    <th className="py-2 pl-2 text-right">Thành tiền</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {invoiceOrder.items.map((item, idx) => (
-                  <tr key={idx}>
-                    <td className="py-2 pr-2 font-medium text-slate-900">{item.name}</td>
-                    <td className="py-2 px-2 text-slate-600">{item.color} / {item.size}</td>
-                    <td className="py-2 px-2 text-center font-mono">{item.quantity}</td>
-                    <td className="py-2 pl-2 text-right font-mono tabular-nums">
-                      {formatVND(item.price * item.quantity)}
-                    </td>
-                  </tr>
-                ))}
+                {invoiceOrder.items.map((item, idx) => {
+                  const checked = Boolean(checkedPickItems[idx]);
+                  return (
+                    <tr key={idx} className={checked ? 'bg-emerald-50/50' : ''}>
+                      <td className="py-2 pl-2 align-middle">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCheckedPickItems((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                          }
+                          aria-label={`Đánh dấu đã soạn ${item.name}`}
+                          className={`inline-flex h-5 w-5 items-center justify-center rounded border ${
+                            checked
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : 'border-slate-300 bg-white text-transparent'
+                          }`}
+                        >
+                          <Check className="h-3 w-3" />
+                        </button>
+                      </td>
+                      <td className="py-2 pr-2 font-medium text-slate-900">{item.name}</td>
+                      <td className="py-2 px-2 text-slate-600">{item.color} / {item.size}</td>
+                      <td className="py-2 px-2 text-center font-mono font-bold">{item.quantity}</td>
+                      {invoiceLayout === 'a5' && (
+                        <td className="py-2 pl-2 text-right font-mono tabular-nums">
+                          {formatVND(item.price * item.quantity)}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
 
-            <div className="mt-4 space-y-1 text-right text-xs tabular-nums">
-              <p className="text-slate-600">Tạm tính: <span className="font-mono">{formatVND(invoiceOrder.subtotal)}</span></p>
-              {(invoiceOrder.comboDiscount ?? 0) > 0 && (
-                <p className="text-emerald-700">Giảm giá Combo: <span className="font-mono">-{formatVND(invoiceOrder.comboDiscount || 0)}</span></p>
+            <div className={`mt-4 flex flex-col justify-between gap-3 ${invoiceLayout === 'a6' ? '' : 'sm:flex-row sm:items-end'}`}>
+              <div className="rounded-lg border-2 border-dashed border-slate-400 bg-slate-50 px-3.5 py-2.5 text-left">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Tiền thu hộ (COD)</p>
+                <p className="mt-0.5 font-mono text-xl font-extrabold text-slate-900 tabular-nums">
+                  {invoiceOrder.paymentStatus === 'paid'
+                    ? '0₫ (ĐÃ THANH TOÁN)'
+                    : formatVND(invoiceOrder.total)}
+                </p>
+              </div>
+              {invoiceLayout === 'a5' && (
+                <div className="space-y-1 text-right text-xs tabular-nums">
+                  <p className="text-slate-600">Tạm tính: <span className="font-mono">{formatVND(invoiceOrder.subtotal)}</span></p>
+                  {(invoiceOrder.comboDiscount ?? 0) > 0 && (
+                    <p className="text-emerald-700">Giảm giá Combo: <span className="font-mono">-{formatVND(invoiceOrder.comboDiscount || 0)}</span></p>
+                  )}
+                  {(invoiceOrder.wholesaleDiscount ?? 0) > 0 && (
+                    <p className="text-emerald-700">Chiết khấu giá sỉ: <span className="font-mono">-{formatVND(invoiceOrder.wholesaleDiscount || 0)}</span></p>
+                  )}
+                  {invoiceOrder.discount > 0 && (
+                    <p className="text-emerald-700">Giảm giá ({invoiceOrder.voucherCode}): <span className="font-mono">-{formatVND(invoiceOrder.discount)}</span></p>
+                  )}
+                  {(invoiceOrder.giftFee ?? 0) > 0 && (
+                    <p className="text-slate-600">Gói hộp quà &amp; thiệp: <span className="font-mono">{formatVND(invoiceOrder.giftFee || 0)}</span></p>
+                  )}
+                  <p className="text-slate-600">Phí vận chuyển: <span className="font-mono">{formatVND(invoiceOrder.shippingFee)}</span></p>
+                  <p className="pt-1 font-mono text-base font-bold text-slate-900">
+                    Tổng giá trị đơn: {formatVND(invoiceOrder.total)}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Phương thức: {formatPaymentMethodLabel(invoiceOrder.paymentMethod)} ({invoiceOrder.paymentStatus})
+                  </p>
+                </div>
               )}
-              {invoiceOrder.discount > 0 && (
-                <p className="text-emerald-700">Giảm giá ({invoiceOrder.voucherCode}): <span className="font-mono">-{formatVND(invoiceOrder.discount)}</span></p>
-              )}
-              <p className="text-slate-600">Phí vận chuyển: <span className="font-mono">{formatVND(invoiceOrder.shippingFee)}</span></p>
-              <p className="pt-1 font-mono text-base font-bold text-slate-900">
-                Tổng thu: {formatVND(invoiceOrder.total)}
-              </p>
-              <p className="text-[11px] text-slate-500">
-                Phương thức: {invoiceOrder.paymentMethod.toUpperCase()} ({invoiceOrder.paymentStatus})
-              </p>
             </div>
 
             {invoiceOrder.note && (
               <p className="mt-4 rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
                 Ghi chú khách: {invoiceOrder.note}
+              </p>
+            )}
+
+            {shopInfo.invoiceFooter && (
+              <p className="mt-4 border-t border-slate-100 pt-3 text-center text-[11px] text-slate-500">
+                {shopInfo.invoiceFooter}
               </p>
             )}
 
@@ -2815,12 +6165,73 @@ export function AdminPortal({ onExitToStore }: AdminPortalProps) {
                 className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
               >
                 <Printer className="h-4 w-4" aria-hidden="true" />
-                In / Lưu PDF
+                In phiếu {invoiceLayout.toUpperCase()} / Lưu PDF
               </button>
             </div>
           </div>
         </div>
       )}
+
+      <QrOrderScannerModal
+        open={qrScannerOpen}
+        onClose={() => setQrScannerOpen(false)}
+        orders={adminOrders}
+        onUpdateStatus={updateOrderStatus}
+        onOpenInvoice={(ord) => {
+          setQrScannerOpen(false);
+          setInvoiceOrder(ord);
+        }}
+        onOpenPackingProof={(ord) => {
+          setQrScannerOpen(false);
+          setPackingOrder(ord);
+        }}
+      />
+
+      <PackingProofModal
+        order={packingOrder}
+        open={Boolean(packingOrder)}
+        onClose={() => setPackingOrder(null)}
+      />
+
+      <BatchPrintModal
+        open={batchPrintOpen}
+        onClose={() => setBatchPrintOpen(false)}
+        orders={selectedOrders}
+        shopInfo={shopInfo}
+      />
+
+      <OrderNoteModal
+        order={noteTargetOrder}
+        meta={noteTargetOrder ? orderInternalMetaMap[noteTargetOrder.id] : undefined}
+        onClose={() => setNoteTargetOrder(null)}
+        onSave={saveOrderInternalMeta}
+      />
+
+      <CustomerNoteModal
+        customer={noteTargetCustomer}
+        noteData={noteTargetCustomer ? customerInternalNotesMap[noteTargetCustomer.phoneKey] : undefined}
+        onClose={() => setNoteTargetCustomer(null)}
+        onSave={saveCustomerInternalNote}
+      />
+
+      <ImageCropperModal
+        open={cropState.open}
+        dataUrl={cropState.dataUrl}
+        driveConnected={driveConnected}
+        driveAutoUpload={drivePrefs.autoUpload}
+        driveConnecting={driveConnecting}
+        onConnectDriveAndConfirm={(croppedDataUrl) => {
+          const slot = cropState.slot;
+          setCropState((p) => ({ ...p, open: false, dataUrl: '' }));
+          void handleConnectDriveAndUpload(croppedDataUrl, slot);
+        }}
+        onClose={() => setCropState((p) => ({ ...p, open: false, dataUrl: '' }))}
+        onConfirm={(croppedDataUrl) => {
+          const slot = cropState.slot;
+          setCropState((p) => ({ ...p, open: false, dataUrl: '' }));
+          void uploadPreparedDataUrl(croppedDataUrl, slot);
+        }}
+      />
     </div>
   );
 }

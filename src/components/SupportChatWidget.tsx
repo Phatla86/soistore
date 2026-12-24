@@ -23,7 +23,7 @@ interface BotMessage {
   suggestHandoff?: boolean;
 }
 
-export function SupportChatWidget() {
+export function SupportChatWidget({ hasMobileBuyBar = false }: { hasMobileBuyBar?: boolean }) {
   const {
     user,
     profile,
@@ -45,9 +45,36 @@ export function SupportChatWidget() {
     },
   ]);
   const [botLoading, setBotLoading] = useState(false);
+  const [scrollHidden, setScrollHidden] = useState(
+    () => (typeof window !== 'undefined' ? window.innerWidth < 768 && window.scrollY <= 240 : false),
+  );
   const endRef = useRef<HTMLDivElement | null>(null);
 
-  // Use exact `cust_${user.uid}` so Firestore rules `roomId == 'cust_' + request.auth.uid` match
+  useEffect(() => {
+    const onOpenChat = () => setOpen(true);
+    window.addEventListener('soi:open-support-chat', onOpenChat);
+    return () => window.removeEventListener('soi:open-support-chat', onOpenChat);
+  }, []);
+
+  useEffect(() => {
+    const updateVisibility = () => {
+      const currY = window.scrollY;
+      const isDesktop = window.innerWidth >= 768;
+      if (isDesktop || open || hasMobileBuyBar) {
+        setScrollHidden(false);
+      } else {
+        setScrollHidden(currY <= 240);
+      }
+    };
+    updateVisibility();
+    window.addEventListener('scroll', updateVisibility, { passive: true });
+    window.addEventListener('resize', updateVisibility, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', updateVisibility);
+      window.removeEventListener('resize', updateVisibility);
+    };
+  }, [open, hasMobileBuyBar]);
+
   const roomId = useMemo(
     () => (user ? `cust_${user.uid}` : getOrCreateGuestRoomId()),
     [user],
@@ -139,17 +166,23 @@ export function SupportChatWidget() {
   const roomMessages = chatMessages.filter((m) => m.roomId === roomId);
 
   return (
-    <div className="fixed bottom-[68px] right-4 z-40 md:bottom-6 md:right-6">
+    <div
+      className={`fixed right-3.5 z-40 md:bottom-5 md:right-5 ${
+        hasMobileBuyBar
+          ? 'bottom-[calc(8.4rem+env(safe-area-inset-bottom,0px))]'
+          : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
+      }`}
+    >
       {open ? (
         <section
           aria-label="Hỗ trợ trực tuyến SỢI Studio"
-          className="flex h-[460px] w-[min(350px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white shadow-xl"
+          className="soi-modal-in flex h-[460px] w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white shadow-2xl"
         >
           <header className="bg-[#141413] px-4 py-3 text-white">
             <div className="flex items-center justify-between">
               <div className="min-w-0">
-                <p className="font-display text-sm font-bold leading-tight">Hỗ trợ SỢI Studio</p>
-                <p className="text-[11px] text-white/75">
+                <p className="font-display text-base font-bold leading-tight">Hỗ trợ SỢI Studio</p>
+                <p className="mt-0.5 text-[11px] text-white/75">
                   {mode === 'bot'
                     ? 'Trợ lý AI 24/7'
                     : wsConnected
@@ -161,7 +194,7 @@ export function SupportChatWidget() {
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Đóng khung chat hỗ trợ"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/80 hover:bg-white/10 hover:text-white"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/80 hover:bg-white/15 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -195,12 +228,14 @@ export function SupportChatWidget() {
               <>
                 {botMessages.map((msg) => (
                   <div key={msg.id} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
-                    <span className="mb-0.5 text-[10px] text-[#5C5C58]">{msg.role === 'user' ? 'Bạn' : 'AI SỢI'}</span>
+                    <span className="mb-0.5 text-[10px] font-medium text-[#52525B]">
+                      {msg.role === 'user' ? 'Bạn' : 'AI SỢI'}
+                    </span>
                     <div
-                      className={`max-w-[88%] rounded-2xl px-3.5 py-2 leading-relaxed ${
+                      className={`max-w-[88%] rounded-xl px-3.5 py-2 leading-relaxed ${
                         msg.role === 'user'
-                          ? 'rounded-br-sm bg-[#1D4ED8] text-white'
-                          : 'rounded-bl-sm border border-[#E4E4E0] bg-white text-[#141413]'
+                          ? 'bg-[#1D4ED8] text-white'
+                          : 'border border-[#E4E4E0] bg-white text-[#141413]'
                       }`}
                     >
                       {msg.text}
@@ -217,11 +252,11 @@ export function SupportChatWidget() {
                   </div>
                 ))}
                 {botLoading && (
-                  <p className="text-[11px] text-[#5C5C58]">Trợ lý AI đang trả lời...</p>
+                  <p className="text-[11px] text-[#52525B]">Trợ lý AI đang trả lời...</p>
                 )}
               </>
             ) : roomMessages.length === 0 ? (
-              <div className="rounded-xl border border-[#E4E4E0] bg-white p-3.5 leading-relaxed text-[#5C5C58]">
+              <div className="rounded-xl border border-[#E4E4E0] bg-white p-3.5 leading-relaxed text-[#52525B]">
                 Chào {senderName}! Tin nhắn của bạn sẽ được gửi trực tiếp tới đội ngũ CSKH SỢI Studio
                 {user ? ' và lưu lại lịch sử trong tài khoản.' : '.'}
               </div>
@@ -230,12 +265,14 @@ export function SupportChatWidget() {
                 const mine = msg.senderRole === 'customer';
                 return (
                   <div key={msg.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
-                    <span className="mb-0.5 text-[10px] text-[#5C5C58]">{mine ? 'Bạn' : msg.senderName}</span>
+                    <span className="mb-0.5 text-[10px] font-medium text-[#52525B]">
+                      {mine ? 'Bạn' : msg.senderName}
+                    </span>
                     <div
-                      className={`max-w-[85%] rounded-2xl px-3.5 py-2 leading-relaxed ${
+                      className={`max-w-[85%] rounded-xl px-3.5 py-2 leading-relaxed ${
                         mine
-                          ? 'rounded-br-sm bg-[#1D4ED8] text-white'
-                          : 'rounded-bl-sm border border-[#E4E4E0] bg-white text-[#141413]'
+                          ? 'bg-[#1D4ED8] text-white'
+                          : 'border border-[#E4E4E0] bg-white text-[#141413]'
                       }`}
                     >
                       {msg.text}
@@ -255,13 +292,13 @@ export function SupportChatWidget() {
               onChange={(e) => setDraft(e.target.value)}
               placeholder={mode === 'bot' ? 'Hỏi về size, combo, voucher...' : 'Nhắn cho nhân viên CSKH...'}
               maxLength={500}
-              className="h-10 flex-1 rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs text-[#141413] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+              className="h-10 flex-1 rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs text-[#141413] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
             />
             <button
               type="submit"
               disabled={!draft.trim() || (mode === 'staff' ? !wsConnected : botLoading)}
               aria-label="Gửi tin nhắn"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[#141413] text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-40"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#1D4ED8] text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-40"
             >
               <Send className="h-4 w-4" />
             </button>
@@ -272,7 +309,9 @@ export function SupportChatWidget() {
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Mở chat hỗ trợ trực tuyến"
-          className="inline-flex h-12 items-center gap-2 rounded-full bg-[#141413] px-4 text-xs font-semibold text-white shadow-lg transition-transform hover:-translate-y-0.5 hover:bg-[#1D4ED8]"
+          className={`inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-full bg-[#141413]/95 text-xs font-semibold text-white shadow-md backdrop-blur-xs transition-all duration-300 hover:scale-[1.03] hover:bg-[#1D4ED8] sm:h-9 sm:w-auto sm:px-3.5 ${
+            scrollHidden ? 'pointer-events-none translate-y-3 opacity-0 md:pointer-events-auto md:translate-y-0 md:opacity-100' : 'translate-y-0 opacity-100'
+          }`}
         >
           <MessageCircle className="h-4 w-4" aria-hidden="true" />
           <span className="hidden sm:inline">Hỗ trợ</span>

@@ -1,8 +1,15 @@
-import { useState } from 'react';
-import { Minus, Plus, Tag, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Gift, Minus, Plus, ShoppingBag, Sparkles, Tag, Trash2, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { calculateOrderTotals, computeComboDiscount, formatVND, FREE_SHIPPING_THRESHOLD } from '../utils/commerce';
+import {
+  calculateOrderTotals,
+  computeComboDiscount,
+  formatVND,
+  GIFT_WRAP_FEE,
+  recommendCartCrossSell,
+} from '../utils/commerce';
 import { I18N } from '../utils/i18n';
+import { computeBuyXGetYDiscount, computeGiftProgress, type BuyXGetYRule, type GiftProgressTier } from '../utils/suite100';
 import { ProductImage } from './ProductImage';
 
 interface CartDrawerProps {
@@ -15,30 +22,102 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
     cartCount,
     cartDrawerOpen,
     setCartDrawerOpen,
+    giftWrap,
+    setGiftWrap,
     updateCartQuantity,
     removeFromCart,
+    addToCart,
+    products,
+    recentlyViewedIds,
     appliedVoucher,
     appliedVoucherCode,
+    bestVoucher,
     applyVoucherCode,
+    applyBestVoucher,
     clearVoucher,
     vouchers,
+    personalVouchers,
+    user,
+    loyaltyStatus,
+    tierBenefits,
+    shopInfo,
     lang,
   } = useApp();
 
   const [codeInput, setCodeInput] = useState(appliedVoucherCode);
   const [codeMsg, setCodeMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [giftTiers, setGiftTiers] = useState<GiftProgressTier[]>([]);
+  const [buyXRules, setBuyXRules] = useState<BuyXGetYRule[]>([]);
+
+  useEffect(() => {
+    if (!cartDrawerOpen) return;
+    void fetch('/api/suite/public')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { giftProgressTiers?: GiftProgressTier[]; buyXGetYRules?: BuyXGetYRule[] } | null) => {
+        if (j?.giftProgressTiers) setGiftTiers(j.giftProgressTiers);
+        if (j?.buyXGetYRules) setBuyXRules(j.buyXGetYRules);
+      })
+      .catch(() => {});
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCartDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cartDrawerOpen, setCartDrawerOpen]);
 
   if (!cartDrawerOpen) return null;
 
   const t = I18N[lang];
-  const totals = calculateOrderTotals(cart, appliedVoucher);
-  const combo = computeComboDiscount(cart);
-  const remainingForFreeShip = Math.max(0, FREE_SHIPPING_THRESHOLD - totals.subtotal);
-  const progressPct = Math.min(100, Math.round((totals.subtotal / FREE_SHIPPING_THRESHOLD) * 100));
+  const pricing = {
+    shippingFee: shopInfo.shippingFee,
+    freeShipThreshold: shopInfo.freeShipThreshold,
+    combo2DiscountPct: shopInfo.combo2DiscountPct,
+    combo3DiscountPct: shopInfo.combo3DiscountPct,
+    wholesale5DiscountPct: shopInfo.wholesale5DiscountPct,
+    wholesale10DiscountPct: shopInfo.wholesale10DiscountPct,
+    wholesale20DiscountPct: shopInfo.wholesale20DiscountPct,
+    ...(user ? {
+      memberTier: loyaltyStatus.tier,
+      memberDiscountPct: tierBenefits.discountPct,
+      memberFreeship: tierBenefits.qualifiesForFreeship,
+    } : {}),
+    giftWrap,
+  };
+  const totals = calculateOrderTotals(cart, appliedVoucher, Date.now(), pricing);
+  const combo = computeComboDiscount(cart, pricing);
+  const freeThreshold = shopInfo.freeShipThreshold;
+  const remainingForFreeShip = tierBenefits.qualifiesForFreeship
+    ? 0
+    : freeThreshold > 0
+      ? Math.max(0, freeThreshold - totals.subtotal)
+      : 0;
+  const progressPct =
+    tierBenefits.qualifiesForFreeship || freeThreshold <= 0
+      ? 100
+      : Math.min(100, Math.round((totals.subtotal / freeThreshold) * 100));
+  const { crossSell, recentlyViewed } = recommendCartCrossSell(cart, products, recentlyViewedIds, 3);
+  const giftProgress = computeGiftProgress(totals.subtotal, giftTiers);
+  const buyXPreview = computeBuyXGetYDiscount(
+    cart.map((i) => ({ unitPrice: i.price, quantity: i.quantity })),
+    buyXRules,
+  );
+  const bestVoucherDiffers =
+    Boolean(bestVoucher.voucher) &&
+    bestVoucher.totalSavings > 0 &&
+    bestVoucher.voucher!.code !== appliedVoucher?.code &&
+    bestVoucher.totalSavings > totals.discount;
 
   const handleApplyCode = (e: React.FormEvent) => {
     e.preventDefault();
     const res = applyVoucherCode(codeInput);
+    setCodeMsg({ ok: res.ok, text: res.message });
+  };
+
+  const handleApplyBest = () => {
+    const res = applyBestVoucher();
+    if (res.ok && bestVoucher.voucher) {
+      setCodeInput(bestVoucher.voucher.code);
+    }
     setCodeMsg({ ok: res.ok, text: res.message });
   };
 
@@ -52,8 +131,8 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
         if (e.target === e.currentTarget) setCartDrawerOpen(false);
       }}
     >
-      <div className="flex h-full w-full max-w-md flex-col bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-[#E4E4E0] px-5 py-4">
+      <div className="soi-drawer-in flex h-full w-full max-w-md flex-col bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-[#E3DDD2] bg-[#FAF8F4] px-5 py-4">
           <h2 className="font-display text-lg font-bold text-[#141413] tabular-nums">
             {t.cartLabel} ({cartCount})
           </h2>
@@ -61,52 +140,90 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
             type="button"
             onClick={() => setCartDrawerOpen(false)}
             aria-label="Đóng giỏ hàng"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#5C5C58] hover:bg-[#F7F7F5] hover:text-[#141413]"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#5C5C58] hover:bg-white hover:text-[#141413]"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {cart.length > 0 && (
-          <div className="space-y-2 border-b border-[#E4E4E0] bg-[#F7F7F5] px-5 py-3">
-            <div>
-              <p className="text-xs text-[#5C5C58]">
-                {remainingForFreeShip > 0
-                  ? `Mua thêm ${formatVND(remainingForFreeShip)} để được miễn phí vận chuyển.`
-                  : 'Đơn hàng đã đủ điều kiện miễn phí vận chuyển.'}
-              </p>
-              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E4E4E0]">
-                <div
-                  className="h-full bg-[#1D4ED8] transition-all duration-300"
-                  style={{ width: `${progressPct}%` }}
-                />
+          <div className={`space-y-2 border-b px-5 py-3 transition-colors ${
+            remainingForFreeShip === 0 && freeThreshold > 0
+              ? 'border-emerald-200 bg-emerald-50/70'
+              : 'border-[#E3DDD2] bg-[#FAF8F4]'
+          }`}>
+            {freeThreshold > 0 && (
+              <div>
+                <p className={`flex items-center gap-1.5 text-xs ${
+                  remainingForFreeShip === 0 ? 'font-semibold text-emerald-700' : 'text-[#5C5C58]'
+                }`}>
+                  {remainingForFreeShip === 0 && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                  <span>
+                    {tierBenefits.qualifiesForFreeship
+                      ? `Freeship cố định hạng ${loyaltyStatus.tier} đã kích hoạt!`
+                      : remainingForFreeShip > 0
+                        ? `Mua thêm ${formatVND(remainingForFreeShip)} để được miễn phí vận chuyển.`
+                        : 'Bạn đã được miễn phí giao hàng!'}
+                  </span>
+                </p>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E3DDD2]">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      remainingForFreeShip === 0 ? 'bg-emerald-500' : 'bg-[#1D4ED8]'
+                    }`}
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
               </div>
-            </div>
-            <p className={`text-xs font-medium ${combo.discount > 0 ? 'text-emerald-700' : 'text-[#1D4ED8]'}`}>
-              {combo.totalQty === 1
-                ? t.comboHint1
-                : combo.totalQty === 2
-                  ? `${t.comboApplied}: ${combo.label} · ${t.comboHint2}`
-                  : `${t.comboApplied}: ${combo.label} (-${formatVND(combo.discount)})`}
-            </p>
+            )}
+            {(shopInfo.combo2DiscountPct > 0 || shopInfo.combo3DiscountPct > 0 || shopInfo.wholesale5DiscountPct > 0) && (
+              <p className={`text-xs font-medium ${combo.discount > 0 ? 'text-emerald-700' : 'text-[#1D4ED8]'}`}>
+                {combo.discount > 0 ? (
+                  <>
+                    {combo.isWholesale ? 'Giá sỉ tự động: ' : `${t.comboApplied}: `}
+                    {combo.label} (-{formatVND(combo.discount)})
+                    {combo.nextTierQty && combo.nextTierPct
+                      ? ` · Thêm ${combo.nextTierQty - combo.totalQty} áo để giảm ${combo.nextTierPct}%`
+                      : ''}
+                  </>
+                ) : combo.nextTierQty && combo.nextTierPct ? (
+                  `Mua thêm ${Math.max(1, combo.nextTierQty - combo.totalQty)} áo để được giảm ${combo.nextTierPct}%.`
+                ) : null}
+              </p>
+            )}
+            {giftTiers.length > 0 && (
+              <p className="text-[11px] font-medium text-[#1D4ED8]">
+                {giftProgress.nextTier
+                  ? `Quà tặng #33: Thêm ${formatVND(giftProgress.remaining)} để mở khóa ${giftProgress.nextTier.label}.`
+                  : `Đã mở khóa trọn bộ ${giftProgress.unlocked.length} mốc quà tặng!`}
+              </p>
+            )}
+            {buyXPreview.appliedRuleTitle && (
+              <p className="text-[11px] font-semibold text-emerald-700">
+                Ưu đãi gợi ý (#3): {buyXPreview.appliedRuleTitle} (~{formatVND(buyXPreview.discount)})
+              </p>
+            )}
           </div>
         )}
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {cart.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center py-12 text-center">
-              <p className="font-display text-base font-semibold text-[#141413]">
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E3DDD2] bg-[#FAF8F4] px-6 py-12 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#E3DDD2] bg-white text-[#1D4ED8] shadow-xs">
+                <ShoppingBag className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <p className="mt-3 font-display text-base font-bold text-[#141413]">
                 Giỏ hàng đang trống
               </p>
-              <p className="mt-1.5 max-w-xs text-sm text-[#5C5C58]">
+              <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-[#5C5C58]">
                 Chọn một mẫu áo thun yêu thích để bắt đầu đặt hàng và đồng bộ trên mọi thiết bị.
               </p>
               <button
                 type="button"
                 onClick={() => setCartDrawerOpen(false)}
-                className="mt-6 rounded-lg bg-[#141413] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#2a2a28]"
+                className="mt-5 h-10 rounded-xl bg-[#141413] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8]"
               >
-                Tiếp tục xem áo
+                Khám phá mẫu bán chạy
               </button>
             </div>
           ) : (
@@ -146,12 +263,21 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
-                        <span className="w-8 text-center font-mono text-xs font-semibold tabular-nums">
-                          {item.quantity}
-                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={200}
+                          aria-label={`Số lượng ${item.name}`}
+                          value={item.quantity}
+                          onChange={(e) => {
+                            const next = Math.min(200, Math.max(1, Math.floor(Number(e.target.value) || 1)));
+                            void updateCartQuantity(item.id, next);
+                          }}
+                          className="w-10 bg-transparent text-center font-mono text-xs font-semibold text-[#141413] tabular-nums focus:outline-none"
+                        />
                         <button
                           type="button"
-                          onClick={() => updateCartQuantity(item.id, item.quantity + 1)}
+                          onClick={() => updateCartQuantity(item.id, Math.min(200, item.quantity + 1))}
                           aria-label={`Tăng số lượng ${item.name}`}
                           className="inline-flex h-9 w-9 items-center justify-center text-[#141413] hover:bg-[#F7F7F5]"
                         >
@@ -167,10 +293,115 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
               ))}
             </ul>
           )}
+
+          {/* Cross-sell Recommendations inside Cart Drawer */}
+          {crossSell.length > 0 && (() => {
+            const allInCart = crossSell.every((p) => cart.some((item) => item.productId === p.id));
+            return (
+              <div className="mt-4 border-t border-[#E3DDD2] pt-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-[#5C5C58]">
+                  {allInCart
+                    ? `Mua thêm để hưởng ${combo.nextTierPct ? `Combo -${combo.nextTierPct}%` : 'ưu đãi'}`
+                    : `Gợi ý mua kèm (${combo.nextTierQty ? `thêm để giảm ${combo.nextTierPct}%` : 'hợp phom'})`}
+                </p>
+                <div className="mt-2.5 space-y-2">
+                  {crossSell.map((prod) => {
+                    const alreadyInCart = cart.some((item) => item.productId === prod.id);
+                    return (
+                      <div
+                        key={prod.id}
+                        className="flex items-center gap-3 rounded-xl border border-[#E3DDD2] bg-[#FAF8F4] p-2.5"
+                      >
+                        <div className="h-14 w-12 shrink-0 overflow-hidden rounded-lg bg-[#F3EFE7]">
+                          <ProductImage src={prod.imageUrl} alt={prod.name} className="h-full w-full" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-[#141413]">{prod.name}</p>
+                          <p className="mt-0.5 font-mono text-xs font-bold text-[#1D4ED8] tabular-nums">
+                            {formatVND(prod.price)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void addToCart(
+                              prod,
+                              prod.sizes[1] || prod.sizes[0] || 'M',
+                              prod.colors[0]?.name || 'Mặc định',
+                              1,
+                            )
+                          }
+                          className="inline-flex h-8 shrink-0 items-center rounded-lg border border-[#141413] bg-white px-2.5 text-[11px] font-semibold text-[#141413] transition-colors hover:bg-[#141413] hover:text-white whitespace-nowrap"
+                        >
+                          {alreadyInCart ? '+1 áo' : '+ Thêm'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Recently Viewed inside Cart Drawer */}
+          {recentlyViewed.length > 0 && (
+            <div className="mt-4 border-t border-[#E4E4E0] pt-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-[#5C5C58]">
+                Đã xem gần đây
+              </p>
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                {recentlyViewed.slice(0, 4).map((prod) => (
+                  <div
+                    key={prod.id}
+                    className="flex items-center gap-2 rounded-lg border border-[#E4E4E0] bg-white p-2"
+                  >
+                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded bg-[#ECECE8]">
+                      <ProductImage src={prod.imageUrl} alt={prod.name} className="h-full w-full" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[11px] font-semibold text-[#141413]">{prod.name}</p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void addToCart(
+                            prod,
+                            prod.sizes[1] || prod.sizes[0] || 'M',
+                            prod.colors[0]?.name || 'Mặc định',
+                            1,
+                          )
+                        }
+                        className="mt-0.5 font-mono text-[11px] font-semibold text-[#1D4ED8] hover:underline"
+                      >
+                        + {formatVND(prod.price)}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {cart.length > 0 && (
-          <div className="border-t border-[#E4E4E0] bg-white px-5 py-4">
+          <div className="border-t border-[#E3DDD2] bg-[#FAF8F4] px-5 py-4">
+            {bestVoucherDiffers && bestVoucher.voucher && (
+              <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-[#1D4ED8]/25 bg-[#EFF6FF] px-3 py-2 text-xs">
+                <span className="flex items-center gap-1.5 font-medium text-[#141413]">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+                  <span>
+                    Mã lợi nhất: <strong className="font-mono text-[#1D4ED8]">{bestVoucher.voucher.code}</strong> (-{formatVND(bestVoucher.totalSavings)})
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleApplyBest}
+                  className="shrink-0 rounded bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E40AF] whitespace-nowrap"
+                >
+                  Chọn mã tốt nhất
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleApplyCode} className="flex gap-2">
               <label htmlFor="cart-voucher-input" className="sr-only">
                 Mã giảm giá
@@ -194,9 +425,9 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
               </button>
             </form>
 
-            {vouchers.length > 0 && !appliedVoucher && (
+            {(vouchers.length > 0 || personalVouchers.length > 0) && !appliedVoucher && (
               <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#5C5C58]">
-                {vouchers.slice(0, 3).map((v) => (
+                {[...personalVouchers.slice(0, 2), ...vouchers].slice(0, 4).map((v) => (
                   <button
                     key={v.id}
                     type="button"
@@ -230,7 +461,23 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
               </p>
             )}
 
-            <dl className="mt-4 space-y-1.5 text-sm">
+            <label className="mt-3 flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 py-2 text-xs">
+              <span className="flex items-center gap-2 font-medium text-[#141413]">
+                <input
+                  type="checkbox"
+                  checked={giftWrap}
+                  onChange={(e) => setGiftWrap(e.target.checked)}
+                  className="h-4 w-4 accent-[#1D4ED8]"
+                />
+                <Gift className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                <span>Gói hộp quà &amp; thiệp viết tay</span>
+              </span>
+              <span className="font-mono font-semibold text-[#1D4ED8] tabular-nums">
+                +{formatVND(GIFT_WRAP_FEE)}
+              </span>
+            </label>
+
+            <dl className="mt-3 space-y-1.5 text-sm">
               <div className="flex justify-between text-[#5C5C58]">
                 <dt>Tạm tính</dt>
                 <dd className="font-mono tabular-nums">{formatVND(totals.subtotal)}</dd>
@@ -241,10 +488,28 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
                   <dd className="font-mono tabular-nums">-{formatVND(totals.comboDiscount)}</dd>
                 </div>
               )}
+              {totals.wholesaleDiscount > 0 && (
+                <div className="flex justify-between text-emerald-700">
+                  <dt>{totals.comboLabel}</dt>
+                  <dd className="font-mono tabular-nums">-{formatVND(totals.wholesaleDiscount)}</dd>
+                </div>
+              )}
+              {totals.memberDiscount > 0 && (
+                <div className="flex justify-between text-emerald-700">
+                  <dt>{totals.memberTierLabel || `Ưu đãi hạng ${loyaltyStatus.tier}`} (-{tierBenefits.discountPct}%)</dt>
+                  <dd className="font-mono tabular-nums">-{formatVND(totals.memberDiscount)}</dd>
+                </div>
+              )}
               {totals.discount > 0 && (
                 <div className="flex justify-between text-emerald-700">
                   <dt>Giảm giá voucher</dt>
                   <dd className="font-mono tabular-nums">-{formatVND(totals.discount)}</dd>
+                </div>
+              )}
+              {totals.giftFee > 0 && (
+                <div className="flex justify-between text-[#5C5C58]">
+                  <dt>Hộp quà &amp; Thiệp</dt>
+                  <dd className="font-mono tabular-nums">{formatVND(totals.giftFee)}</dd>
                 </div>
               )}
               <div className="flex justify-between text-[#5C5C58]">
@@ -275,3 +540,4 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
     </div>
   );
 }
+

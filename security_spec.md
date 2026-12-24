@@ -4,8 +4,9 @@
 1. Customers can browse active `/products`, active `/vouchers`, and visible `/reviews`.
 2. Customer PII (`/users/{userId}`) and cart items (`/users/{userId}/cartItems/{itemId}`) are strictly isolated to `request.auth.uid == userId` (or verified Admin for profile support).
 3. Customers cannot self-assign admin privileges: `/admins/{adminUid}` can only be written by the bootstrapped verified owner email (`phatla1456@gmail.com` with `email_verified == true`), and `/users/{userId}` forbids any `role` or `isAdmin` shadow field.
-4. Orders (`/orders/{orderId}`) must be created with `userId == request.auth.uid`, `status == 'pending'`, valid payment method/status, and `createdAt == request.time`. Customers can only cancel their own `pending` orders (`affectedKeys().hasOnly(['status', 'updatedAt'])`). Once `delivered` or `cancelled`, non-admins cannot mutate the order.
-5. Reviews (`/reviews/{reviewId}`) must reference an existing product (`exists(/databases/$(database)/documents/products/$(incoming().productId))`), match `userId == request.auth.uid`, and constrain `rating` to 1..5.
+4. Orders (`/orders/{orderId}`) must be created with `userId == request.auth.uid`, `status == 'pending'`, valid payment method/status, optional `wholesaleDiscount >= 0`, and `createdAt == request.time`. Customers can only cancel their own `pending` orders (`affectedKeys().hasOnly(['status', 'updatedAt'])`). Once `delivered` or `cancelled`, non-admins cannot mutate the order.
+5. Products (`/products/{productId}`) enforce manager/owner write access for catalog fields including optional `costPrice` (0..50,000,000 VND) and ShopInfo wholesale/notification settings (`/settings/shop`). Cart items (`/users/{userId}/cartItems/{itemId}`) constrain quantities to `1..200` for wholesale support.
+6. Reviews (`/reviews/{reviewId}`) must reference an existing product (`exists(/databases/$(database)/documents/products/$(incoming().productId))`), match `userId == request.auth.uid`, and constrain `rating` to 1..5.
 
 ## 2. The Dirty Dozen Malicious Payloads
 1. Unauthenticated write to `/products/p1` -> `PERMISSION_DENIED`.

@@ -10,6 +10,7 @@
         "name": { "type": "string", "minLength": 2, "maxLength": 120 },
         "category": { "type": "string", "enum": ["men", "women", "unisex"] },
         "price": { "type": "number" },
+        "costPrice": { "type": "number" },
         "compareAtPrice": { "type": "number" },
         "description": { "type": "string", "minLength": 0, "maxLength": 1200 },
         "material": { "type": "string", "minLength": 1, "maxLength": 160 },
@@ -84,6 +85,8 @@
         "bonusPoints": { "type": "number" },
         "referralCode": { "type": "string", "minLength": 0, "maxLength": 32 },
         "referredBy": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "birthDate": { "type": "string", "minLength": 0, "maxLength": 16 },
+        "birthdayClaimedYear": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -122,16 +125,31 @@
         "items": { "type": "array", "description": "Danh sách mặt hàng (1 đến 20)" },
         "subtotal": { "type": "number" },
         "comboDiscount": { "type": "number" },
+        "wholesaleDiscount": { "type": "number" },
+        "memberTier": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "memberDiscount": { "type": "number" },
         "discount": { "type": "number" },
         "shippingFee": { "type": "number" },
         "total": { "type": "number" },
         "voucherCode": { "type": "string", "minLength": 0, "maxLength": 32 },
         "referralCode": { "type": "string", "minLength": 0, "maxLength": 32 },
-        "paymentMethod": { "type": "string", "enum": ["vietqr", "card", "cod"] },
+        "paymentMethod": { "type": "string", "enum": ["vietqr", "bank2", "card", "cod"] },
         "paymentStatus": { "type": "string", "enum": ["unpaid", "paid", "refunded"] },
         "paymentRef": { "type": "string", "minLength": 0, "maxLength": 80 },
         "status": { "type": "string", "enum": ["pending", "confirmed", "shipping", "delivered", "cancelled"] },
         "trackingNote": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "packingProofUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "packingProofAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "packedBy": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "isGuest": { "type": "boolean" },
+        "shippingCarrier": { "type": "string", "enum": ["standard", "ghn", "ghtk", "vtp"] },
+        "shippingProvince": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "shippingDistrict": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "waybillCode": { "type": "string", "minLength": 0, "maxLength": 48 },
+        "giftWrap": { "type": "boolean" },
+        "giftFee": { "type": "number" },
+        "giftMessage": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "attribution": { "type": "object", "description": "Nguồn UTM/Quảng cáo của đơn hàng" },
         "inventoryApplied": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -191,6 +209,7 @@
         "type": { "type": "string", "enum": ["exchange", "return"] },
         "reason": { "type": "string", "minLength": 5, "maxLength": 500 },
         "requestedSize": { "type": "string", "minLength": 0, "maxLength": 16 },
+        "itemSummary": { "type": "string", "minLength": 0, "maxLength": 240 },
         "imageUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected", "completed"] },
         "adminNote": { "type": "string", "minLength": 0, "maxLength": 300 },
@@ -274,6 +293,166 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "enabled", "title", "voucherCode", "discountLabel", "endsAt", "updatedAt"]
+    },
+    "ShopInfo": {
+      "title": "ShopInfo",
+      "description": "Thông tin cửa hàng, liên hệ, mạng xã hội, thanh toán VietQR, vận chuyển và chính sách đổi trả.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["shop"] },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "tagline": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "heroBadge": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "hotline": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "email": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "address": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "workingHours": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "zaloPhone": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "facebookUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "instagramUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "tiktokUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "bankName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "bankCode": { "type": "string", "minLength": 0, "maxLength": 16 },
+        "accountNumber": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "accountName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "transferPrefix": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "enableVietQR": { "type": "boolean" },
+        "enableCard": { "type": "boolean" },
+        "enableCOD": { "type": "boolean" },
+        "useLiveVietQR": { "type": "boolean" },
+        "paymentNote": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "enableSecondaryBank": { "type": "boolean" },
+        "secondaryBankLabel": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "secondaryBankName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "secondaryBankCode": { "type": "string", "minLength": 0, "maxLength": 16 },
+        "secondaryAccountNumber": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "secondaryAccountName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "secondaryTransferPrefix": { "type": "string", "minLength": 0, "maxLength": 16 },
+        "secondaryUseLiveVietQR": { "type": "boolean" },
+        "secondaryPaymentNote": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "shippingFee": { "type": "number" },
+        "freeShipThreshold": { "type": "number" },
+        "shippingNote": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "enableCarrierShipping": { "type": "boolean" },
+        "defaultCarrier": { "type": "string", "enum": ["standard", "ghn", "ghtk", "vtp"] },
+        "enableOrderAlerts": { "type": "boolean" },
+        "alertOnNewOrder": { "type": "boolean" },
+        "alertOnPaymentConfirmed": { "type": "boolean" },
+        "alertOnReturnRequest": { "type": "boolean" },
+        "telegramChatId": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "facebookPixelId": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "tiktokPixelId": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "combo2DiscountPct": { "type": "number" },
+        "combo3DiscountPct": { "type": "number" },
+        "wholesale5DiscountPct": { "type": "number" },
+        "wholesale10DiscountPct": { "type": "number" },
+        "wholesale20DiscountPct": { "type": "number" },
+        "enableAutoCustomerNotify": { "type": "boolean" },
+        "notifyViaEmail": { "type": "boolean" },
+        "notifyViaZaloZns": { "type": "boolean" },
+        "returnDays": { "type": "number" },
+        "returnPolicy": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "invoiceFooter": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "brandName", "tagline", "description", "heroBadge",
+        "hotline", "email", "address", "workingHours",
+        "zaloPhone", "facebookUrl", "instagramUrl", "tiktokUrl",
+        "bankName", "bankCode", "accountNumber", "accountName", "transferPrefix",
+        "enableVietQR", "enableCard", "enableCOD", "useLiveVietQR", "paymentNote",
+        "shippingFee", "freeShipThreshold", "shippingNote",
+        "combo2DiscountPct", "combo3DiscountPct", "returnDays", "returnPolicy", "invoiceFooter",
+        "updatedAt"
+      ]
+    },
+    "QuickReplySettings": {
+      "title": "QuickReplySettings",
+      "description": "Danh sách mẫu tin nhắn trả lời nhanh dùng trong khung chat CSKH của quản trị viên.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["quickReplies"] },
+        "items": { "type": "array", "description": "Tối đa 30 mẫu tin nhắn nhanh (label, text, category, shortcut)" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "items", "updatedAt"]
+    },
+    "OrderTracker": {
+      "title": "OrderTracker",
+      "description": "Bản tóm tắt trạng thái đơn hàng không chứa PII nhạy cảm để khách tra cứu theo mã đơn hoặc hash SĐT không cần đăng nhập.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "phoneHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "maskedName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "maskedPhone": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "itemSummary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["vietqr", "bank2", "card", "cod"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "paid", "refunded"] },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "shipping", "delivered", "cancelled"] },
+        "trackingNote": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "packingProofUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "packingProofAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "packedBy": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "shippingCarrier": { "type": "string", "enum": ["standard", "ghn", "ghtk", "vtp"] },
+        "waybillCode": { "type": "string", "minLength": 0, "maxLength": 48 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId", "orderCode", "userId", "phoneHash", "maskedName", "maskedPhone",
+        "itemSummary", "total", "paymentMethod", "paymentStatus", "status",
+        "trackingNote", "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "AdminExpense": {
+      "title": "AdminExpense",
+      "description": "Chi phí vận hành (quảng cáo, bao bì, hỗ trợ phí ship, khác) phục vụ tính lợi nhuận ròng thực tế.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "category": { "type": "string", "enum": ["ads_facebook", "ads_tiktok", "ads_google", "packaging", "shipping_subsidy", "other"] },
+        "amount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 240 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "date", "category", "amount", "note", "actorName", "createdAt"]
+    },
+    "OrderInternalMeta": {
+      "title": "OrderInternalMeta",
+      "description": "Ghi chú nội bộ, ghim ưu tiên, lịch hẹn gọi lại và nhân viên xử lý đơn hàng (chỉ admin xem/sửa).",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "internalNote": { "type": "string", "maxLength": 500 },
+        "internalPinned": { "type": "boolean" },
+        "followUpAt": { "type": "string", "maxLength": 40 },
+        "processedByUid": { "type": "string", "maxLength": 128 },
+        "processedByName": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "internalNote", "internalPinned", "followUpAt", "processedByUid", "processedByName", "updatedAt"]
+    },
+    "CustomerInternalNote": {
+      "title": "CustomerInternalNote",
+      "description": "Ghi chú nội bộ khách hàng CRM, nhãn phân loại và size áo thường mặc (chỉ admin xem/sửa).",
+      "type": "object",
+      "properties": {
+        "phoneKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 500 },
+        "pinned": { "type": "boolean" },
+        "usualSize": { "type": "string", "maxLength": 16 },
+        "tags": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phoneKey", "note", "pinned", "usualSize", "tags", "updatedAt"]
     }
   },
   "firestore": {
@@ -309,6 +488,14 @@
       "schema": { "$ref": "#/entities/Order" },
       "description": "Đơn hàng; khách xem và tạo đơn của mình, quản lý toàn quyền xử lý trạng thái."
     },
+    "/orderCodeIndex/{orderCode}": {
+      "schema": { "$ref": "#/entities/OrderTracker" },
+      "description": "Tra cứu trạng thái đơn hàng không chứa PII theo mã đơn (chỉ đọc từng bản ghi, cấm list)."
+    },
+    "/phoneOrderIndex/{phoneHash}/entries/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderTracker" },
+      "description": "Tra cứu trạng thái đơn hàng không chứa PII theo SHA-256 số điện thoại (cách ly theo phoneHash)."
+    },
     "/returnRequests/{requestId}": {
       "schema": { "$ref": "#/entities/ReturnRequest" },
       "description": "Yêu cầu đổi size / trả hàng RMA của khách hàng."
@@ -335,7 +522,19 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/FlashSaleSettings" },
-      "description": "Cấu hình cửa hàng công khai (banner Flash Sale), chỉ quản lý được chỉnh sửa."
+      "description": "Cấu hình cửa hàng: banner Flash Sale (store), thông tin shop & thanh toán (shop), mẫu tin nhắn nhanh (quickReplies)."
+    },
+    "/adminExpenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/AdminExpense" },
+      "description": "Chi phí quảng cáo, bao bì và vận hành (chỉ chủ shop/quản lý)."
+    },
+    "/orderInternalMeta/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderInternalMeta" },
+      "description": "Ghi chú nội bộ ghim trên đơn hàng và nhân viên phụ trách (chỉ admin)."
+    },
+    "/customerInternalNotes/{phoneKey}": {
+      "schema": { "$ref": "#/entities/CustomerInternalNote" },
+      "description": "Ghi chú nội bộ khách hàng CRM, nhãn phân loại và size quen thuộc (chỉ admin)."
     }
   }
 }

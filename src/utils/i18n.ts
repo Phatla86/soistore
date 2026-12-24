@@ -18,7 +18,6 @@ export const I18N: Record<Lang, {
   recentlyViewed: string;
   lookupOrder: string;
   trackOrder: string;
-  adminPortal: string;
   supportLabel: string;
   abandonedReminder: string;
   openCart: string;
@@ -46,7 +45,6 @@ export const I18N: Record<Lang, {
     recentlyViewed: 'Đã xem gần đây',
     lookupOrder: 'Tra cứu đơn',
     trackOrder: 'Theo dõi đơn',
-    adminPortal: 'Cổng quản lý',
     supportLabel: 'Hỗ trợ',
     abandonedReminder: 'Bạn còn sản phẩm trong giỏ hàng chưa thanh toán.',
     openCart: 'Mở giỏ hàng',
@@ -74,7 +72,6 @@ export const I18N: Record<Lang, {
     recentlyViewed: 'Recently viewed',
     lookupOrder: 'Order lookup',
     trackOrder: 'Track order',
-    adminPortal: 'Admin portal',
     supportLabel: 'Support',
     abandonedReminder: 'You still have items waiting in your cart.',
     openCart: 'Open cart',

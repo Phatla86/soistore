@@ -1,7 +1,9 @@
-import type { CartItem, Order, OrderStatus, Product, Review, Voucher } from '../types';
+import type { CartItem, LoyaltyTier, Order, OrderStatus, PaymentMethod, Product, Review, Voucher } from '../types';
+export type { LoyaltyTier } from '../types';
 
 export const FREE_SHIPPING_THRESHOLD = 499000;
 export const STANDARD_SHIPPING_FEE = 30000;
+export const GIFT_WRAP_FEE = 25000;
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   pending: 'Chờ xác nhận',
@@ -48,10 +50,26 @@ export interface VoucherEvaluation {
   shippingDiscount: number;
 }
 
+export interface ShopPricingConfig {
+  shippingFee?: number;
+  shippingFeeOverride?: number;
+  freeShipThreshold?: number;
+  combo2DiscountPct?: number;
+  combo3DiscountPct?: number;
+  wholesale5DiscountPct?: number;
+  wholesale10DiscountPct?: number;
+  wholesale20DiscountPct?: number;
+  memberTier?: LoyaltyTier;
+  memberDiscountPct?: number;
+  memberFreeship?: boolean;
+  giftWrap?: boolean;
+}
+
 export function evaluateVoucher(
   voucher: Voucher | null | undefined,
   subtotal: number,
   nowMs: number = Date.now(),
+  shippingFeeBase: number = STANDARD_SHIPPING_FEE,
 ): VoucherEvaluation {
   if (!voucher) {
     return { valid: false, reason: 'Mã giảm giá không tồn tại.', discount: 0, shippingDiscount: 0 };
@@ -76,7 +94,8 @@ export function evaluateVoucher(
   }
 
   if (voucher.discountType === 'freeship') {
-    const shipSave = Math.min(STANDARD_SHIPPING_FEE, voucher.maxDiscountAmount || STANDARD_SHIPPING_FEE);
+    const baseShip = Math.max(0, Number.isFinite(shippingFeeBase) ? shippingFeeBase : STANDARD_SHIPPING_FEE);
+    const shipSave = Math.min(baseShip, voucher.maxDiscountAmount || baseShip);
     return { valid: true, discount: 0, shippingDiscount: shipSave };
   }
 
@@ -90,69 +109,253 @@ export function evaluateVoucher(
   return { valid: true, discount: Math.min(subtotal, Math.round(capped)), shippingDiscount: 0 };
 }
 
+export interface WholesaleTierInfo {
+  minQty: number;
+  discountPct: number;
+  label: string;
+}
+
+export function getWholesaleTiers(pricing?: ShopPricingConfig): WholesaleTierInfo[] {
+  const pct5 = Math.min(60, Math.max(0, pricing?.wholesale5DiscountPct ?? 20));
+  const pct10 = Math.min(60, Math.max(0, pricing?.wholesale10DiscountPct ?? 25));
+  const pct20 = Math.min(60, Math.max(0, pricing?.wholesale20DiscountPct ?? 30));
+  return [
+    { minQty: 5, discountPct: pct5, label: `Giá sỉ 5+ áo (-${pct5}%)` },
+    { minQty: 10, discountPct: pct10, label: `Giá sỉ 10+ áo (-${pct10}%)` },
+    { minQty: 20, discountPct: pct20, label: `Giá sỉ 20+ áo (-${pct20}%)` },
+  ];
+}
+
 export function computeComboDiscount(
   items: Array<{ price: number; quantity: number }>,
-): { discount: number; label: string; totalQty: number } {
+  pricing?: ShopPricingConfig,
+): {
+  discount: number;
+  label: string;
+  totalQty: number;
+  isWholesale: boolean;
+  discountPct: number;
+  nextTierQty: number | null;
+  nextTierPct: number | null;
+} {
   const totalQty = items.reduce((s, i) => s + Math.max(0, Math.floor(i.quantity)), 0);
   const subtotal = calculateSubtotal(items);
-  if (totalQty >= 3 && subtotal > 0) {
-    return { discount: Math.round(subtotal * 0.15), label: 'Combo 3+ áo (-15%)', totalQty };
+  const pct2 = Math.min(50, Math.max(0, pricing?.combo2DiscountPct ?? 10));
+  const pct3 = Math.min(50, Math.max(0, pricing?.combo3DiscountPct ?? 15));
+  const pct5 = Math.min(60, Math.max(0, pricing?.wholesale5DiscountPct ?? 20));
+  const pct10 = Math.min(60, Math.max(0, pricing?.wholesale10DiscountPct ?? 25));
+  const pct20 = Math.min(60, Math.max(0, pricing?.wholesale20DiscountPct ?? 30));
+
+  if (subtotal <= 0 || totalQty <= 0) {
+    return {
+      discount: 0,
+      label: '',
+      totalQty: 0,
+      isWholesale: false,
+      discountPct: 0,
+      nextTierQty: pct2 > 0 ? 2 : 5,
+      nextTierPct: pct2 > 0 ? pct2 : pct5,
+    };
   }
-  if (totalQty === 2 && subtotal > 0) {
-    return { discount: Math.round(subtotal * 0.1), label: 'Combo 2 áo (-10%)', totalQty };
+
+  if (totalQty >= 20 && pct20 > 0) {
+    return {
+      discount: Math.round(subtotal * (pct20 / 100)),
+      label: `Giá sỉ 20+ áo (-${pct20}%)`,
+      totalQty,
+      isWholesale: true,
+      discountPct: pct20,
+      nextTierQty: null,
+      nextTierPct: null,
+    };
   }
-  return { discount: 0, label: '', totalQty };
+  if (totalQty >= 10 && pct10 > 0) {
+    return {
+      discount: Math.round(subtotal * (pct10 / 100)),
+      label: `Giá sỉ 10+ áo (-${pct10}%)`,
+      totalQty,
+      isWholesale: true,
+      discountPct: pct10,
+      nextTierQty: pct20 > pct10 ? 20 : null,
+      nextTierPct: pct20 > pct10 ? pct20 : null,
+    };
+  }
+  if (totalQty >= 5 && pct5 > 0) {
+    return {
+      discount: Math.round(subtotal * (pct5 / 100)),
+      label: `Giá sỉ 5+ áo (-${pct5}%)`,
+      totalQty,
+      isWholesale: true,
+      discountPct: pct5,
+      nextTierQty: pct10 > pct5 ? 10 : null,
+      nextTierPct: pct10 > pct5 ? pct10 : null,
+    };
+  }
+  if (totalQty >= 3 && pct3 > 0) {
+    return {
+      discount: Math.round(subtotal * (pct3 / 100)),
+      label: `Combo 3+ áo (-${pct3}%)`,
+      totalQty,
+      isWholesale: false,
+      discountPct: pct3,
+      nextTierQty: pct5 > pct3 ? 5 : null,
+      nextTierPct: pct5 > pct3 ? pct5 : null,
+    };
+  }
+  if (totalQty === 2 && pct2 > 0) {
+    return {
+      discount: Math.round(subtotal * (pct2 / 100)),
+      label: `Combo 2 áo (-${pct2}%)`,
+      totalQty,
+      isWholesale: false,
+      discountPct: pct2,
+      nextTierQty: pct3 > pct2 ? 3 : pct5 > pct2 ? 5 : null,
+      nextTierPct: pct3 > pct2 ? pct3 : pct5 > pct2 ? pct5 : null,
+    };
+  }
+  return {
+    discount: 0,
+    label: '',
+    totalQty,
+    isWholesale: false,
+    discountPct: 0,
+    nextTierQty: pct2 > 0 ? 2 : pct5 > 0 ? 5 : null,
+    nextTierPct: pct2 > 0 ? pct2 : pct5 > 0 ? pct5 : null,
+  };
+}
+
+export interface BestVoucherResult {
+  voucher: Voucher | null;
+  discount: number;
+  shippingDiscount: number;
+  totalSavings: number;
+}
+
+export function findBestVoucher(
+  vouchers: Voucher[],
+  subtotal: number,
+  nowMs: number = Date.now(),
+  effectiveShippingFee: number = STANDARD_SHIPPING_FEE,
+): BestVoucherResult {
+  if (subtotal <= 0 || !Array.isArray(vouchers) || vouchers.length === 0) {
+    return { voucher: null, discount: 0, shippingDiscount: 0, totalSavings: 0 };
+  }
+
+  let best: BestVoucherResult = { voucher: null, discount: 0, shippingDiscount: 0, totalSavings: 0 };
+  for (const v of vouchers) {
+    const ev = evaluateVoucher(v, subtotal, nowMs, effectiveShippingFee);
+    if (!ev.valid) continue;
+    const totalSavings = ev.discount + ev.shippingDiscount;
+    if (totalSavings > best.totalSavings) {
+      best = {
+        voucher: v,
+        discount: ev.discount,
+        shippingDiscount: ev.shippingDiscount,
+        totalSavings,
+      };
+    }
+  }
+  return best;
 }
 
 export function calculateOrderTotals(
   items: Array<{ price: number; quantity: number }>,
   voucher: Voucher | null | undefined,
   nowMs: number = Date.now(),
+  pricing?: ShopPricingConfig,
 ): {
   subtotal: number;
   comboDiscount: number;
+  wholesaleDiscount: number;
+  memberDiscount: number;
+  memberTierLabel: string;
+  isWholesale: boolean;
   comboLabel: string;
   discount: number;
   shippingFee: number;
+  giftFee: number;
   total: number;
   voucherError?: string;
 } {
   const subtotal = calculateSubtotal(items);
   if (subtotal <= 0) {
-    return { subtotal: 0, comboDiscount: 0, comboLabel: '', discount: 0, shippingFee: 0, total: 0 };
+    return {
+      subtotal: 0,
+      comboDiscount: 0,
+      wholesaleDiscount: 0,
+      memberDiscount: 0,
+      memberTierLabel: '',
+      isWholesale: false,
+      comboLabel: '',
+      discount: 0,
+      shippingFee: 0,
+      giftFee: 0,
+      total: 0,
+    };
   }
-  const combo = computeComboDiscount(items);
-  const baseShipping = subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
+  const feeCfg = Math.max(
+    0,
+    pricing?.shippingFeeOverride !== undefined
+      ? pricing.shippingFeeOverride
+      : pricing?.shippingFee ?? STANDARD_SHIPPING_FEE,
+  );
+  const freeThreshold = Math.max(0, pricing?.freeShipThreshold ?? FREE_SHIPPING_THRESHOLD);
+  const giftFee = pricing?.giftWrap ? GIFT_WRAP_FEE : 0;
+  const tier = computeComboDiscount(items, pricing);
+  const comboDiscount = tier.isWholesale ? 0 : tier.discount;
+  const wholesaleDiscount = tier.isWholesale ? tier.discount : 0;
+  const totalTierDiscount = comboDiscount + wholesaleDiscount;
+  const memberPct = Math.min(20, Math.max(0, pricing?.memberDiscountPct ?? 0));
+  const afterComboSubtotal = Math.max(0, subtotal - totalTierDiscount);
+  const memberDiscount = memberPct > 0 ? Math.round(afterComboSubtotal * (memberPct / 100)) : 0;
+  const memberTierLabel = pricing?.memberTier ? `Ưu đãi hạng ${pricing.memberTier}` : '';
+  const hasTierFreeship = Boolean(pricing?.memberFreeship);
+  const baseShipping = hasTierFreeship || (freeThreshold > 0 && subtotal >= freeThreshold) ? 0 : feeCfg;
   if (!voucher) {
     return {
       subtotal,
-      comboDiscount: combo.discount,
-      comboLabel: combo.label,
+      comboDiscount,
+      wholesaleDiscount,
+      memberDiscount,
+      memberTierLabel,
+      isWholesale: tier.isWholesale,
+      comboLabel: tier.label,
       discount: 0,
       shippingFee: baseShipping,
-      total: Math.max(0, subtotal - combo.discount + baseShipping),
+      giftFee,
+      total: Math.max(0, subtotal - totalTierDiscount - memberDiscount + baseShipping + giftFee),
     };
   }
-  const evaluation = evaluateVoucher(voucher, subtotal, nowMs);
+  const evaluation = evaluateVoucher(voucher, subtotal, nowMs, baseShipping);
   if (!evaluation.valid) {
     return {
       subtotal,
-      comboDiscount: combo.discount,
-      comboLabel: combo.label,
+      comboDiscount,
+      wholesaleDiscount,
+      memberDiscount,
+      memberTierLabel,
+      isWholesale: tier.isWholesale,
+      comboLabel: tier.label,
       discount: 0,
       shippingFee: baseShipping,
-      total: Math.max(0, subtotal - combo.discount + baseShipping),
+      giftFee,
+      total: Math.max(0, subtotal - totalTierDiscount - memberDiscount + baseShipping + giftFee),
       voucherError: evaluation.reason,
     };
   }
   const shippingFee = Math.max(0, baseShipping - evaluation.shippingDiscount);
-  const total = Math.max(0, subtotal - combo.discount - evaluation.discount + shippingFee);
+  const total = Math.max(0, subtotal - totalTierDiscount - memberDiscount - evaluation.discount + shippingFee + giftFee);
   return {
     subtotal,
-    comboDiscount: combo.discount,
-    comboLabel: combo.label,
+    comboDiscount,
+    wholesaleDiscount,
+    memberDiscount,
+    memberTierLabel,
+    isWholesale: tier.isWholesale,
+    comboLabel: tier.label,
     discount: evaluation.discount,
     shippingFee,
+    giftFee,
     total,
   };
 }
@@ -392,7 +595,85 @@ export function recommendSize(
   return { size: picked, note };
 }
 
-export type LoyaltyTier = 'Thành viên' | 'Bạc' | 'Vàng' | 'Kim cương';
+export interface MembershipTierBenefits {
+  tier: LoyaltyTier;
+  minSpent: number;
+  discountPct: number;
+  freeShipAlways: boolean;
+  freeShipMinOrder: number | null;
+  birthdayGiftAmount: number;
+  birthdayMinOrder: number;
+  perks: string[];
+}
+
+export const MEMBERSHIP_TIER_PERKS: Record<LoyaltyTier, MembershipTierBenefits> = {
+  'Thành viên': {
+    tier: 'Thành viên',
+    minSpent: 0,
+    discountPct: 0,
+    freeShipAlways: false,
+    freeShipMinOrder: null,
+    birthdayGiftAmount: 20000,
+    birthdayMinOrder: 199000,
+    perks: ['Tích điểm 10.000₫ = 1 điểm', 'Quà sinh nhật 20.000₫ tháng sinh'],
+  },
+  'Bạc': {
+    tier: 'Bạc',
+    minSpent: 700000,
+    discountPct: 3,
+    freeShipAlways: false,
+    freeShipMinOrder: 199000,
+    birthdayGiftAmount: 40000,
+    birthdayMinOrder: 199000,
+    perks: ['Giảm thêm 3% mọi đơn', 'Freeship đơn từ 199.000₫', 'Quà sinh nhật 40.000₫'],
+  },
+  'Vàng': {
+    tier: 'Vàng',
+    minSpent: 2000000,
+    discountPct: 5,
+    freeShipAlways: true,
+    freeShipMinOrder: 0,
+    birthdayGiftAmount: 70000,
+    birthdayMinOrder: 299000,
+    perks: ['Giảm thêm 5% mọi đơn', 'Freeship cố định mọi đơn 0₫', 'Quà sinh nhật 70.000₫'],
+  },
+  'Kim cương': {
+    tier: 'Kim cương',
+    minSpent: 5000000,
+    discountPct: 8,
+    freeShipAlways: true,
+    freeShipMinOrder: 0,
+    birthdayGiftAmount: 120000,
+    birthdayMinOrder: 399000,
+    perks: ['Giảm thêm 8% mọi đơn', 'Freeship cố định mọi đơn 0₫', 'Quà sinh nhật 120.000₫ & ưu tiên soạn hàng'],
+  },
+};
+
+export function getTierBenefits(tier: LoyaltyTier, subtotal = 0): MembershipTierBenefits & { qualifiesForFreeship: boolean } {
+  const cfg = MEMBERSHIP_TIER_PERKS[tier] || MEMBERSHIP_TIER_PERKS['Thành viên'];
+  const qualifiesForFreeship =
+    cfg.freeShipAlways || (cfg.freeShipMinOrder !== null && subtotal >= cfg.freeShipMinOrder);
+  return { ...cfg, qualifiesForFreeship };
+}
+
+export function isBirthdayWindow(birthDateRaw: string | undefined, now: Date = new Date()): boolean {
+  const clean = (birthDateRaw || '').trim();
+  if (!clean) return false;
+  let month = 0;
+  const isoMatch = /^\d{4}-(\d{2})-\d{2}$/.exec(clean);
+  if (isoMatch) {
+    month = Number(isoMatch[1]);
+  } else {
+    const shortMatch = /^(\d{2})[-/](\d{2})$/.exec(clean);
+    if (shortMatch) {
+      const a = Number(shortMatch[1]);
+      const b = Number(shortMatch[2]);
+      month = b <= 12 && a > 12 ? b : a <= 12 ? a : b;
+    }
+  }
+  if (!Number.isFinite(month) || month < 1 || month > 12) return false;
+  return month === now.getMonth() + 1;
+}
 
 export function computeLoyaltyStatus(orders: Order[], bonusPoints = 0): {
   totalSpent: number;
@@ -453,8 +734,74 @@ export function canAccessAdminSection(
 ): boolean {
   if (isBootstrapAdmin || roleTitle === 'owner') return true;
   if (roleTitle === 'manager') return section !== 'roles';
-  // staff: focused on fulfillment, returns, and live customer support
-  return section === 'orders' || section === 'returns' || section === 'support';
+  // staff: focused on fulfillment, returns, CRM verification, uniform inquiries, notifications, checklist, and live support
+  return (
+    section === 'orders' ||
+    section === 'returns' ||
+    section === 'crm' ||
+    section === 'uniforms' ||
+    section === 'notifications' ||
+    section === 'support' ||
+    section === 'quick_replies' ||
+    section === 'checklist'
+  );
+}
+
+export interface OrderRestockUpdate {
+  productId: string;
+  productName: string;
+  sku: string;
+  addedQty: number;
+  newStock: number;
+  nextVariantStock?: Record<string, number>;
+}
+
+/**
+ * Computes stock restoration deltas when a previously deducted order fails delivery or is cancelled.
+ * Strictly returns [] if inventory was never deducted (`!order.inventoryApplied`) to prevent phantom stock.
+ */
+export function computeOrderRestockUpdates(
+  order: Pick<Order, 'items' | 'inventoryApplied'> | null | undefined,
+  products: Product[],
+): OrderRestockUpdate[] {
+  if (!order || !order.inventoryApplied || !Array.isArray(order.items) || order.items.length === 0) {
+    return [];
+  }
+  const deltasByProduct = new Map<string, { totalQty: number; variantDeltas: Record<string, number> }>();
+  for (const item of order.items) {
+    const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+    if (!item.productId || qty <= 0) continue;
+    const entry = deltasByProduct.get(item.productId) || { totalQty: 0, variantDeltas: {} };
+    entry.totalQty += qty;
+    const vk = variantStockKey(item.color || '', item.size || '');
+    entry.variantDeltas[vk] = (entry.variantDeltas[vk] || 0) + qty;
+    deltasByProduct.set(item.productId, entry);
+  }
+  const updates: OrderRestockUpdate[] = [];
+  for (const [productId, delta] of deltasByProduct.entries()) {
+    if (delta.totalQty <= 0) continue;
+    const prod = products.find((p) => p.id === productId);
+    if (!prod) continue;
+    const newStock = Math.max(0, Math.floor((Number(prod.stock) || 0) + delta.totalQty));
+    let nextVariantStock: Record<string, number> | undefined;
+    if (prod.variantStock && typeof prod.variantStock === 'object' && Object.keys(prod.variantStock).length > 0) {
+      nextVariantStock = { ...prod.variantStock };
+      for (const [vk, qty] of Object.entries(delta.variantDeltas)) {
+        if (vk in nextVariantStock) {
+          nextVariantStock[vk] = Math.max(0, Math.floor((Number(nextVariantStock[vk]) || 0) + qty));
+        }
+      }
+    }
+    updates.push({
+      productId: prod.id,
+      productName: prod.name,
+      sku: prod.sku,
+      addedQty: delta.totalQty,
+      newStock,
+      ...(nextVariantStock ? { nextVariantStock } : {}),
+    });
+  }
+  return updates;
 }
 
 export interface ExtendedAnalytics {
@@ -511,7 +858,178 @@ function escapeCsvCell(value: string | number): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-export function buildOrdersCsv(orders: Order[]): string {
+export interface ProductProfitBreakdown {
+  productId: string;
+  name: string;
+  soldQty: number;
+  grossRevenue: number;
+  cogs: number;
+  grossProfit: number;
+  marginPct: number;
+  unitCostPrice: number;
+  missingCost: boolean;
+}
+
+export interface ProfitAnalytics {
+  grossMerchandiseValue: number;
+  totalDiscounts: number;
+  netProductRevenue: number;
+  totalCogs: number;
+  totalShippingCollected: number;
+  freeShipSubsidyCost: number;
+  netProfit: number;
+  profitMarginPct: number;
+  ordersWithCostCoveragePct: number;
+  productProfits: ProductProfitBreakdown[];
+}
+
+export function computeProfitAnalytics(
+  orders: Order[],
+  products: Product[],
+  defaultCarrierCostForFreeShip = 0,
+): ProfitAnalytics {
+  const productMap = new Map<string, Product>();
+  for (const p of products) {
+    productMap.set(p.id, p);
+  }
+
+  let grossMerchandiseValue = 0;
+  let totalDiscounts = 0;
+  let totalCogs = 0;
+  let totalShippingCollected = 0;
+  let freeShipSubsidyCost = 0;
+  let validOrdersCount = 0;
+  let ordersWithCostCount = 0;
+
+  const prodStats = new Map<
+    string,
+    {
+      productId: string;
+      name: string;
+      soldQty: number;
+      grossRevenue: number;
+      cogs: number;
+      unitCostPrice: number;
+      missingCost: boolean;
+    }
+  >();
+
+  for (const order of orders) {
+    if (order.status === 'cancelled') continue;
+    validOrdersCount += 1;
+
+    const orderDiscounts =
+      (order.discount || 0) + (order.comboDiscount || 0) + (order.wholesaleDiscount || 0);
+    grossMerchandiseValue += order.subtotal;
+    totalDiscounts += orderDiscounts;
+    totalShippingCollected += order.shippingFee || 0;
+    if ((order.shippingFee || 0) === 0 && defaultCarrierCostForFreeShip > 0) {
+      freeShipSubsidyCost += defaultCarrierCostForFreeShip;
+    }
+
+    let orderHasAnyCost = false;
+    for (const item of order.items) {
+      const prod = productMap.get(item.productId);
+      const unitCost = Math.max(
+        0,
+        Math.round(
+          typeof item.costPrice === 'number' && item.costPrice > 0
+            ? item.costPrice
+            : typeof prod?.costPrice === 'number' && prod.costPrice > 0
+              ? prod.costPrice
+              : 0,
+        ),
+      );
+      if (unitCost > 0) orderHasAnyCost = true;
+      const itemCogs = unitCost * Math.max(0, item.quantity);
+      const itemGross = item.price * Math.max(0, item.quantity);
+      totalCogs += itemCogs;
+
+      const prev = prodStats.get(item.productId) || {
+        productId: item.productId,
+        name: item.name,
+        soldQty: 0,
+        grossRevenue: 0,
+        cogs: 0,
+        unitCostPrice: unitCost,
+        missingCost: unitCost === 0,
+      };
+      prev.soldQty += Math.max(0, item.quantity);
+      prev.grossRevenue += itemGross;
+      prev.cogs += itemCogs;
+      if (unitCost > 0) {
+        prev.unitCostPrice = unitCost;
+        prev.missingCost = false;
+      }
+      prodStats.set(item.productId, prev);
+    }
+    if (orderHasAnyCost) ordersWithCostCount += 1;
+  }
+
+  const netProductRevenue = Math.max(0, grossMerchandiseValue - totalDiscounts);
+  const netProfit = netProductRevenue - totalCogs - freeShipSubsidyCost;
+  const profitMarginPct =
+    netProductRevenue > 0 ? Number(((netProfit / netProductRevenue) * 100).toFixed(1)) : 0;
+
+  const productProfits: ProductProfitBreakdown[] = Array.from(prodStats.values())
+    .map((entry) => {
+      const grossProfit = entry.grossRevenue - entry.cogs;
+      const marginPct =
+        entry.grossRevenue > 0 ? Number(((grossProfit / entry.grossRevenue) * 100).toFixed(1)) : 0;
+      return {
+        ...entry,
+        grossProfit,
+        marginPct,
+      };
+    })
+    .sort((a, b) => b.grossProfit - a.grossProfit);
+
+  return {
+    grossMerchandiseValue,
+    totalDiscounts,
+    netProductRevenue,
+    totalCogs,
+    totalShippingCollected,
+    freeShipSubsidyCost,
+    netProfit,
+    profitMarginPct,
+    ordersWithCostCoveragePct:
+      validOrdersCount > 0 ? Math.round((ordersWithCostCount / validOrdersCount) * 100) : 0,
+    productProfits,
+  };
+}
+
+export function recommendCartCrossSell(
+  cart: CartItem[],
+  products: Product[],
+  recentlyViewedIds: string[] = [],
+  limit = 3,
+): {
+  crossSell: Product[];
+  recentlyViewed: Product[];
+} {
+  const inCartProductIds = new Set(cart.map((c) => c.productId));
+  const activeProducts = products.filter((p) => p.active !== false && p.stock > 0);
+
+  const notInCart = activeProducts.filter((p) => !inCartProductIds.has(p.id));
+  const pool = notInCart.length > 0 ? notInCart : activeProducts;
+
+  const crossSell = [...pool]
+    .sort((a, b) => Number(b.featured) - Number(a.featured) || b.ratingAvg - a.ratingAvg || a.price - b.price)
+    .slice(0, limit);
+
+  const recentlyViewed = recentlyViewedIds
+    .map((id) => activeProducts.find((p) => p.id === id))
+    .filter((p): p is Product => Boolean(p))
+    .slice(0, 4);
+
+  return { crossSell, recentlyViewed };
+}
+
+export function buildOrdersCsv(orders: Order[], products: Product[] = []): string {
+  const productMap = new Map<string, Product>();
+  for (const p of products) productMap.set(p.id, p);
+
   const header = [
     'Mã đơn',
     'Khách hàng',
@@ -519,34 +1037,134 @@ export function buildOrdersCsv(orders: Order[]): string {
     'Địa chỉ',
     'Số lượng áo',
     'Tạm tính',
-    'Giảm giá',
+    'Giảm combo/sỉ',
+    'Giảm voucher',
     'Phí ship',
     'Tổng tiền',
+    'Giá vốn (COGS)',
+    'Lãi gộp ước tính',
     'Mã voucher',
     'Thanh toán',
     'Trạng thái TT',
     'Trạng thái đơn',
   ].map(escapeCsvCell).join(',');
 
-  const rows = orders.map((o) =>
-    [
+  const rows = orders.map((o) => {
+    const tierDisc = (o.comboDiscount || 0) + (o.wholesaleDiscount || 0);
+    const cogs = o.items.reduce((sum, item) => {
+      const unitCost =
+        typeof item.costPrice === 'number' && item.costPrice > 0
+          ? item.costPrice
+          : productMap.get(item.productId)?.costPrice || 0;
+      return sum + unitCost * item.quantity;
+    }, 0);
+    const estProfit = o.status === 'cancelled' ? 0 : Math.max(0, o.subtotal - tierDisc - o.discount) - cogs;
+    return [
       o.orderCode,
       o.customerName,
       o.customerPhone,
       o.shippingAddress,
       o.items.reduce((s, i) => s + i.quantity, 0),
       o.subtotal,
+      tierDisc,
       o.discount,
       o.shippingFee,
       o.total,
+      cogs,
+      estProfit,
       o.voucherCode,
-      o.paymentMethod.toUpperCase(),
+      formatPaymentMethodLabel(o.paymentMethod),
       o.paymentStatus,
       ORDER_STATUS_LABELS[o.status],
-    ].map(escapeCsvCell).join(','),
-  );
+    ].map(escapeCsvCell).join(',');
+  });
 
   return `\uFEFF${[header, ...rows].join('\r\n')}`;
 }
 
+export function normalizePhoneForLookup(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('84') && digits.length >= 10) {
+    return `0${digits.slice(2)}`;
+  }
+  return digits;
+}
+
+export function findOrdersForLookup(
+  orders: Order[],
+  criteria: { orderCode?: string; phone?: string },
+): Order[] {
+  const codeNorm = (criteria.orderCode || '').trim().toUpperCase();
+  const phoneNorm = normalizePhoneForLookup(criteria.phone || '');
+  if (!codeNorm && !phoneNorm) return [];
+
+  return orders
+    .filter((order) => {
+      const orderCodeUpper = order.orderCode.trim().toUpperCase();
+      const orderPhoneNorm = normalizePhoneForLookup(order.customerPhone);
+      const matchesCode =
+        !codeNorm ||
+        orderCodeUpper === codeNorm ||
+        (codeNorm.length >= 4 && orderCodeUpper.endsWith(codeNorm));
+      const matchesPhone = !phoneNorm || orderPhoneNorm === phoneNorm;
+      return matchesCode && matchesPhone;
+    })
+    .sort((a, b) => getOrderTimestampMs(b) - getOrderTimestampMs(a));
+}
+
+export function maskCustomerName(rawName: string): string {
+  const parts = rawName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'Khách hàng';
+  return parts
+    .map((part, idx) => {
+      if (idx === parts.length - 1 && parts.length > 1) return part;
+      const first = part.slice(0, 1);
+      return `${first}${'*'.repeat(Math.min(3, Math.max(1, part.length - 1)))}`;
+    })
+    .join(' ')
+    .slice(0, 60);
+}
+
+export function maskPhoneTail(rawPhone: string): string {
+  const norm = normalizePhoneForLookup(rawPhone);
+  if (!norm) return '***';
+  if (norm.length <= 4) return `***${norm}`;
+  return `***${norm.slice(-4)}`;
+}
+
+export function summarizeOrderItems(items: Array<{ name: string; size: string; quantity: number }>): string {
+  const summary = items
+    .map((i) => `${i.name} (${i.size}×${i.quantity})`)
+    .join(', ');
+  return summary.slice(0, 400);
+}
+
+export async function computePhoneLookupHash(rawPhone: string): Promise<string> {
+  const norm = normalizePhoneForLookup(rawPhone);
+  if (!norm || norm.length < 8) return '';
+  const data = new TextEncoder().encode(`SOI_LOOKUP_V1:${norm}`);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function getOrderTimestampValue(order: Order): number {
+  return getOrderTimestampMs(order);
+}
+
+export function formatPaymentMethodLabel(method: PaymentMethod): string {
+  switch (method) {
+    case 'vietqr':
+      return 'VietQR (TK 1)';
+    case 'bank2':
+      return 'Chuyển khoản (TK 2)';
+    case 'card':
+      return 'Thẻ Online';
+    case 'cod':
+    default:
+      return 'COD';
+  }
+}
 

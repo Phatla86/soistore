@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Ruler, X } from 'lucide-react';
 import { recommendSize } from '../utils/commerce';
 import type { SizeOption } from '../types';
@@ -34,6 +34,15 @@ export function SizeGuideModal({
     [heightCm, weightKg, fit, availableSizes],
   );
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -45,7 +54,7 @@ export function SizeGuideModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-2xl border border-[#E4E4E0] bg-white p-6 shadow-xl"
+        className="soi-modal-in w-full max-w-lg rounded-2xl border border-[#E4E4E0] bg-white p-6 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">

@@ -4,17 +4,20 @@ import {
   Check,
   Copy,
   CreditCard,
+  Download,
   Globe,
   Megaphone,
+  Palette,
   RotateCcw,
   Save,
   Send,
   ShieldCheck,
   Store,
   Truck,
+  Upload,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import type { ShippingCarrier, ShopInfo } from '../types';
+import type { Product, ShippingCarrier, ShopInfo, Voucher } from '../types';
 import {
   DEFAULT_SHOP_INFO,
   POPULAR_VN_BANKS,
@@ -26,6 +29,7 @@ import {
 import { SHIPPING_CARRIERS } from '../utils/shipping';
 import { sanitizePixelId } from '../utils/attribution';
 import { formatVND } from '../utils/commerce';
+import { BRAND_ASSETS, GENZ_THEMES, type GenZThemeId } from '../utils/genzThemes';
 import { PaymentQR } from './PaymentQR';
 
 type DraftShopInfo = Omit<ShopInfo, 'id' | 'updatedAt'>;
@@ -36,9 +40,22 @@ function toDraft(info: ShopInfo): DraftShopInfo {
 }
 
 export function AdminShopInfoTab() {
-  const { user, shopInfo, saveShopInfo, notify } = useApp();
+  const {
+    user,
+    shopInfo,
+    saveShopInfo,
+    notify,
+    adminProducts,
+    adminVouchers,
+    saveProduct,
+    saveVoucher,
+    quickReplies,
+    saveQuickReplies,
+  } = useApp();
   const [draft, setDraft] = useState<DraftShopInfo>(() => toDraft(shopInfo));
   const [saving, setSaving] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
   const [previewQrFailed, setPreviewQrFailed] = useState(false);
   const [previewQr2Failed, setPreviewQr2Failed] = useState(false);
   const [payosConfig, setPayosConfig] = useState<{
@@ -194,7 +211,7 @@ export function AdminShopInfoTab() {
   };
 
   const previewTransferContent = `${(draft.transferPrefix || 'SOI').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'SOI'} SOI-DEMO01`;
-  const previewQrPayload = `VIETQR|${normalizeBankCode(draft.bankCode) || 'VCB'}|${normalizeAccountNumber(draft.accountNumber) || '1042888999'}|${(draft.brandName || 'SOI STUDIO').toUpperCase()}|350000|${previewTransferContent}`;
+  const previewQrPayload = `VIETQR|${normalizeBankCode(draft.bankCode) || 'VCB'}|${normalizeAccountNumber(draft.accountNumber) || '1042888999'}|${(draft.brandName || 'SỢI STORE').toUpperCase()}|350000|${previewTransferContent}`;
   const previewVietQrImg = draft.useLiveVietQR
     ? buildVietQrImageUrl({
         bankCode: draft.bankCode,
@@ -206,7 +223,7 @@ export function AdminShopInfoTab() {
     : null;
 
   const preview2TransferContent = `${(draft.secondaryTransferPrefix || 'SOI2').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'SOI2'} SOI-DEMO01`;
-  const preview2QrPayload = `VIETQR|${normalizeBankCode(draft.secondaryBankCode) || 'MB'}|${normalizeAccountNumber(draft.secondaryAccountNumber) || '88886868999'}|${(draft.secondaryAccountName || draft.brandName || 'SOI STUDIO').toUpperCase()}|350000|${preview2TransferContent}`;
+  const preview2QrPayload = `VIETQR|${normalizeBankCode(draft.secondaryBankCode) || 'MB'}|${normalizeAccountNumber(draft.secondaryAccountNumber) || '88886868999'}|${(draft.secondaryAccountName || draft.brandName || 'SỢI STORE').toUpperCase()}|350000|${preview2TransferContent}`;
   const preview2VietQrImg = draft.secondaryUseLiveVietQR
     ? buildVietQrImageUrl({
         bankCode: draft.secondaryBankCode,
@@ -250,6 +267,88 @@ export function AdminShopInfoTab() {
   const handleResetToDefault = () => {
     setDraft(toDraft(DEFAULT_SHOP_INFO));
     notify('Đã nạp lại giá trị mặc định vào biểu mẫu. Nhấn Lưu để áp dụng.', 'info');
+  };
+
+  const handleExportFullBackup = async () => {
+    setBackupBusy(true);
+    try {
+      const [extResp, suiteResp] = await Promise.all([
+        fetch('/api/features/state').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/suite/public').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+      const payload = {
+        version: 'soi-store-backup-v1',
+        exportedAt: new Date().toISOString(),
+        brandName: draft.brandName || 'SỢI STORE',
+        shopInfo: draft,
+        products: adminProducts,
+        vouchers: adminVouchers,
+        quickReplies,
+        extensions: extResp || {},
+        suite: suiteResp || {},
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `soi-store-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      notify('Đã xuất bản sao lưu JSON toàn cửa hàng!', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể xuất sao lưu JSON.', 'error');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportFullBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        shopInfo?: DraftShopInfo;
+        products?: Product[];
+        vouchers?: Voucher[];
+        quickReplies?: typeof quickReplies;
+      };
+      if (!parsed || typeof parsed !== 'object' || (!parsed.shopInfo && !Array.isArray(parsed.products))) {
+        throw new Error('Tệp sao lưu JSON không đúng định dạng SỢI STORE.');
+      }
+      if (parsed.shopInfo) {
+        const merged = { ...toDraft(DEFAULT_SHOP_INFO), ...parsed.shopInfo };
+        await saveShopInfo(merged);
+        setDraft(merged);
+        lastSyncedJsonRef.current = JSON.stringify(merged);
+      }
+      if (Array.isArray(parsed.products)) {
+        for (const p of parsed.products.slice(0, 200)) {
+          if (p && p.id && p.name) {
+            await saveProduct(p);
+          }
+        }
+      }
+      if (Array.isArray(parsed.vouchers)) {
+        for (const v of parsed.vouchers.slice(0, 100)) {
+          if (v && v.code) {
+            await saveVoucher(v);
+          }
+        }
+      }
+      if (Array.isArray(parsed.quickReplies) && parsed.quickReplies.length > 0) {
+        await saveQuickReplies(parsed.quickReplies);
+      }
+      notify('Đã khôi phục dữ liệu từ bản sao lưu JSON thành công!', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể khôi phục tệp sao lưu JSON.', 'error');
+    } finally {
+      setBackupBusy(false);
+    }
   };
 
   const inputClass =
@@ -324,7 +423,7 @@ export function AdminShopInfoTab() {
               onChange={(e) => update('brandName', e.target.value)}
               maxLength={60}
               required
-              placeholder="VD: SỢI Studio"
+              placeholder="VD: SỢI STORE"
               className={inputClass}
             />
           </div>
@@ -381,7 +480,7 @@ export function AdminShopInfoTab() {
               value={draft.email}
               onChange={(e) => update('email', e.target.value)}
               maxLength={120}
-              placeholder="hello@soistudio.vn"
+              placeholder="hello@soistore.vn"
               className={inputClass}
             />
           </div>
@@ -407,6 +506,85 @@ export function AdminShopInfoTab() {
               className={inputClass}
             />
           </div>
+        </div>
+      </section>
+
+      {/* Section 1b: Logo & Default Theme */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 text-violet-700">
+              <Palette className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Logo &amp; Giao diện mặc định (5 bộ nhận diện)</h3>
+              <p className="text-xs text-slate-500">
+                Chọn giao diện mặc định cho khách truy cập lần đầu. Logo ngang, favicon và bảng màu sẽ tự đồng bộ theo từng phong cách.
+              </p>
+            </div>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800">
+            <input
+              type="checkbox"
+              checked={draft.allowCustomerThemeSwitch !== false}
+              onChange={(e) => update('allowCustomerThemeSwitch', e.target.checked)}
+              className="h-4 w-4 accent-[#1D4ED8]"
+            />
+            Cho phép khách tự đổi giao diện
+          </label>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {GENZ_THEMES.map((theme) => {
+            const assets = BRAND_ASSETS[theme.id];
+            const selected = (draft.defaultTheme || 'y2k') === theme.id;
+            return (
+              <button
+                key={theme.id}
+                type="button"
+                onClick={() => update('defaultTheme', theme.id as GenZThemeId)}
+                className={`flex flex-col justify-between rounded-xl border-2 p-3 text-left transition-all ${
+                  selected
+                    ? 'border-[#1D4ED8] bg-blue-50/50 shadow-xs'
+                    : 'border-slate-200 bg-white hover:border-slate-400'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900">{theme.shortLabel}</span>
+                  <img
+                    src={assets.icon}
+                    alt={`Icon ${theme.shortLabel}`}
+                    className="h-7 w-7 rounded-md border border-slate-200 bg-white object-contain p-0.5"
+                  />
+                </div>
+                <div className="my-3 flex h-12 items-center justify-center rounded-lg border border-slate-100 bg-white px-2">
+                  <img
+                    src={assets.logo}
+                    alt={`Logo ${theme.shortLabel}`}
+                    className="h-8 w-auto max-w-full object-contain"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center -space-x-1">
+                    {theme.swatches.map((hex) => (
+                      <span
+                        key={hex}
+                        className="h-3.5 w-3.5 rounded-full border border-black/15"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      selected ? 'bg-[#1D4ED8] text-white' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {selected ? 'Mặc định' : 'Chọn'}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -640,7 +818,7 @@ export function AdminShopInfoTab() {
                   value={draft.accountName}
                   onChange={(e) => update('accountName', e.target.value.toUpperCase())}
                   maxLength={100}
-                  placeholder="CONG TY TNHH SOI STUDIO"
+                  placeholder="CONG TY TNHH SOI STORE"
                   className={`${inputClass} uppercase`}
                 />
               </div>
@@ -887,7 +1065,7 @@ export function AdminShopInfoTab() {
                     value={draft.secondaryAccountName}
                     onChange={(e) => update('secondaryAccountName', e.target.value.toUpperCase())}
                     maxLength={100}
-                    placeholder="CONG TY TNHH SOI STUDIO"
+                    placeholder="CONG TY TNHH SOI STORE"
                     className={`${inputClass} uppercase`}
                   />
                 </div>
@@ -1054,6 +1232,31 @@ export function AdminShopInfoTab() {
               max={365}
               value={draft.returnDays}
               onChange={(e) => update('returnDays', Math.max(0, Math.min(365, Number(e.target.value) || 0)))}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </div>
+          <div>
+            <label htmlFor="shop-cod-threshold" className={labelClass}>Ngưỡng yêu cầu cọc VietQR đơn COD (₫, 0 = tắt)</label>
+            <input
+              id="shop-cod-threshold"
+              type="number"
+              min={0}
+              max={50000000}
+              step={50000}
+              value={draft.codDepositThreshold ?? 0}
+              onChange={(e) => update('codDepositThreshold', Math.max(0, Number(e.target.value) || 0))}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </div>
+          <div>
+            <label htmlFor="shop-cod-pct" className={labelClass}>Tỷ lệ cọc COD vượt ngưỡng (%)</label>
+            <input
+              id="shop-cod-pct"
+              type="number"
+              min={5}
+              max={100}
+              value={draft.codDepositPct ?? 20}
+              onChange={(e) => update('codDepositPct', Math.max(5, Math.min(100, Number(e.target.value) || 20)))}
               className={`${inputClass} font-mono tabular-nums`}
             />
           </div>
@@ -1347,7 +1550,7 @@ export function AdminShopInfoTab() {
             <button
               type="button"
               onClick={() => {
-                const origin = typeof window !== 'undefined' ? window.location.origin : 'https://soistudio.vn';
+                const origin = typeof window !== 'undefined' ? window.location.origin : 'https://soistore.vn';
                 copyText(
                   'utm',
                   `${origin}/?utm_source=facebook&utm_medium=ads&utm_campaign=summer`,
@@ -1361,8 +1564,52 @@ export function AdminShopInfoTab() {
             </button>
           </div>
           <p className="mt-1.5 break-all rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-700">
-            {(typeof window !== 'undefined' ? window.location.origin : 'https://soistudio.vn')}/?utm_source=facebook&amp;utm_medium=ads&amp;utm_campaign=summer
+            {(typeof window !== 'undefined' ? window.location.origin : 'https://soistore.vn')}/?utm_source=facebook&amp;utm_medium=ads&amp;utm_campaign=summer
           </p>
+        </div>
+      </section>
+
+      {/* Section 7: 1-Click Full Store JSON Backup / Restore */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">7. Sao lưu &amp; Khôi phục dữ liệu toàn cửa hàng (JSON 1 chạm)</h3>
+              <p className="text-xs text-slate-500">
+                Tải về bản sao lưu gồm cài đặt shop, {adminProducts.length} sản phẩm, {adminVouchers.length} voucher và mẫu tin nhắn nhanh để chủ động khôi phục bất cứ lúc nào.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={handleExportFullBackup}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+              {backupBusy ? 'Đang xử lý...' : 'Sao lưu JSON toàn shop'}
+            </button>
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={() => restoreInputRef.current?.click()}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              Khôi phục từ tệp JSON
+            </button>
+            <input
+              ref={restoreInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportFullBackup}
+              className="hidden"
+            />
+          </div>
         </div>
       </section>
     </form>

@@ -105,21 +105,27 @@ export function AccountSuiteSection() {
           <button
             type="button"
             onClick={async () => {
-              const r = await fetch('/api/suite/fit-profile', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  userId: user.uid,
-                  heightCm: Number(heightCm),
-                  weightKg: Number(weightKg),
-                  shoulderCm: Number(shoulderCm),
-                  fitPref,
-                }),
-              });
-              if (r.ok) {
-                const j = (await r.json()) as { profile: { recommendedSize: SizeOption } };
-                setSavedSize(j.profile.recommendedSize);
-                notify(`Đã lưu số đo! Size gợi ý cho bạn là ${j.profile.recommendedSize}.`, 'success');
+              try {
+                const r = await fetch('/api/suite/fit-profile', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    userId: user.uid,
+                    heightCm: Number(heightCm),
+                    weightKg: Number(weightKg),
+                    shoulderCm: Number(shoulderCm),
+                    fitPref,
+                  }),
+                });
+                if (r.ok) {
+                  const j = (await r.json()) as { profile: { recommendedSize: SizeOption } };
+                  setSavedSize(j.profile.recommendedSize);
+                  notify(`Đã lưu số đo! Size gợi ý cho bạn là ${j.profile.recommendedSize}.`, 'success');
+                } else {
+                  notify('Không thể lưu hồ sơ số đo lúc này.', 'error');
+                }
+              } catch {
+                notify('Lỗi kết nối khi lưu hồ sơ số đo.', 'error');
               }
             }}
             className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
@@ -161,17 +167,34 @@ export function AccountSuiteSection() {
                 notify('Bạn chưa thêm mẫu yêu thích nào.', 'info');
                 return;
               }
-              const r = await fetch('/api/suite/wishlist/share', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ownerName: user.displayName || 'Bạn bè', productIds: wishlistIds }),
-              });
-              if (r.ok) {
-                const j = (await r.json()) as { wishlist: { code: string } };
-                const url = `${window.location.origin}/?wishlist=${j.wishlist.code}`;
-                setShareLink(url);
-                try { await navigator.clipboard.writeText(url); } catch { /* ignore */ }
-                notify('Đã tạo & sao chép link Wishlist chia sẻ.', 'success');
+              try {
+                const r = await fetch('/api/suite/wishlist/share', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ ownerName: user.displayName || 'Bạn bè', productIds: wishlistIds }),
+                });
+                if (r.ok) {
+                  const j = (await r.json()) as { wishlist: { code: string } };
+                  const url = `${window.location.origin}/?wishlist=${j.wishlist.code}`;
+                  setShareLink(url);
+                  let copied = false;
+                  try {
+                    if (navigator.clipboard?.writeText) {
+                      await navigator.clipboard.writeText(url);
+                      copied = true;
+                    }
+                  } catch {
+                    copied = false;
+                  }
+                  notify(
+                    copied ? 'Đã tạo & sao chép link Wishlist chia sẻ.' : 'Đã tạo link Wishlist chia sẻ.',
+                    'success',
+                  );
+                } else {
+                  notify('Chưa thể tạo link Wishlist chia sẻ.', 'error');
+                }
+              } catch {
+                notify('Lỗi kết nối khi chia sẻ Wishlist.', 'error');
               }
             }}
             className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E4E4E0] px-2.5 text-[11px] font-semibold text-[#141413] hover:border-[#141413]"
@@ -186,9 +209,14 @@ export function AccountSuiteSection() {
             <span className="truncate font-mono text-[#1D4ED8]">{shareLink}</span>
             <button
               type="button"
-              onClick={() => {
-                void navigator.clipboard.writeText(shareLink);
-                notify('Đã sao chép đường dẫn.', 'info');
+              onClick={async () => {
+                try {
+                  if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+                  await navigator.clipboard.writeText(shareLink);
+                  notify('Đã sao chép đường dẫn.', 'info');
+                } catch {
+                  notify('Trình duyệt chặn sao chép tự động, vui lòng bôi đen để copy.', 'error');
+                }
               }}
               aria-label="Sao chép link wishlist"
               className="shrink-0 text-stone-600 hover:text-black"
@@ -220,20 +248,26 @@ export function AccountSuiteSection() {
             <button
               type="button"
               onClick={async () => {
-                const r = await fetch('/api/suite/surveys', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    orderCode: npsOrder,
-                    customerName: user.displayName || 'Khách hàng',
-                    score: Number(npsScore),
-                    comment: npsComment,
-                  }),
-                });
-                if (r.ok) {
-                  notify('Cảm ơn bạn đã gửi đánh giá trải nghiệm!', 'success');
-                  setNpsComment('');
-                  setNpsOrder('');
+                try {
+                  const r = await fetch('/api/suite/surveys', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      orderCode: npsOrder,
+                      customerName: user.displayName || 'Khách hàng',
+                      score: Number(npsScore),
+                      comment: npsComment,
+                    }),
+                  });
+                  if (r.ok) {
+                    notify('Cảm ơn bạn đã gửi đánh giá trải nghiệm!', 'success');
+                    setNpsComment('');
+                    setNpsOrder('');
+                  } else {
+                    notify('Chưa thể gửi đánh giá lúc này.', 'error');
+                  }
+                } catch {
+                  notify('Lỗi kết nối khi gửi đánh giá.', 'error');
                 }
               }}
               className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[#1D4ED8] text-xs font-semibold text-white"

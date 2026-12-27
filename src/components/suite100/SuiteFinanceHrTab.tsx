@@ -270,11 +270,11 @@ export function SuiteFinanceHrTab({
                   <td className="py-1.5 text-center">
                     <input
                       type="checkbox"
-                      checked={perms.manager}
+                      checked={Boolean(perms?.manager)}
                       onChange={(e) =>
                         void onSaveRbac({
                           ...state.rbacMatrix,
-                          [mod]: { ...perms, manager: e.target.checked },
+                          [mod]: { manager: e.target.checked, staff: Boolean(perms?.staff) },
                         })
                       }
                     />
@@ -282,11 +282,11 @@ export function SuiteFinanceHrTab({
                   <td className="py-1.5 text-center">
                     <input
                       type="checkbox"
-                      checked={perms.staff}
+                      checked={Boolean(perms?.staff)}
                       onChange={(e) =>
                         void onSaveRbac({
                           ...state.rbacMatrix,
-                          [mod]: { ...perms, staff: e.target.checked },
+                          [mod]: { manager: Boolean(perms?.manager), staff: e.target.checked },
                         })
                       }
                     />

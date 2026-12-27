@@ -384,7 +384,7 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
             <Award className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-xs text-[#5C5C58]">Hạng thành viên SỢI Studio</p>
+            <p className="text-xs text-[#5C5C58]">Hạng thành viên SỢI STORE</p>
             <p className="font-display text-lg font-bold text-[#141413] sm:text-xl">
               {loyalty.tier} · <span className="font-mono text-[#1D4ED8] tabular-nums">{loyalty.points} điểm</span>
             </p>
@@ -404,7 +404,7 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
         <p className="mt-1.5 text-xs text-[#5C5C58] tabular-nums sm:mt-2">
           {loyalty.nextTier
             ? `Còn ${formatVND(loyalty.remainingForNext)} để lên hạng ${loyalty.nextTier}${compact ? '.' : ' (1 điểm = 10.000₫ chi tiêu, +20 điểm/đánh giá).'}`
-            : 'Bạn đã đạt hạng cao nhất Kim cương. Cảm ơn đã đồng hành cùng SỢI Studio!'}
+            : 'Bạn đã đạt hạng cao nhất Kim cương. Cảm ơn đã đồng hành cùng SỢI STORE!'}
         </p>
       </div>
 
@@ -842,7 +842,7 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
                         Đã chụp ảnh đóng gói kiểm đủ mẫu/size tại kho
                       </p>
                       <p className="mt-0.5 text-[11px] text-emerald-700">
-                        {order.packedBy ? `Nhân viên: ${order.packedBy}` : 'Kho SỢI Studio'}
+                        {order.packedBy ? `Nhân viên: ${order.packedBy}` : 'Kho SỢI STORE'}
                         {order.packingProofAt ? ` · ${new Date(order.packingProofAt).toLocaleString('vi-VN')}` : ''}
                       </p>
                     </div>

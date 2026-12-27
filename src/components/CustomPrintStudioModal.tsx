@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { computeComboDiscount, formatVND } from '../utils/commerce';
+import { computeComboDiscount, formatVND, isSafeImageUrl } from '../utils/commerce';
 import { prepareImageDataUrlForUpload, uploadImageDataUrl } from '../utils/mediaUpload';
 import type { Product, SizeOption, UniformPrintPosition, UniformRequest } from '../types';
 
@@ -56,6 +56,28 @@ function sanitizeSvgToDataUrl(rawSvg: string): string {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(withNs)}`;
   }
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleaned)}`;
+}
+
+async function rasterizeSvgDataUrlToPngDataUrl(svgDataUrl: string): Promise<string> {
+  try {
+    const img = await new Promise<HTMLImageElement | null>((resolve) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => resolve(null);
+      el.src = svgDataUrl;
+    });
+    if (!img) return '';
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.clearRect(0, 0, 512, 512);
+    ctx.drawImage(img, 0, 0, 512, 512);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return '';
+  }
 }
 
 async function renderMockupToBlob(params: {
@@ -249,6 +271,15 @@ export function CustomPrintStudioModal({
     }
   }, [isLightTee, customTextColor]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const basePrice = selectedProduct?.price || 299000;
@@ -313,15 +344,6 @@ export function CustomPrintStudioModal({
       setAiLoading(false);
     }
   };
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
 
   const handleUploadLogo = async (file: File | undefined) => {
     if (!file) return;
@@ -389,6 +411,21 @@ export function CustomPrintStudioModal({
         }
       }
 
+      // If finalPreviewUrl is still an AI SVG data URL, rasterize to PNG and upload before submitting
+      if (finalPreviewUrl.startsWith('data:image/svg+xml')) {
+        const pngDataUrl = await rasterizeSvgDataUrlToPngDataUrl(finalPreviewUrl);
+        if (pngDataUrl) {
+          const uploadedPng = await uploadImageDataUrl(pngDataUrl).catch(() => null);
+          if (uploadedPng?.url) finalPreviewUrl = uploadedPng.url;
+        }
+      }
+
+      // Never forward unsafe data: URLs to /api/uniform-requests (server rejects non-HTTP/relative URLs)
+      const hadUnuploadedLogo = Boolean(finalPreviewUrl) && !isSafeImageUrl(finalPreviewUrl);
+      const safeLogoUrl = isSafeImageUrl(finalPreviewUrl) ? finalPreviewUrl : '';
+      const resolvedCustomText =
+        customText.trim() || (hadUnuploadedLogo ? 'Thiết kế AI in riêng' : '');
+
       const fontLabel = fontStyle === 'mono' ? 'Mono' : fontStyle === 'serif' ? 'Serif' : 'Sans';
       const created = await submitUniformRequest({
         requestType: 'custom_print',
@@ -398,8 +435,8 @@ export function CustomPrintStudioModal({
         printPosition,
         sizeBreakdown: sizes,
         unitPrice: effectiveUnitBase,
-        ...(finalPreviewUrl ? { logoUrl: finalPreviewUrl } : {}),
-        ...(customText.trim() ? { customText: customText.trim().slice(0, 80) } : {}),
+        ...(safeLogoUrl ? { logoUrl: safeLogoUrl } : {}),
+        ...(resolvedCustomText ? { customText: resolvedCustomText.slice(0, 80) } : {}),
         customTextColor,
         customPrintScale: printScale,
         customerName: customerName.trim(),
@@ -407,6 +444,7 @@ export function CustomPrintStudioModal({
         ...(customerEmail.trim() ? { customerEmail: customerEmail.trim() } : {}),
         note: [
           `Font ${fontLabel}`,
+          hadUnuploadedLogo ? 'Khách có chọn hình AI SVG (gửi kèm chữ & ghi chú thiết kế)' : '',
           note.trim(),
         ]
           .filter(Boolean)
@@ -468,7 +506,7 @@ export function CustomPrintStudioModal({
                 Đã lưu thiết kế {submittedRequest.requestCode}!
               </h3>
               <p className="mt-2 text-sm text-[#52525B]">
-                Xưởng in SỢI Studio đã tiếp nhận bản mockup của bạn và sẽ liên hệ qua số{' '}
+                Xưởng in SỢI STORE đã tiếp nhận bản mockup của bạn và sẽ liên hệ qua số{' '}
                 <strong className="text-[#141413]">{submittedRequest.customerPhone}</strong> để xác nhận file in trước khi sản xuất.
               </p>
 

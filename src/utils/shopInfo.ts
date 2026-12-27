@@ -4,13 +4,13 @@ import { normalizeCarrier } from './shipping';
 
 export const DEFAULT_SHOP_INFO: ShopInfo = {
   id: 'shop',
-  brandName: 'SỢI Studio',
+  brandName: 'SỢI STORE',
   tagline: 'Áo thun thời trang nam nữ unisex',
   description:
     'Thiết kế unisex, nam và nữ từ sợi cotton chải kỹ dày dặn. Đồng bộ giỏ hàng và đơn mua tức thì trên mọi thiết bị.',
   heroBadge: 'Bộ sưu tập thu đông · Cotton 280GSM',
   hotline: '0901 234 567',
-  email: 'hello@soistudio.vn',
+  email: 'hello@soistore.vn',
   address: 'TP. Hồ Chí Minh, Việt Nam',
   workingHours: '08:30 – 21:30 (T2 – CN)',
   zaloPhone: '',
@@ -20,7 +20,7 @@ export const DEFAULT_SHOP_INFO: ShopInfo = {
   bankName: 'Vietcombank (VCB)',
   bankCode: 'VCB',
   accountNumber: '1042 888 999',
-  accountName: 'CONG TY TNHH SOI STUDIO',
+  accountName: 'CONG TY TNHH SOI STORE',
   transferPrefix: 'SOI',
   enableVietQR: true,
   enableCard: true,
@@ -32,7 +32,7 @@ export const DEFAULT_SHOP_INFO: ShopInfo = {
   secondaryBankName: 'MBBank (MB)',
   secondaryBankCode: 'MB',
   secondaryAccountNumber: '8888 6868 999',
-  secondaryAccountName: 'CONG TY TNHH SOI STUDIO',
+  secondaryAccountName: 'CONG TY TNHH SOI STORE',
   secondaryTransferPrefix: 'SOI2',
   secondaryUseLiveVietQR: false,
   secondaryPaymentNote: 'Tài khoản ngân hàng dự phòng — vui lòng ghi đúng nội dung chuyển khoản để shop xác nhận đơn.',
@@ -58,7 +58,11 @@ export const DEFAULT_SHOP_INFO: ShopInfo = {
   notifyViaZaloZns: true,
   returnDays: 30,
   returnPolicy: 'Hỗ trợ đổi size miễn phí khi sản phẩm còn nguyên tem mác và chưa qua sử dụng.',
-  invoiceFooter: 'Cảm ơn bạn đã mua sắm tại SỢI Studio — Hỗ trợ đổi size miễn phí trong 30 ngày.',
+  invoiceFooter: 'Cảm ơn bạn đã mua sắm tại SỢI STORE — Hỗ trợ đổi size miễn phí trong 30 ngày.',
+  defaultTheme: 'y2k',
+  allowCustomerThemeSwitch: true,
+  codDepositThreshold: 0,
+  codDepositPct: 20,
 };
 
 export const POPULAR_VN_BANKS: Array<{ code: string; name: string }> = [
@@ -125,9 +129,15 @@ export function mergeShopInfo(raw?: Partial<ShopInfo> | null): ShopInfo {
     typeof v === 'string' ? v.slice(0, max) : fallback;
   const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
 
+  const rawBrandName = str(raw.brandName, DEFAULT_SHOP_INFO.brandName, 60).trim();
+  const normalizedBrandName =
+    !rawBrandName || /^s[oợ]i\s+studio$/i.test(rawBrandName)
+      ? DEFAULT_SHOP_INFO.brandName
+      : rawBrandName;
+
   return {
     id: 'shop',
-    brandName: str(raw.brandName, DEFAULT_SHOP_INFO.brandName, 60).trim() || DEFAULT_SHOP_INFO.brandName,
+    brandName: normalizedBrandName,
     tagline: str(raw.tagline, DEFAULT_SHOP_INFO.tagline, 120),
     description: str(raw.description, DEFAULT_SHOP_INFO.description, 400),
     heroBadge: str(raw.heroBadge, DEFAULT_SHOP_INFO.heroBadge, 80),
@@ -186,6 +196,16 @@ export function mergeShopInfo(raw?: Partial<ShopInfo> | null): ShopInfo {
     returnDays: num(raw.returnDays, DEFAULT_SHOP_INFO.returnDays, 0, 365),
     returnPolicy: str(raw.returnPolicy, DEFAULT_SHOP_INFO.returnPolicy, 500),
     invoiceFooter: str(raw.invoiceFooter, DEFAULT_SHOP_INFO.invoiceFooter, 300),
+    defaultTheme:
+      raw.defaultTheme && ['y2k', 'editorial', 'social', 'vintage', 'varsity'].includes(raw.defaultTheme)
+        ? raw.defaultTheme
+        : DEFAULT_SHOP_INFO.defaultTheme,
+    allowCustomerThemeSwitch: bool(
+      raw.allowCustomerThemeSwitch,
+      DEFAULT_SHOP_INFO.allowCustomerThemeSwitch ?? true,
+    ),
+    codDepositThreshold: num(raw.codDepositThreshold, DEFAULT_SHOP_INFO.codDepositThreshold ?? 0, 0, 50000000),
+    codDepositPct: num(raw.codDepositPct, DEFAULT_SHOP_INFO.codDepositPct ?? 20, 0, 100),
     updatedAt: raw.updatedAt,
   };
 }

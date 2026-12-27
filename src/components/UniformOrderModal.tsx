@@ -164,7 +164,7 @@ export function UniformOrderModal({
     try {
       const created = await submitUniformRequest({
         productId: selectedProduct?.id || '',
-        productName: selectedProduct?.name || 'Áo thun đồng phục SỢI Studio',
+        productName: selectedProduct?.name || 'Áo thun đồng phục SỢI STORE',
         color: color.trim() || 'Mặc định',
         printPosition,
         sizeBreakdown: sizes,
@@ -248,7 +248,7 @@ export function UniformOrderModal({
                 </div>
               </dl>
               <p className="mt-4 text-xs text-[#5C5C58]">
-                Đội ngũ SỢI Studio sẽ liên hệ qua SĐT {submittedRequest.customerPhone} trong 30 phút làm việc để gửi mockup duyệt in.
+                Đội ngũ SỢI STORE sẽ liên hệ qua SĐT {submittedRequest.customerPhone} trong 30 phút làm việc để gửi mockup duyệt in.
               </p>
               <button
                 type="button"

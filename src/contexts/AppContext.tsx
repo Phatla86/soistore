@@ -34,10 +34,15 @@ import {
   testFirestoreConnection,
 } from '../lib/firebase';
 import { clearDriveAccessToken } from '../lib/googleDrive';
+import { clearWorkspaceAccessToken } from '../lib/googleWorkspace';
+import { syncHrEmployeesCloudBridge, syncHrWorkforceDataCloudBridge } from '../lib/hrFirestore';
+import { syncAffiliatesCloudBridge } from '../lib/affiliateFirestore';
 import { mergeChatMessages } from '../utils/chat';
 import {
   calculateOrderTotals,
+  canAccessAdminSection,
   computeLoyaltyStatus,
+  computeOrderInventoryTransition,
   computeOrderRestockUpdates,
   computePhoneLookupHash,
   countCartQuantity,
@@ -52,6 +57,7 @@ import {
   isSafeImageUrl,
   maskCustomerName,
   maskPhoneTail,
+  normalizeAllowedSections,
   normalizePhoneForLookup,
   slugifyCartItemId,
   summarizeOrderItems,
@@ -117,6 +123,30 @@ import { calculateCarrierShippingQuote, generateWaybillCode, normalizeCarrier } 
 import { sanitizeCustomerTags } from '../utils/adminOps';
 
 const ADMIN_GATE_STORAGE_KEY = 'soi_studio_admin_gate_v1';
+const ADMIN_DEVICE_ID_KEY = 'soi_studio_admin_device_v1';
+
+function getOrCreateAdminDeviceId(): string {
+  try {
+    let id = sessionStorage.getItem(ADMIN_DEVICE_ID_KEY) || '';
+    if (!id) {
+      id = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      sessionStorage.setItem(ADMIN_DEVICE_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return `dev-${Date.now().toString(36)}`;
+  }
+}
+
+function createFreshAdminDeviceId(): string {
+  const id = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    sessionStorage.setItem(ADMIN_DEVICE_ID_KEY, id);
+  } catch {
+    // ignore storage error
+  }
+  return id;
+}
 
 const GUEST_CART_KEY = 'soi_studio_guest_cart_v1';
 const GUEST_WISHLIST_KEY = 'soi_studio_wishlist_v1';
@@ -141,7 +171,9 @@ interface AppContextValue {
   isAdmin: boolean;
   isBootstrapAdmin: boolean;
   adminRoleTitle: RoleTitle;
+  adminAllowedSections: string[] | null;
   adminRoleChecked: boolean;
+  refreshAdminPermissions: () => Promise<void>;
   wsConnected: boolean;
   activeDevices: number;
   toasts: ToastNotice[];
@@ -279,6 +311,9 @@ interface AppContextValue {
     referralCode?: string;
     giftWrap?: boolean;
     giftMessage?: string;
+    pointsUsed?: number;
+    pointsDiscount?: number;
+    codDepositRequired?: number;
   }) => Promise<Order>;
   checkCodRisk: (
     phone: string,
@@ -345,7 +380,7 @@ interface AppContextValue {
   recordInventoryAdjustment: (input: {
     productId: string;
     delta: number;
-    type: 'restock' | 'adjust' | 'return';
+    type: 'restock' | 'adjust' | 'return' | 'sale';
     reason: string;
     variantKey?: string;
   }) => Promise<void>;
@@ -373,7 +408,16 @@ interface AppContextValue {
   toggleReviewVisibility: (reviewId: string, visible: boolean) => Promise<void>;
   deleteReview: (reviewId: string) => Promise<void>;
   getAdminAuthHeaders: () => Promise<Record<string, string>>;
-  addAdminMember: (member: { uid: string; email: string; displayName: string; roleTitle: RoleTitle }) => Promise<void>;
+  adminDeviceId: string;
+  rotateAdminDeviceId: () => string;
+  addAdminMember: (member: {
+    uid: string;
+    email: string;
+    displayName: string;
+    roleTitle: RoleTitle;
+    allowedSections?: string[];
+  }) => Promise<void>;
+  updateAdminMemberRole: (uid: string, roleTitle: RoleTitle, meta?: { email?: string; displayName?: string; prevRole?: RoleTitle }) => Promise<void>;
   removeAdminMember: (uid: string, meta?: { email?: string; displayName?: string }) => Promise<void>;
   addAdminExpense: (input: { date: string; category: AdminExpenseCategory; amount: number; note: string }) => Promise<void>;
   deleteAdminExpense: (expenseId: string) => Promise<void>;
@@ -447,6 +491,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminRoleTitle, setAdminRoleTitle] = useState<RoleTitle>('staff');
+  const [adminAllowedSections, setAdminAllowedSections] = useState<string[] | null>(null);
   const [adminRoleChecked, setAdminRoleChecked] = useState(false);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -570,6 +615,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     transactionRef?: string;
     paidAt?: string;
   } | null>(null);
+  const [adminDeviceId, setAdminDeviceId] = useState<string>(() => getOrCreateAdminDeviceId());
+  const rotateAdminDeviceId = useCallback(() => {
+    const next = createFreshAdminDeviceId();
+    setAdminDeviceId(next);
+    return next;
+  }, []);
   const wsRef = useRef<WebSocket | null>(null);
   const userRef = useRef<User | null>(null);
   const profileRef = useRef<UserProfile | null>(null);
@@ -579,6 +630,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const restockSubsRef = useRef<string[]>(restockSubscribedKeys);
   const lastJoinRef = useRef<{ roomId: string; role: 'customer' | 'admin'; name: string } | null>(null);
   const adminOrderIdsRef = useRef<Set<string> | null>(null);
+  const refreshAdminPermissionsRef = useRef<() => Promise<void>>(async () => {});
+  const lastPermRefreshAtRef = useRef<number>(0);
+  const lastCloudBridgeKeyRef = useRef<string>('');
+  const lastCloudBridgeAtRef = useRef<number>(0);
 
   useEffect(() => { userRef.current = user; }, [user]);
   useEffect(() => { profileRef.current = profile; }, [profile]);
@@ -616,6 +671,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore sessionStorage error
     }
+    headers['X-Admin-Device-Id'] = getOrCreateAdminDeviceId();
     return headers;
   }, []);
 
@@ -802,7 +858,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const clean = text.trim().slice(0, 500);
       if (!clean) return;
       const safeSenderName =
-        senderName.trim().slice(0, 80) || (senderRole === 'admin' ? 'SỢI Studio' : 'Khách hàng');
+        senderName.trim().slice(0, 80) || (senderRole === 'admin' ? 'SỢI STORE' : 'Khách hàng');
       const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const ts = Date.now();
       emitWs('chat:send', { id: msgId, roomId, text: clean, senderRole, senderName: safeSenderName });
@@ -842,33 +898,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let closed = false;
     let reconnectTimer: number | null = null;
+    let reconnectAttempt = 0;
+
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
 
     const connect = () => {
       if (closed) return;
+      clearReconnectTimer();
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
       wsRef.current = socket;
 
       socket.onopen = () => {
-        if (!closed) {
-          setWsConnected(true);
-          if (lastJoinRef.current) {
-            socket.send(JSON.stringify({
-              type: 'chat:join',
-              payload: lastJoinRef.current,
-              timestamp: Date.now(),
-            }));
-          }
+        if (closed || wsRef.current !== socket) return;
+        reconnectAttempt = 0;
+        setWsConnected(true);
+        if (lastJoinRef.current) {
+          socket.send(JSON.stringify({
+            type: 'chat:join',
+            payload: lastJoinRef.current,
+            timestamp: Date.now(),
+          }));
         }
       };
       socket.onclose = () => {
-        if (!closed) {
-          setWsConnected(false);
-          reconnectTimer = window.setTimeout(connect, 3000);
-        }
+        if (closed || wsRef.current !== socket) return;
+        setWsConnected(false);
+        const delayMs = Math.min(6000, 1500 + reconnectAttempt * 1500);
+        reconnectAttempt += 1;
+        clearReconnectTimer();
+        reconnectTimer = window.setTimeout(connect, delayMs);
       };
       socket.onerror = () => {
-        socket.close();
+        if (wsRef.current !== socket) return;
+        try {
+          socket.close();
+        } catch {
+          // ignore close error
+        }
       };
       socket.onmessage = (event) => {
         try {
@@ -882,7 +954,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               if (isAdminRef.current) {
                 setUnreadOrdersCount((c) => c + 1);
                 if (soundEnabledRef.current) playNewOrderChime();
-                showBrowserNotification('SỢI Studio — Đơn hàng mới', `Mã đơn ${code} vừa được đặt.`);
+                showBrowserNotification('SỢI STORE — Đơn hàng mới', `Mã đơn ${code} vừa được đặt.`);
                 if (msg.payload.isGuest) {
                   void refreshGuestOrders();
                 }
@@ -895,7 +967,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               if (isAdminRef.current) {
                 void refreshGuestOrders();
               } else {
-                showBrowserNotification('SỢI Studio — Cập nhật đơn hàng', `Đơn ${code} vừa đổi trạng thái.`);
+                showBrowserNotification('SỢI STORE — Cập nhật đơn hàng', `Đơn ${code} vừa đổi trạng thái.`);
               }
             }
           } else if (msg.type === 'order:deleted') {
@@ -950,11 +1022,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (isMatchingCustomer && pName) {
               notify(`Tin vui! Mẫu ${pName} (${col} · Size ${sz}) bạn chờ đã có hàng lại!`, 'success');
               showBrowserNotification(
-                'SỢI Studio — Đã có hàng lại',
+                'SỢI STORE — Đã có hàng lại',
                 `Mẫu ${pName} (${col} · Size ${sz}) vừa nhập kho trở lại.`,
               );
               setRestockSubscribedKeys((prev) => prev.filter((k) => k !== varKey));
             }
+          } else if (
+            msg.type === 'product:updated' &&
+            (msg.payload.hrSync === 'employees' || msg.payload.hrSync === 'employeeLinked')
+          ) {
+            void refreshAdminPermissionsRef.current();
           } else if (msg.type === 'chat:history' && Array.isArray(msg.payload.messages)) {
             const roomId = typeof msg.payload.roomId === 'string' ? msg.payload.roomId : '';
             if (!roomId || roomId === activeChatRoomRef.current) {
@@ -989,6 +1066,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 paidAt: typeof msg.payload.paidAt === 'string' ? msg.payload.paidAt : undefined,
               });
             }
+          } else if (msg.type === 'admin:session_revoked') {
+            const targetDevId = typeof msg.payload.deviceId === 'string' ? msg.payload.deviceId : '';
+            if (targetDevId && targetDevId === getOrCreateAdminDeviceId()) {
+              try {
+                sessionStorage.removeItem(ADMIN_GATE_STORAGE_KEY);
+              } catch {
+                // ignore
+              }
+              const nextId = createFreshAdminDeviceId();
+              setAdminDeviceId(nextId);
+              notify('Phiên đăng nhập cổng quản trị trên thiết bị này đã bị đăng xuất từ xa.', 'error');
+              window.dispatchEvent(new CustomEvent('soi:admin-session-revoked'));
+              void signOut(auth).catch(() => {});
+            }
           }
         } catch {
           // ignore malformed payload
@@ -996,13 +1087,142 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
     };
 
+    const handleManualReconnect = () => {
+      if (closed) return;
+      reconnectAttempt = 0;
+      clearReconnectTimer();
+      try {
+        if (wsRef.current && wsRef.current.readyState !== WebSocket.OPEN) {
+          const prev = wsRef.current;
+          wsRef.current = null;
+          prev.close();
+        }
+      } catch {
+        // ignore close error
+      }
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        connect();
+      }
+    };
+
+    const handleVisibilityReconnect = () => {
+      if (document.visibilityState === 'visible' && (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN)) {
+        handleManualReconnect();
+      }
+    };
+
+    window.addEventListener('soi:ws-reconnect', handleManualReconnect);
+    window.addEventListener('online', handleManualReconnect);
+    document.addEventListener('visibilitychange', handleVisibilityReconnect);
     connect();
     return () => {
       closed = true;
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      window.removeEventListener('soi:ws-reconnect', handleManualReconnect);
+      window.removeEventListener('online', handleManualReconnect);
+      document.removeEventListener('visibilitychange', handleVisibilityReconnect);
+      clearReconnectTimer();
       wsRef.current?.close();
     };
   }, [notify, refreshGuestOrders, refreshAdminOpsData]);
+
+  const refreshAdminPermissions = useCallback(async () => {
+    const curUser = userRef.current;
+    if (!curUser || !curUser.emailVerified) return;
+    const isBoot = (curUser.email || '').trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL;
+    if (isBoot) {
+      setIsAdmin(true);
+      setAdminRoleTitle('owner');
+      setAdminAllowedSections(null);
+      setAdminRoleChecked(true);
+      return;
+    }
+    let roleAdmin = false;
+    let resolvedRole: RoleTitle = 'staff';
+    let resolvedSections: string[] | null = null;
+    try {
+      const snap = await getDoc(doc(db, 'admins', curUser.uid));
+      if (snap.exists()) {
+        roleAdmin = true;
+        const data = snap.data() as AdminMember;
+        resolvedRole = data.roleTitle || 'staff';
+        if (resolvedRole !== 'owner' && Array.isArray(data.allowedSections) && data.allowedSections.length > 0) {
+          resolvedSections = normalizeAllowedSections(data.allowedSections) || null;
+        }
+      }
+    } catch {
+      roleAdmin = false;
+    }
+    try {
+      const idToken = await curUser.getIdToken();
+      const meResp = await fetch('/api/hr/me', {
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'X-Admin-Device-Id': getOrCreateAdminDeviceId(),
+        },
+      });
+      if (meResp.ok) {
+        const me = (await meResp.json()) as {
+          isAdmin?: boolean;
+          locked?: boolean;
+          roleTitle?: RoleTitle;
+          allowedSections?: string[] | null;
+        };
+        if (me.locked || me.isAdmin === false) {
+          roleAdmin = false;
+          resolvedRole = 'staff';
+          resolvedSections = null;
+        } else if (me.isAdmin) {
+          roleAdmin = true;
+          if (resolvedRole !== 'owner' && me.roleTitle) {
+            resolvedRole = me.roleTitle;
+          }
+          if (resolvedRole !== 'owner' && Array.isArray(me.allowedSections)) {
+            resolvedSections = normalizeAllowedSections(me.allowedSections) || me.allowedSections;
+          }
+        }
+      } else if (meResp.status === 401 || meResp.status === 403) {
+        const errBody = (await meResp.json().catch(() => ({}))) as {
+          locked?: boolean;
+          revoked?: boolean;
+          error?: string;
+        };
+        if (errBody.locked || errBody.revoked) {
+          roleAdmin = false;
+          resolvedRole = 'staff';
+          resolvedSections = null;
+          notify(errBody.error || 'Tài khoản nhân viên đã bị tạm khóa đăng nhập.', 'error');
+        }
+      }
+    } catch {
+      // keep Firestore fallback
+    }
+    setIsAdmin(roleAdmin);
+    setAdminRoleTitle(resolvedRole);
+    setAdminAllowedSections((prev) => {
+      const nextKey = JSON.stringify(resolvedSections || null);
+      const prevKey = JSON.stringify(prev || null);
+      return nextKey === prevKey ? prev : resolvedSections;
+    });
+    setAdminRoleChecked(true);
+  }, []);
+
+  useEffect(() => {
+    refreshAdminPermissionsRef.current = refreshAdminPermissions;
+  }, [refreshAdminPermissions]);
+
+  // Refresh permissions on window focus (throttled to 10s) for live multi-tab updates
+  useEffect(() => {
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastPermRefreshAtRef.current < 10_000) return;
+      lastPermRefreshAtRef.current = now;
+      if (userRef.current) {
+        void refreshAdminPermissionsRef.current();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
 
   // Auth listener & role check
   useEffect(() => {
@@ -1011,9 +1231,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAdminRoleChecked(false);
       if (!nextUser) {
         clearDriveAccessToken();
+        clearWorkspaceAccessToken();
         setProfile(null);
         setIsAdmin(false);
         setAdminRoleTitle('staff');
+        setAdminAllowedSections(null);
         setAdminRoleChecked(true);
         setAuthReady(true);
         setMyOrders([]);
@@ -1029,6 +1251,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
       let roleAdmin = isBoot;
       let resolvedRole: RoleTitle = isBoot ? 'owner' : 'staff';
+      let resolvedSections: string[] | null = null;
       if (!roleAdmin && nextUser.emailVerified) {
         try {
           const snap = await getDoc(doc(db, 'admins', nextUser.uid));
@@ -1036,13 +1259,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             roleAdmin = true;
             const data = snap.data() as AdminMember;
             resolvedRole = data.roleTitle || 'staff';
+            if (resolvedRole !== 'owner' && Array.isArray(data.allowedSections) && data.allowedSections.length > 0) {
+              resolvedSections = normalizeAllowedSections(data.allowedSections) || null;
+            }
           }
         } catch {
           roleAdmin = false;
         }
+        // Also resolve live employee permissions assigned by email in HR & Permissions (auto-links Google UID)
+        try {
+          const idToken = await nextUser.getIdToken();
+          const meResp = await fetch('/api/hr/me', {
+            headers: {
+              Authorization: `Bearer ${idToken}`,
+              'X-Admin-Device-Id': getOrCreateAdminDeviceId(),
+            },
+          });
+          if (meResp.ok) {
+            const me = (await meResp.json()) as {
+              isAdmin?: boolean;
+              locked?: boolean;
+              roleTitle?: RoleTitle;
+              allowedSections?: string[] | null;
+            };
+            if (me.locked || me.isAdmin === false) {
+              roleAdmin = false;
+              resolvedRole = 'staff';
+              resolvedSections = null;
+            } else if (me.isAdmin) {
+              roleAdmin = true;
+              if (resolvedRole !== 'owner' && me.roleTitle) {
+                resolvedRole = me.roleTitle;
+              }
+              if (resolvedRole !== 'owner' && Array.isArray(me.allowedSections)) {
+                resolvedSections = normalizeAllowedSections(me.allowedSections) || me.allowedSections;
+              }
+            }
+          } else if (meResp.status === 401 || meResp.status === 403) {
+            const errBody = (await meResp.json().catch(() => ({}))) as {
+              locked?: boolean;
+              revoked?: boolean;
+              error?: string;
+            };
+            if (errBody.locked || errBody.revoked) {
+              roleAdmin = false;
+              resolvedRole = 'staff';
+              resolvedSections = null;
+            }
+          }
+        } catch {
+          // ignore transient backend HR lookup errors
+        }
       }
       setIsAdmin(roleAdmin);
       setAdminRoleTitle(resolvedRole);
+      setAdminAllowedSections(resolvedSections);
       setAdminRoleChecked(true);
       setAuthReady(true);
 
@@ -1389,7 +1660,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (err) => console.warn('Chat rooms read error:', err),
     );
     let u9: (() => void) | null = null;
-    if (isBootstrapAdmin || adminRoleTitle === 'owner' || adminRoleTitle === 'manager') {
+    if (canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'audit', adminAllowedSections)) {
       u9 = onSnapshot(
         query(collection(db, 'auditLogs'), limit(150)),
         (s) => {
@@ -1405,6 +1676,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         },
         (err) => console.warn('Audit logs read error:', err),
       );
+    } else {
+      setAuditLogs([]);
     }
 
     const u10 = onSnapshot(
@@ -1421,7 +1694,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
 
     let u11: (() => void) | null = null;
-    if (isBootstrapAdmin || adminRoleTitle === 'owner' || adminRoleTitle === 'manager') {
+    if (canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'analytics', adminAllowedSections)) {
       u11 = onSnapshot(
         query(collection(db, 'adminExpenses'), limit(150)),
         (s) => {
@@ -1476,7 +1749,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       u12();
       u13();
     };
-  }, [authReady, isAdmin, isBootstrapAdmin, adminRoleTitle, uid, refreshGuestOrders, refreshAdminOpsData]);
+  }, [authReady, isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, uid, refreshGuestOrders, refreshAdminOpsData]);
+
+  // Auto-hydrate HR workforce & KOL accounts from Firestore after rebuilds for Owner, Manager, and KOL Staff
+  useEffect(() => {
+    if (!authReady || !adminRoleChecked || !isAdmin || !user?.emailVerified) return;
+    const isOwnerOrBoot = isBootstrapAdmin || adminRoleTitle === 'owner';
+    const isMgrOrOwner = isOwnerOrBoot || adminRoleTitle === 'manager';
+    const canKol = canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'kol', adminAllowedSections);
+    if (!isMgrOrOwner && !canKol) return;
+
+    const bridgeKey = `${user.uid}:${adminRoleTitle}:${isMgrOrOwner ? 'hr' : ''}:${canKol ? 'kol' : ''}`;
+    const now = Date.now();
+    if (lastCloudBridgeKeyRef.current === bridgeKey && now - lastCloudBridgeAtRef.current < 15_000) {
+      return;
+    }
+    lastCloudBridgeKeyRef.current = bridgeKey;
+    lastCloudBridgeAtRef.current = now;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const headers = await getAdminAuthHeaders();
+        if (cancelled) return;
+        const tasks: Array<Promise<unknown>> = [];
+        if (isMgrOrOwner) {
+          const callerRole = isOwnerOrBoot ? 'owner' : 'manager';
+          tasks.push(
+            syncHrEmployeesCloudBridge({
+              headers,
+              isOwner: isOwnerOrBoot,
+              isManagerOrOwner: true,
+              callerRole,
+            }),
+            syncHrWorkforceDataCloudBridge({
+              headers,
+              isManagerOrOwner: true,
+            }),
+          );
+        }
+        if (canKol) {
+          tasks.push(
+            syncAffiliatesCloudBridge({
+              headers,
+              canAccessKol: true,
+            }),
+          );
+        }
+        await Promise.allSettled(tasks);
+      } catch {
+        // non-fatal background cloud hydration
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    adminRoleChecked,
+    isAdmin,
+    user,
+    isBootstrapAdmin,
+    adminRoleTitle,
+    adminAllowedSections,
+    getAdminAuthHeaders,
+  ]);
 
   // Persist guest cart & wishlist locally
   useEffect(() => {
@@ -1539,8 +1877,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const saveFlashSale = useCallback(
     async (settings: Omit<FlashSaleSettings, 'id' | 'updatedAt'>) => {
-      if (!isAdmin || (!isBootstrapAdmin && adminRoleTitle === 'staff')) {
-        notify('Chỉ Chủ sở hữu hoặc Quản lý mới được chỉnh cấu hình Flash Sale.', 'error');
+      if (!isAdmin || !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'vouchers', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền chỉnh cấu hình Flash Sale.', 'error');
         return;
       }
       const payload = {
@@ -1571,13 +1909,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể cập nhật cấu hình Flash Sale.'), 'error');
       }
     },
-    [isAdmin, isBootstrapAdmin, adminRoleTitle, emitWs, writeAuditLog, notify],
+    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, emitWs, writeAuditLog, notify],
   );
 
   const saveShopInfo = useCallback(
     async (next: Omit<ShopInfo, 'id' | 'updatedAt'>) => {
-      if (!isAdmin || (!isBootstrapAdmin && adminRoleTitle === 'staff')) {
-        notify('Chỉ Chủ sở hữu hoặc Quản lý mới được sửa thông tin shop.', 'error');
+      if (!isAdmin || !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'shop', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền sửa thông tin shop.', 'error');
         return;
       }
       const sanitized = mergeShopInfo({ ...next, id: 'shop' });
@@ -1645,6 +1983,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         returnDays: sanitized.returnDays,
         returnPolicy: sanitized.returnPolicy.trim(),
         invoiceFooter: sanitized.invoiceFooter.trim(),
+        defaultTheme: sanitized.defaultTheme || 'y2k',
+        allowCustomerThemeSwitch: sanitized.allowCustomerThemeSwitch !== false,
+        codDepositThreshold: sanitized.codDepositThreshold ?? 0,
+        codDepositPct: sanitized.codDepositPct ?? 20,
       };
       const validationError = validateShopInfoPayload(basePayload);
       if (validationError) {
@@ -1712,7 +2054,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await writeAuditLog('shop.update', 'settings', 'shop', `Cập nhật thông tin shop (${payload.brandName})`);
       notify('Đã lưu và đồng bộ thông tin shop.', 'success');
     },
-    [isAdmin, isBootstrapAdmin, adminRoleTitle, emitWs, writeAuditLog, notify],
+    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, emitWs, writeAuditLog, notify],
   );
 
   const quickReplies = useMemo(
@@ -1722,7 +2064,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const saveQuickReplies = useCallback(
     async (items: QuickReplyTemplate[]) => {
-      if (!isAdmin) return;
+      if (!isAdmin || !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'support', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền sửa mẫu tin nhắn nhanh.', 'error');
+        return;
+      }
       const clean = sanitizeQuickReplies(items);
       const payload = {
         id: 'quickReplies',
@@ -1747,7 +2092,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể lưu mẫu tin nhắn nhanh.'), 'error');
       }
     },
-    [isAdmin, writeAuditLog, notify],
+    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, writeAuditLog, notify],
   );
 
   const products = publicProducts;
@@ -1766,12 +2111,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [user, loyaltyStatus.tier, cartSubtotal],
   );
 
+  const syncedVouchers = useMemo(() => {
+    return vouchers.map((v) => {
+      if (v.code.toUpperCase() === 'FREESHIP' && shopInfo.freeShipThreshold > 0) {
+        const label = `Freeship đơn từ ${shopInfo.freeShipThreshold.toLocaleString('vi-VN')}₫`;
+        return {
+          ...v,
+          title: label,
+          minOrderAmount: shopInfo.freeShipThreshold,
+          description: label,
+        };
+      }
+      return v;
+    });
+  }, [vouchers, shopInfo.freeShipThreshold]);
+
   const allUsableVouchers = useMemo(() => {
     const byCode = new Map<string, Voucher>();
-    for (const v of vouchers) byCode.set(v.code.toUpperCase(), v);
-    for (const pv of personalVouchers) byCode.set(pv.code.toUpperCase(), pv);
+    const normalizeVoucher = (v: Voucher): Voucher => {
+      if (v.code.toUpperCase() === 'FREESHIP' && shopInfo.freeShipThreshold > 0) {
+        const label = `Freeship đơn từ ${shopInfo.freeShipThreshold.toLocaleString('vi-VN')}₫`;
+        return {
+          ...v,
+          title: label,
+          minOrderAmount: shopInfo.freeShipThreshold,
+          description: label,
+        };
+      }
+      return v;
+    };
+    for (const v of syncedVouchers) byCode.set(v.code.toUpperCase(), v);
+    for (const pv of personalVouchers) byCode.set(pv.code.toUpperCase(), normalizeVoucher(pv));
     return Array.from(byCode.values());
-  }, [vouchers, personalVouchers]);
+  }, [syncedVouchers, personalVouchers, shopInfo.freeShipThreshold]);
 
   const appliedVoucher = useMemo(() => {
     if (!appliedVoucherCode) return null;
@@ -1793,14 +2165,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const normalized = code.trim().toUpperCase();
       if (!normalized) return { ok: false, message: 'Vui lòng nhập mã giảm giá.' };
       const match = allUsableVouchers.find((v) => v.code.toUpperCase() === normalized);
-      const check = evaluateVoucher(match, cartSubtotal, Date.now(), shopInfo.shippingFee);
+      const userUsageCount = myOrders.filter(
+        (o) => o.status !== 'cancelled' && (o.voucherCode || '').toUpperCase() === normalized,
+      ).length;
+      const cartItemsCtx = cart.map((item) => {
+        const prod = publicProducts.find((p) => p.id === item.productId);
+        return { productId: item.productId, category: prod?.category };
+      });
+      const check = evaluateVoucher(match, cartSubtotal, Date.now(), shopInfo.shippingFee, {
+        userUsageCount,
+        cartItems: cartItemsCtx,
+      });
       if (!check.valid) {
         return { ok: false, message: check.reason || 'Mã giảm giá không hợp lệ.' };
       }
       setAppliedVoucherCode(normalized);
       return { ok: true, message: `Đã áp dụng mã ${normalized}.` };
     },
-    [cartSubtotal, allUsableVouchers, shopInfo.shippingFee],
+    [cartSubtotal, allUsableVouchers, shopInfo.shippingFee, myOrders, cart, publicProducts],
   );
 
   const applyBestVoucher = useCallback(() => {
@@ -1830,6 +2212,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     clearDriveAccessToken();
+    clearWorkspaceAccessToken();
     await signOut(auth);
     setAppliedVoucherCode('');
     setPersonalVouchers([]);
@@ -2202,6 +2585,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       referralCode?: string;
       giftWrap?: boolean;
       giftMessage?: string;
+      pointsUsed?: number;
+      pointsDiscount?: number;
+      codDepositRequired?: number;
     }): Promise<Order> => {
       if (cart.length === 0) {
         throw new Error('Giỏ hàng đang trống.');
@@ -2317,12 +2703,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? `${input.shippingAddress.trim().slice(0, 180)} (${shippingDistrict}, ${shippingProvince})`.slice(0, 280)
         : input.shippingAddress.trim().slice(0, 280);
 
+      const safePointsUsed = Math.max(
+        0,
+        Math.min(loyaltyStatus.points || 0, Math.round(Number(input.pointsUsed) || 0)),
+      );
+      const maxPointsDiscount = Math.min(totals.total, Math.round(totals.subtotal * 0.3));
+      const safePointsDiscount = Math.max(
+        0,
+        Math.min(maxPointsDiscount, safePointsUsed * 1000, Math.round(Number(input.pointsDiscount) || 0)),
+      );
+      const finalTotal = Math.max(0, totals.total - safePointsDiscount);
+      const safeCodDeposit =
+        input.paymentMethod === 'cod' && (input.codDepositRequired || 0) > 0
+          ? Math.min(finalTotal, Math.round(Number(input.codDepositRequired) || 0))
+          : 0;
+
       const orderData: Order = {
         id: orderId,
         orderCode,
         userId: user.uid,
         customerName: input.customerName.trim().slice(0, 80),
-        customerEmail: (input.customerEmail?.trim() || user.email || 'guest@soistudio.vn').slice(0, 160),
+        customerEmail: (input.customerEmail?.trim() || user.email || 'guest@soistore.vn').slice(0, 160),
         customerPhone: input.customerPhone.replace(/\s+/g, '').slice(0, 20),
         shippingAddress: formattedAddress,
         note: input.note.trim().slice(0, 300),
@@ -2344,12 +2745,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         wholesaleDiscount: totals.wholesaleDiscount,
         ...(loyaltyStatus.tier ? { memberTier: loyaltyStatus.tier } : {}),
         ...(totals.memberDiscount > 0 ? { memberDiscount: totals.memberDiscount } : {}),
+        ...(safePointsUsed > 0 ? { pointsUsed: safePointsUsed } : {}),
+        ...(safePointsDiscount > 0 ? { pointsDiscount: safePointsDiscount } : {}),
+        ...(safeCodDeposit > 0 ? { codDepositRequired: safeCodDeposit } : {}),
         discount: totals.discount,
         shippingFee: totals.shippingFee,
         giftWrap: useGiftWrap,
         giftFee: totals.giftFee,
         ...(cleanGiftMsg ? { giftMessage: cleanGiftMsg } : {}),
-        total: totals.total,
+        total: finalTotal,
         voucherCode: appliedVoucher && !totals.voucherError ? appliedVoucher.code : '',
         ...(cleanRef ? { referralCode: cleanRef } : {}),
         paymentMethod: input.paymentMethod,
@@ -2363,7 +2767,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         status: 'pending',
         trackingNote: (
           input.paymentMethod === 'cod'
-            ? `Thanh toán khi nhận hàng (COD)${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`
+            ? `Thanh toán khi nhận hàng (COD)${safeCodDeposit > 0 ? ` · Cần cọc ${safeCodDeposit.toLocaleString('vi-VN')}₫` : ''}${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`
             : `Đã xác nhận thanh toán trực tuyến${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`
         ).slice(0, 200),
         isGuest: false,
@@ -2424,6 +2828,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               orderTotal: orderData.total,
               status: 'pending',
               paymentStatus: orderData.paymentStatus,
+              customerPhone: orderData.customerPhone,
+              customerEmail: orderData.customerEmail,
             }),
           }).catch(() => {});
         }
@@ -2760,11 +3166,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const cancelOrder = useCallback(
     async (orderId: string) => {
       try {
-        await updateDoc(doc(db, 'orders', orderId), {
-          status: 'cancelled',
-          updatedAt: serverTimestamp(),
-        });
         const target = myOrders.find((o) => o.id === orderId) || adminOrders.find((o) => o.id === orderId);
+        if (isAdmin && target && target.inventoryApplied) {
+          const restockUpdates = computeOrderRestockUpdates(target, adminProducts);
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'orders', orderId), {
+            status: 'cancelled',
+            inventoryApplied: false,
+            updatedAt: serverTimestamp(),
+          });
+          for (const upd of restockUpdates) {
+            batch.update(doc(db, 'products', upd.productId), {
+              stock: upd.newStock,
+              ...(upd.nextVariantStock ? { variantStock: upd.nextVariantStock } : {}),
+              updatedAt: serverTimestamp(),
+            });
+            const invId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            batch.set(doc(db, 'inventoryLogs', invId), {
+              id: invId,
+              productId: upd.productId,
+              productName: upd.productName.slice(0, 120),
+              sku: upd.sku.slice(0, 40),
+              delta: upd.addedQty,
+              newStock: upd.newStock,
+              type: 'return',
+              reason: `Hoàn kho tự động đơn hủy ${target.orderCode}`.slice(0, 240),
+              actorName: (profile?.displayName || user?.displayName || 'Hệ thống').slice(0, 80),
+              createdAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        } else {
+          await updateDoc(doc(db, 'orders', orderId), {
+            status: 'cancelled',
+            updatedAt: serverTimestamp(),
+          });
+        }
         if (target) {
           const phoneHash = await computePhoneLookupHash(target.customerPhone);
           updateDoc(doc(db, 'orderCodeIndex', target.orderCode), {
@@ -2786,17 +3223,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               orderTotal: target.total,
               status: 'cancelled',
               paymentStatus: target.paymentStatus,
+              customerPhone: target.customerPhone,
+              customerEmail: target.customerEmail,
             }),
           }).catch(() => {});
         }
         emitWs('order:status_changed', { orderCode: orderId, status: 'cancelled' });
-        notify('Đã hủy đơn hàng.', 'info');
+        notify(
+          isAdmin && target?.inventoryApplied
+            ? 'Đã hủy đơn hàng và tự động hoàn tồn kho.'
+            : 'Đã hủy đơn hàng.',
+          'info',
+        );
       } catch (err) {
         logFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
         notify(formatFirestoreUserError(err, 'Không thể hủy đơn hàng lúc này.'), 'error');
       }
     },
-    [myOrders, adminOrders, emitWs, notify],
+    [isAdmin, myOrders, adminOrders, adminProducts, profile, user, emitWs, notify],
   );
 
   const submitReturnRequest = useCallback(
@@ -2920,8 +3364,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const saveProduct = useCallback(
     async (input: Omit<Product, 'createdAt' | 'updatedAt' | 'ratingAvg' | 'ratingCount'> & { ratingAvg?: number; ratingCount?: number }) => {
-      if (!isAdmin || (!isBootstrapAdmin && adminRoleTitle === 'staff')) {
-        notify('Chỉ Chủ sở hữu hoặc Quản lý mới được chỉnh sửa sản phẩm.', 'error');
+      if (!isAdmin || !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'products', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền chỉnh sửa sản phẩm.', 'error');
         return;
       }
       const ref = doc(db, 'products', input.id);
@@ -3086,13 +3530,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể lưu sản phẩm.'), 'error');
       }
     },
-    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminProducts, getAdminAuthHeaders, refreshAdminOpsData, emitWs, writeAuditLog, notify],
+    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, adminProducts, getAdminAuthHeaders, refreshAdminOpsData, emitWs, writeAuditLog, notify],
   );
 
   const deleteProduct = useCallback(
     async (productId: string) => {
-      if (!isAdmin || (!isBootstrapAdmin && adminRoleTitle === 'staff')) {
-        notify('Chỉ Chủ sở hữu hoặc Quản lý mới được xóa sản phẩm.', 'error');
+      if (!isAdmin || !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'products', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền xóa sản phẩm.', 'error');
         return;
       }
       try {
@@ -3106,11 +3550,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể xóa sản phẩm.'), 'error');
       }
     },
-    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminProducts, emitWs, writeAuditLog, notify],
+    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, adminProducts, emitWs, writeAuditLog, notify],
   );
 
   const recordInventoryAdjustment = useCallback(
-    async (input: { productId: string; delta: number; type: 'restock' | 'adjust' | 'return'; reason: string; variantKey?: string }) => {
+    async (input: { productId: string; delta: number; type: 'restock' | 'adjust' | 'return' | 'sale'; reason: string; variantKey?: string }) => {
       if (!isAdmin) return;
       const prod = adminProducts.find((p) => p.id === input.productId);
       if (!prod) return;
@@ -3206,13 +3650,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const mergedOrders = [...adminOrders, ...guestOrders];
       const targetOrder = mergedOrders.find((o) => o.id === orderId);
 
-      // Guest orders are persisted and managed via Express backend API
+      // Guest orders are persisted and managed via Express backend API + auto stock sync in Firestore
       if (targetOrder?.isGuest || orderId.startsWith('guest-')) {
         try {
+          const guestTransition = computeOrderInventoryTransition(
+            targetOrder,
+            status,
+            paymentStatus,
+            adminProducts,
+          );
           const headers = {
             'Content-Type': 'application/json',
             ...(await getAdminAuthHeaders()),
           };
+          // Commit Firestore stock deduction / restoration FIRST so inventoryApplied never desyncs if Firestore fails
+          let stockSynced = false;
+          if (guestTransition.action !== 'none' && guestTransition.updates.length > 0 && targetOrder) {
+            const batch = writeBatch(db);
+            let idx = 0;
+            for (const upd of guestTransition.updates) {
+              batch.update(doc(db, 'products', upd.productId), {
+                stock: Math.max(0, Math.floor(upd.newStock)),
+                ...(upd.nextVariantStock ? { variantStock: upd.nextVariantStock } : {}),
+                updatedAt: serverTimestamp(),
+              });
+              const invId = `inv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+              idx += 1;
+              batch.set(doc(db, 'inventoryLogs', invId), {
+                id: invId,
+                productId: upd.productId,
+                productName: upd.productName.slice(0, 120),
+                sku: upd.sku.slice(0, 40),
+                delta: upd.delta,
+                newStock: Math.max(0, Math.floor(upd.newStock)),
+                type: guestTransition.action === 'deduct' ? 'sale' : 'return',
+                reason: (
+                  guestTransition.action === 'deduct'
+                    ? `Xuất bán tự động đơn khách vãng lai ${targetOrder.orderCode}`
+                    : `Hoàn kho tự động đơn hủy ${targetOrder.orderCode}`
+                ).slice(0, 240),
+                actorName: (profile?.displayName || user?.displayName || 'Hệ thống').slice(0, 80),
+                createdAt: serverTimestamp(),
+              });
+            }
+            try {
+              await batch.commit();
+              stockSynced = true;
+            } catch (stockErr) {
+              console.warn('Guest stock sync error:', stockErr);
+              throw new Error('Không đồng bộ được tồn kho Firestore cho đơn khách lẻ. Đã hủy cập nhật để tránh lệch kho.');
+            }
+          }
           const resp = await fetch(`/api/admin/guest-orders/${encodeURIComponent(orderId)}`, {
             method: 'PATCH',
             headers,
@@ -3220,6 +3708,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               status,
               paymentStatus,
               trackingNote: trackingNote.slice(0, 200),
+              ...(guestTransition.action !== 'none' && (stockSynced || guestTransition.updates.length === 0)
+                ? { inventoryApplied: guestTransition.nextInventoryApplied }
+                : {}),
             }),
           });
           const data = (await resp.json().catch(() => ({}))) as { order?: Order; error?: string };
@@ -3240,8 +3731,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               updatedAt: serverTimestamp(),
             }).catch((err) => console.warn('Order meta track error:', err));
           }
-          await writeAuditLog('order.update', 'order', orderId, `Đơn khách vãng lai ${targetOrder?.orderCode || orderId} → ${status} / ${paymentStatus}`);
-          notify('Đã cập nhật trạng thái đơn khách vãng lai.', 'success');
+          await writeAuditLog(
+            'order.update',
+            'order',
+            orderId,
+            `Đơn khách vãng lai ${targetOrder?.orderCode || orderId} → ${status} / ${paymentStatus}${
+              guestTransition.action === 'deduct'
+                ? ` (tự trừ ${guestTransition.totalUnits} SP)`
+                : guestTransition.action === 'restore'
+                  ? ` (tự hoàn ${guestTransition.totalUnits} SP)`
+                  : ''
+            }`,
+          );
+          notify(
+            guestTransition.action === 'deduct'
+              ? `Đã cập nhật đơn khách vãng lai & tự động trừ ${guestTransition.totalUnits} SP kho.`
+              : guestTransition.action === 'restore'
+                ? `Đã hủy đơn khách vãng lai & tự động hoàn ${guestTransition.totalUnits} SP về kho.`
+                : 'Đã cập nhật trạng thái đơn khách vãng lai.',
+            'success',
+          );
           if (
             shopInfo.enableAutoCustomerNotify &&
             status === 'delivered' &&
@@ -3265,15 +3774,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const shouldApplyInventory =
-        Boolean(targetOrder) &&
-        !targetOrder?.inventoryApplied &&
-        (status === 'confirmed' || status === 'shipping' || status === 'delivered');
-
-      const shouldRestockInventory =
-        Boolean(targetOrder) &&
-        Boolean(targetOrder?.inventoryApplied) &&
-        status === 'cancelled';
+      const transition = computeOrderInventoryTransition(
+        targetOrder,
+        status,
+        paymentStatus,
+        adminProducts,
+      );
+      const shouldApplyInventory = transition.action === 'deduct';
+      const shouldRestockInventory = transition.action === 'restore';
 
       try {
         if (shouldRestockInventory && targetOrder) {
@@ -3288,21 +3796,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
 
           let totalRestockedUnits = 0;
+          let rIdx = 0;
           for (const upd of restockUpdates) {
             totalRestockedUnits += upd.addedQty;
             batch.update(doc(db, 'products', upd.productId), {
-              stock: upd.newStock,
+              stock: Math.max(0, Math.floor(upd.newStock)),
               ...(upd.nextVariantStock ? { variantStock: upd.nextVariantStock } : {}),
               updatedAt: serverTimestamp(),
             });
-            const invId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            const invId = `inv-${Date.now()}-${rIdx}-${Math.random().toString(36).slice(2, 6)}`;
+            rIdx += 1;
             batch.set(doc(db, 'inventoryLogs', invId), {
               id: invId,
               productId: upd.productId,
               productName: upd.productName.slice(0, 120),
               sku: upd.sku.slice(0, 40),
               delta: upd.addedQty,
-              newStock: upd.newStock,
+              newStock: Math.max(0, Math.floor(upd.newStock)),
               type: 'return',
               reason: `Hoàn kho tự động đơn hủy / giao không thành công ${targetOrder.orderCode}`.slice(0, 240),
               actorName: (profile?.displayName || user?.displayName || 'Hệ thống').slice(0, 80),
@@ -3352,23 +3862,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           // Aggregate stock decrements per product (handles multiple color/size lines safely)
           const prodUpdates = new Map<string, { totalQty: number; variantDeltas: Record<string, number> }>();
           for (const item of targetOrder.items) {
+            const safeQty = Math.max(0, Math.floor(Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : 0));
+            if (safeQty <= 0) continue;
             const entry = prodUpdates.get(item.productId) || { totalQty: 0, variantDeltas: {} };
-            entry.totalQty += Math.max(0, Math.floor(item.quantity));
+            entry.totalQty += safeQty;
             const vk = variantStockKey(item.color, item.size);
-            entry.variantDeltas[vk] = (entry.variantDeltas[vk] || 0) + Math.max(0, Math.floor(item.quantity));
+            entry.variantDeltas[vk] = (entry.variantDeltas[vk] || 0) + safeQty;
             prodUpdates.set(item.productId, entry);
           }
 
+          let dIdx = 0;
           for (const [prodId, delta] of prodUpdates.entries()) {
             const prod = adminProducts.find((p) => p.id === prodId);
             if (!prod) continue;
-            const nextStock = Math.max(0, Math.floor(prod.stock - delta.totalQty));
+            const nextStock = Math.max(0, Math.floor((Number(prod.stock) || 0) - delta.totalQty));
             let nextVariantStock: Record<string, number> | undefined;
             if (prod.variantStock && Object.keys(prod.variantStock).length > 0) {
               nextVariantStock = { ...prod.variantStock };
               for (const [vk, qty] of Object.entries(delta.variantDeltas)) {
+                const currentVar = Number.isFinite(Number(nextVariantStock[vk]))
+                  ? Number(nextVariantStock[vk])
+                  : 0;
                 if (vk in nextVariantStock) {
-                  nextVariantStock[vk] = Math.max(0, Math.floor(nextVariantStock[vk] - qty));
+                  nextVariantStock[vk] = Math.max(0, Math.floor(currentVar - qty));
                 }
               }
             }
@@ -3377,7 +3893,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ...(nextVariantStock ? { variantStock: nextVariantStock } : {}),
               updatedAt: serverTimestamp(),
             });
-            const invId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            const invId = `inv-${Date.now()}-${dIdx}-${Math.random().toString(36).slice(2, 6)}`;
+            dIdx += 1;
             batch.set(doc(db, 'inventoryLogs', invId), {
               id: invId,
               productId: prod.id,
@@ -3481,6 +3998,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               orderTotal: targetOrder.total,
               status,
               paymentStatus,
+              customerPhone: targetOrder.customerPhone,
+              customerEmail: targetOrder.customerEmail,
+              ...(status === 'delivered' ? { deliveredAt: new Date().toISOString() } : {}),
             }),
           }).catch(() => {});
         }
@@ -3580,7 +4100,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteOrder = useCallback(
     async (orderId: string) => {
-      if (!isAdmin) return;
+      if (!isAdmin || (!isBootstrapAdmin && adminRoleTitle === 'staff')) {
+        notify('Tài khoản nhân viên không có quyền xóa đơn hàng.', 'error');
+        return;
+      }
       const mergedOrders = [...adminOrders, ...guestOrders];
       const targetOrder = mergedOrders.find((o) => o.id === orderId);
       const orderCode = targetOrder?.orderCode || orderId;
@@ -3624,7 +4147,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể xóa đơn hàng.'), 'error');
       }
     },
-    [isAdmin, adminOrders, guestOrders, getAdminAuthHeaders, emitWs, writeAuditLog, notify],
+    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminOrders, guestOrders, getAdminAuthHeaders, emitWs, writeAuditLog, notify],
   );
 
   const createOrderWaybill = useCallback(
@@ -3871,8 +4394,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const saveVoucher = useCallback(
     async (voucher: Omit<Voucher, 'createdAt' | 'updatedAt'>) => {
-      if (!isAdmin || (!isBootstrapAdmin && adminRoleTitle === 'staff')) {
-        notify('Chỉ Chủ sở hữu hoặc Quản lý mới được chỉnh sửa voucher.', 'error');
+      if (!isAdmin || !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'vouchers', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền chỉnh sửa voucher.', 'error');
         return;
       }
       const exists = adminVouchers.some((v) => v.id === voucher.id);
@@ -3949,13 +4472,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể lưu voucher.'), 'error');
       }
     },
-    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminVouchers, emitWs, writeAuditLog, notify],
+    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, adminVouchers, emitWs, writeAuditLog, notify],
   );
 
   const deleteVoucher = useCallback(
     async (voucherId: string) => {
-      if (!isAdmin || (!isBootstrapAdmin && adminRoleTitle === 'staff')) {
-        notify('Chỉ Chủ sở hữu hoặc Quản lý mới được xóa voucher.', 'error');
+      if (!isAdmin || !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'vouchers', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền xóa voucher.', 'error');
         return;
       }
       try {
@@ -3968,12 +4491,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể xóa voucher.'), 'error');
       }
     },
-    [isAdmin, isBootstrapAdmin, adminRoleTitle, emitWs, writeAuditLog, notify],
+    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, emitWs, writeAuditLog, notify],
   );
 
   const toggleReviewVisibility = useCallback(
     async (reviewId: string, visible: boolean) => {
-      if (!isAdmin) return;
+      if (!isAdmin || !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'reviews', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền kiểm duyệt đánh giá.', 'error');
+        return;
+      }
       try {
         await updateDoc(doc(db, 'reviews', reviewId), {
           visible,
@@ -3985,12 +4511,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể cập nhật đánh giá.'), 'error');
       }
     },
-    [isAdmin, notify],
+    [isAdmin, adminRoleTitle, isBootstrapAdmin, adminAllowedSections, notify],
   );
 
   const deleteReview = useCallback(
     async (reviewId: string) => {
-      if (!isAdmin) return;
+      if (!isAdmin || !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'reviews', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền xóa đánh giá.', 'error');
+        return;
+      }
       try {
         await deleteDoc(doc(db, 'reviews', reviewId));
         notify('Đã xóa đánh giá.', 'info');
@@ -3999,32 +4528,103 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể xóa đánh giá.'), 'error');
       }
     },
-    [isAdmin, notify],
+    [isAdmin, adminRoleTitle, isBootstrapAdmin, adminAllowedSections, notify],
   );
 
   const addAdminMember = useCallback(
-    async (member: { uid: string; email: string; displayName: string; roleTitle: RoleTitle }) => {
+    async (member: {
+      uid: string;
+      email: string;
+      displayName: string;
+      roleTitle: RoleTitle;
+      allowedSections?: string[];
+    }) => {
       if (!isBootstrapAdmin) {
         throw new Error('Chỉ chủ sở hữu hệ thống mới được cấp quyền quản lý.');
       }
-      const ref = doc(db, 'admins', member.uid.trim());
+      const targetUid = member.uid.trim();
+      const ref = doc(db, 'admins', targetUid);
+      const cleanSections = Array.isArray(member.allowedSections)
+        ? normalizeAllowedSections(member.allowedSections) || []
+        : undefined;
       try {
-        await setDoc(ref, {
-          uid: member.uid.trim(),
-          email: member.email.trim(),
-          displayName: member.displayName.trim().slice(0, 80),
-          roleTitle: member.roleTitle,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        await writeAuditLog('admin.grant', 'admin', member.uid.trim(), `Cấp quyền ${member.roleTitle} cho ${member.email}`);
-        notify(`Đã cấp quyền ${member.roleTitle} cho ${member.displayName}.`, 'success');
+        const existingSnap = await getDoc(ref);
+        if (existingSnap.exists()) {
+          await updateDoc(ref, {
+            email: member.email.trim(),
+            displayName: member.displayName.trim().slice(0, 80),
+            roleTitle: member.roleTitle,
+            ...(cleanSections !== undefined ? { allowedSections: cleanSections.slice(0, 25) } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            uid: targetUid,
+            email: member.email.trim(),
+            displayName: member.displayName.trim().slice(0, 80),
+            roleTitle: member.roleTitle,
+            ...(cleanSections !== undefined ? { allowedSections: cleanSections.slice(0, 25) } : {}),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await writeAuditLog('admin.grant', 'admin', targetUid, `Đồng bộ quyền ${member.roleTitle} cho ${member.email}`);
+        notify(`Đã đồng bộ quyền ${member.roleTitle} cho ${member.displayName}.`, 'success');
       } catch (err) {
-        logFirestoreError(err, OperationType.CREATE, `admins/${member.uid}`);
+        logFirestoreError(err, OperationType.WRITE, `admins/${member.uid}`);
         throw new Error(formatFirestoreUserError(err, 'Không thể cấp quyền quản lý.'));
       }
     },
     [isBootstrapAdmin, writeAuditLog, notify],
+  );
+
+  const updateAdminMemberRole = useCallback(
+    async (
+      memberUid: string,
+      nextRole: RoleTitle,
+      meta?: { email?: string; displayName?: string; prevRole?: RoleTitle },
+    ) => {
+      const targetUid = memberUid.trim();
+      const matched = adminMembers.find((m) => m.uid === targetUid);
+      const targetEmail = (meta?.email || matched?.email || '').trim();
+      const targetName = (meta?.displayName || matched?.displayName || targetEmail || targetUid).trim();
+      const prevRole = meta?.prevRole || matched?.roleTitle;
+      const check = canDeleteStaffMember(
+        { uid: targetUid, email: targetEmail },
+        { uid: user?.uid, email: user?.email, isBootstrapAdmin },
+        BOOTSTRAP_ADMIN_EMAIL,
+      );
+      if (!check.allowed) {
+        const msg = check.reason || 'Không thể chỉnh sửa vai trò tài khoản này.';
+        notify(msg, 'error');
+        throw new Error(msg);
+      }
+      if (prevRole === nextRole) return;
+      const roleLabels: Record<RoleTitle, string> = {
+        owner: 'Chủ sở hữu',
+        manager: 'Quản lý',
+        staff: 'Nhân viên',
+      };
+      try {
+        await updateDoc(doc(db, 'admins', targetUid), {
+          roleTitle: nextRole,
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditLog(
+          'admin.role_update',
+          'admin',
+          targetUid,
+          `Đổi vai trò ${targetName}${targetEmail ? ` (${targetEmail})` : ''}: ${prevRole ? roleLabels[prevRole] : 'cũ'} → ${roleLabels[nextRole]}`,
+        );
+        notify(`Đã đổi vai trò của ${targetName} thành ${roleLabels[nextRole]}.`, 'success');
+      } catch (err) {
+        logFirestoreError(err, OperationType.UPDATE, `admins/${targetUid}`);
+        const msg = formatFirestoreUserError(err, 'Không thể cập nhật vai trò nhân viên.');
+        notify(msg, 'error');
+        throw new Error(msg);
+      }
+    },
+    [adminMembers, isBootstrapAdmin, user?.uid, user?.email, writeAuditLog, notify],
   );
 
   const removeAdminMember = useCallback(
@@ -4063,8 +4663,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addAdminExpense = useCallback(
     async (input: { date: string; category: AdminExpenseCategory; amount: number; note: string }) => {
-      if (!(isBootstrapAdmin || adminRoleTitle === 'owner' || adminRoleTitle === 'manager')) {
-        notify('Chỉ chủ shop hoặc quản lý mới được ghi chi phí.', 'error');
+      if (!canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'analytics', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền ghi chi phí vận hành.', 'error');
         return;
       }
       const amount = Math.round(Number(input.amount));
@@ -4096,13 +4696,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể lưu khoản chi phí.'), 'error');
       }
     },
-    [isBootstrapAdmin, adminRoleTitle, profile, user, writeAuditLog, notify],
+    [isBootstrapAdmin, adminRoleTitle, adminAllowedSections, profile, user, writeAuditLog, notify],
   );
 
   const deleteAdminExpense = useCallback(
     async (expenseId: string) => {
-      if (!(isBootstrapAdmin || adminRoleTitle === 'owner' || adminRoleTitle === 'manager')) {
-        notify('Chỉ chủ shop hoặc quản lý mới được xoá chi phí.', 'error');
+      if (!canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'analytics', adminAllowedSections)) {
+        notify('Bạn chưa được cấp quyền xoá chi phí vận hành.', 'error');
         return;
       }
       try {
@@ -4114,7 +4714,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể xoá khoản chi phí.'), 'error');
       }
     },
-    [isBootstrapAdmin, adminRoleTitle, writeAuditLog, notify],
+    [isBootstrapAdmin, adminRoleTitle, adminAllowedSections, writeAuditLog, notify],
   );
 
   const saveOrderInternalMeta = useCallback(
@@ -4218,7 +4818,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     isAdmin,
     isBootstrapAdmin,
     adminRoleTitle,
+    adminAllowedSections,
     adminRoleChecked,
+    refreshAdminPermissions,
     wsConnected,
     activeDevices,
     toasts,
@@ -4231,7 +4833,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     isCartAbandoned,
     dismissAbandonedBanner,
     products,
-    vouchers,
+    vouchers: syncedVouchers,
     reviews,
     catalogLoading,
     adminProducts,
@@ -4334,7 +4936,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     toggleReviewVisibility,
     deleteReview,
     getAdminAuthHeaders,
+    adminDeviceId,
+    rotateAdminDeviceId,
     addAdminMember,
+    updateAdminMemberRole,
     removeAdminMember,
     addAdminExpense,
     deleteAdminExpense,

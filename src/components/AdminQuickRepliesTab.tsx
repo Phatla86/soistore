@@ -16,16 +16,19 @@ import {
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import type { QuickReplyTemplate } from '../types';
+import { canAccessAdminSection } from '../utils/commerce';
 import {
   buildDefaultQuickReplies,
   MAX_QUICK_REPLIES,
   normalizeShortcut,
   QUICK_REPLY_CATEGORIES,
+  resolveQuickReplyText,
   sanitizeQuickReplies,
 } from '../utils/quickReplies';
 
 export function AdminQuickRepliesTab() {
-  const { quickReplies, shopInfo, saveQuickReplies, notify } = useApp();
+  const { quickReplies, shopInfo, saveQuickReplies, adminRoleTitle, adminAllowedSections, isBootstrapAdmin, notify } = useApp();
+  const isStaffOnly = !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'support', adminAllowedSections);
 
   const [draft, setDraft] = useState<QuickReplyTemplate[]>(quickReplies);
   const [saving, setSaving] = useState(false);
@@ -192,57 +195,72 @@ export function AdminQuickRepliesTab() {
           </div>
           <div>
             <h2 className="font-display text-lg font-bold text-slate-900">
-              Thiết đặt tin nhắn nhanh CSKH ({draft.length}/{MAX_QUICK_REPLIES})
+              {isStaffOnly ? 'Danh sách tin nhắn nhanh CSKH' : 'Thiết đặt tin nhắn nhanh CSKH'} ({draft.length}/{MAX_QUICK_REPLIES})
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Tạo sẵn câu trả lời và lệnh tắt (VD: <span className="font-mono font-semibold text-slate-700">/size</span>,{' '}
-              <span className="font-mono font-semibold text-slate-700">/ship</span>) để bấm chọn hoặc gõ{' '}
-              <span className="font-mono font-semibold text-slate-700">/</span> ngay trong khung chat hỗ trợ khách.
+              {isStaffOnly
+                ? 'Sao chép câu trả lời mẫu hoặc gõ lệnh tắt / trong khung chat để trả lời khách nhanh.'
+                : (
+                  <>
+                    Tạo sẵn câu trả lời và lệnh tắt (VD: <span className="font-mono font-semibold text-slate-700">/size</span>,{' '}
+                    <span className="font-mono font-semibold text-slate-700">/ship</span>) để bấm chọn hoặc gõ{' '}
+                    <span className="font-mono font-semibold text-slate-700">/</span> ngay trong khung chat hỗ trợ khách.
+                  </>
+                )}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleLoadDefaults}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-slate-400"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
-            Nạp mẫu mặc định
-          </button>
-          {isDirty && (
+        {!isStaffOnly && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setDraft(quickReplies);
-                setEditingId(null);
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:border-slate-400"
+              onClick={handleLoadDefaults}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-slate-400"
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Hoàn tác
+              <Sparkles className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+              Nạp mẫu mặc định
             </button>
-          )}
-          <button
-            type="button"
-            disabled={saving || !isDirty}
-            onClick={handleSave}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Save className="h-3.5 w-3.5" aria-hidden="true" />
-            {saving ? 'Đang lưu...' : isDirty ? 'Lưu thay đổi' : 'Đã đồng bộ'}
-          </button>
-        </div>
+            {isDirty && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(quickReplies);
+                  setEditingId(null);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:border-slate-400"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Hoàn tác
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={saving || !isDirty}
+              onClick={handleSave}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              {saving ? 'Đang lưu...' : isDirty ? 'Lưu thay đổi' : 'Đã đồng bộ'}
+            </button>
+          </div>
+        )}
       </div>
+
+      {isStaffOnly && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
+          Tài khoản Nhân viên chỉ được xem và sao chép các mẫu tin nhắn nhanh để hỗ trợ CSKH, không được phép chỉnh sửa hoặc thêm mới.
+        </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Create new template panel */}
-        <section className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-4 lg:self-start">
-          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <Plus className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-            Thêm mẫu tin nhắn mới
-          </h3>
+        {!isStaffOnly && (
+          <section className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-4 lg:self-start">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Plus className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
+              Thêm mẫu tin nhắn mới
+            </h3>
           <form onSubmit={handleAddTemplate} className="mt-4 space-y-3">
             <div>
               <label htmlFor="qr-new-label" className="block text-xs font-semibold text-slate-700">
@@ -315,11 +333,12 @@ export function AdminQuickRepliesTab() {
               <Plus className="h-4 w-4" aria-hidden="true" />
               Thêm mẫu tin nhắn nhanh
             </button>
-          </form>
-        </section>
+            </form>
+          </section>
+        )}
 
         {/* Template list + search + filter */}
-        <section className="space-y-4 lg:col-span-8">
+        <section className={`space-y-4 ${isStaffOnly ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
             <div className="relative min-w-[220px] flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
@@ -446,53 +465,71 @@ export function AdminQuickRepliesTab() {
                               {item.category}
                             </span>
                           </div>
-                          <p className="text-xs leading-relaxed text-slate-600">{item.text}</p>
+                          <p className="text-xs leading-relaxed text-slate-600">{resolveQuickReplyText(item, shopInfo)}</p>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1">
+                        {isStaffOnly ? (
                           <button
                             type="button"
-                            disabled={realIdx <= 0}
-                            onClick={() => moveItem(item.id, -1)}
-                            aria-label={`Đưa mẫu ${item.label} lên`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-30"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard?.writeText(resolveQuickReplyText(item, shopInfo));
+                                notify(`Đã sao chép mẫu "${item.label}"`, 'success');
+                              } catch {
+                                notify('Không thể sao chép tự động, vui lòng bôi đen để copy.', 'info');
+                              }
+                            }}
+                            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
                           >
-                            <ArrowUp className="h-3.5 w-3.5" />
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            Sao chép
                           </button>
-                          <button
-                            type="button"
-                            disabled={realIdx === draft.length - 1}
-                            onClick={() => moveItem(item.id, 1)}
-                            aria-label={`Đưa mẫu ${item.label} xuống`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-30"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => startEdit(item)}
-                            aria-label={`Sửa mẫu ${item.label}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => duplicateItem(item)}
-                            aria-label={`Nhân bản mẫu ${item.label}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-slate-400"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteItem(item.id)}
-                            aria-label={`Xóa mẫu ${item.label}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-red-600 hover:border-red-300 hover:bg-red-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                        ) : (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={realIdx <= 0}
+                              onClick={() => moveItem(item.id, -1)}
+                              aria-label={`Đưa mẫu ${item.label} lên`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={realIdx === draft.length - 1}
+                              onClick={() => moveItem(item.id, 1)}
+                              aria-label={`Đưa mẫu ${item.label} xuống`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startEdit(item)}
+                              aria-label={`Sửa mẫu ${item.label}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => duplicateItem(item)}
+                              aria-label={`Nhân bản mẫu ${item.label}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-slate-400"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteItem(item.id)}
+                              aria-label={`Xóa mẫu ${item.label}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-red-600 hover:border-red-300 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </article>

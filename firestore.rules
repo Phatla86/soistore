@@ -60,6 +60,16 @@ service cloud.firestore {
       return isBootstrapAdmin() || adminRole() in ['owner', 'manager'];
     }
 
+    function adminSections() {
+      return isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('allowedSections', [])
+        : [];
+    }
+
+    function hasAdminSection(section) {
+      return isManagerOrOwner() || (section in adminSections());
+    }
+
     function isChatParticipant(roomId) {
       return isAdmin() || (isSignedIn() && roomId == 'cust_' + request.auth.uid);
     }
@@ -111,7 +121,8 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'id', 'code', 'title', 'description', 'discountType',
           'discountValue', 'minOrderAmount', 'maxDiscountAmount',
-          'usageLimit', 'usedCount', 'active', 'expiresAt',
+          'usageLimit', 'usedCount', 'perUserLimit', 'scopeCategory', 'scopeProductIds',
+          'active', 'expiresAt',
           'createdAt', 'updatedAt'
         ])
         && isValidId(d.id)
@@ -124,6 +135,9 @@ service cloud.firestore {
         && d.maxDiscountAmount is number && d.maxDiscountAmount >= 0 && d.maxDiscountAmount <= 50000000
         && d.usageLimit is number && d.usageLimit >= 1 && d.usageLimit <= 1000000
         && d.usedCount is number && d.usedCount >= 0 && d.usedCount <= 1000000
+        && (!('perUserLimit' in d) || (d.perUserLimit is number && d.perUserLimit >= 0 && d.perUserLimit <= 1000))
+        && (!('scopeCategory' in d) || (d.scopeCategory is string && d.scopeCategory in ['', 'all', 'men', 'women', 'unisex']))
+        && (!('scopeProductIds' in d) || (d.scopeProductIds is list && d.scopeProductIds.size() <= 50 && (d.scopeProductIds.size() == 0 || d.scopeProductIds[0] is string)))
         && d.active is bool
         && d.expiresAt is string && d.expiresAt.size() >= 8 && d.expiresAt.size() <= 40
         && d.createdAt is timestamp
@@ -137,7 +151,8 @@ service cloud.firestore {
         ])
         && d.keys().hasOnly([
           'id', 'productId', 'userId', 'userName', 'rating',
-          'comment', 'sizePurchased', 'imageUrl', 'visible', 'createdAt', 'updatedAt'
+          'comment', 'sizePurchased', 'imageUrl', 'shopReply', 'shopRepliedAt',
+          'visible', 'createdAt', 'updatedAt'
         ])
         && isValidId(d.id)
         && isValidId(d.productId)
@@ -147,6 +162,8 @@ service cloud.firestore {
         && d.comment is string && d.comment.size() >= 5 && d.comment.size() <= 600
         && d.sizePurchased in ['S', 'M', 'L', 'XL', 'XXL']
         && (!('imageUrl' in d) || (d.imageUrl is string && d.imageUrl.size() <= 500))
+        && (!('shopReply' in d) || (d.shopReply is string && d.shopReply.size() <= 600))
+        && (!('shopRepliedAt' in d) || (d.shopRepliedAt is string && d.shopRepliedAt.size() <= 64))
         && d.visible is bool
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
@@ -209,7 +226,9 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'id', 'orderCode', 'userId', 'customerName', 'customerEmail',
           'customerPhone', 'shippingAddress', 'note', 'items', 'subtotal',
-          'comboDiscount', 'wholesaleDiscount', 'memberTier', 'memberDiscount', 'discount', 'shippingFee', 'total', 'voucherCode',
+          'comboDiscount', 'wholesaleDiscount', 'memberTier', 'memberDiscount',
+          'pointsUsed', 'pointsDiscount', 'codDepositRequired',
+          'discount', 'shippingFee', 'total', 'voucherCode',
           'referralCode', 'paymentMethod', 'paymentStatus', 'paymentRef',
           'status', 'trackingNote', 'packingProofUrl', 'packingProofAt', 'packedBy',
           'isGuest', 'shippingCarrier', 'shippingProvince',
@@ -231,6 +250,9 @@ service cloud.firestore {
         && (!('wholesaleDiscount' in d) || (d.wholesaleDiscount is number && d.wholesaleDiscount >= 0 && d.wholesaleDiscount <= 500000000))
         && (!('memberTier' in d) || (d.memberTier is string && d.memberTier.size() <= 32))
         && (!('memberDiscount' in d) || (d.memberDiscount is number && d.memberDiscount >= 0 && d.memberDiscount <= 500000000))
+        && (!('pointsUsed' in d) || (d.pointsUsed is number && d.pointsUsed >= 0 && d.pointsUsed <= 1000000))
+        && (!('pointsDiscount' in d) || (d.pointsDiscount is number && d.pointsDiscount >= 0 && d.pointsDiscount <= 50000000))
+        && (!('codDepositRequired' in d) || (d.codDepositRequired is number && d.codDepositRequired >= 0 && d.codDepositRequired <= 500000000))
         && d.discount is number && d.discount >= 0 && d.discount <= 500000000
         && d.shippingFee is number && d.shippingFee >= 0 && d.shippingFee <= 5000000
         && d.total is number && d.total >= 0 && d.total <= 500000000
@@ -301,12 +323,13 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'roleTitle', 'createdAt', 'updatedAt'
         ])
         && d.keys().hasOnly([
-          'uid', 'email', 'displayName', 'roleTitle', 'createdAt', 'updatedAt'
+          'uid', 'email', 'displayName', 'roleTitle', 'allowedSections', 'createdAt', 'updatedAt'
         ])
         && isValidId(d.uid)
         && d.email is string && d.email.size() >= 3 && d.email.size() <= 160
         && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 80
         && d.roleTitle in ['owner', 'manager', 'staff']
+        && (!('allowedSections' in d) || (d.allowedSections is list && d.allowedSections.size() <= 25 && (d.allowedSections.size() == 0 || d.allowedSections[0] is string)))
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -353,7 +376,9 @@ service cloud.firestore {
           'combo2DiscountPct', 'combo3DiscountPct',
           'wholesale5DiscountPct', 'wholesale10DiscountPct', 'wholesale20DiscountPct',
           'enableAutoCustomerNotify', 'notifyViaEmail', 'notifyViaZaloZns',
-          'returnDays', 'returnPolicy', 'invoiceFooter', 'updatedAt'
+          'returnDays', 'returnPolicy', 'invoiceFooter',
+          'defaultTheme', 'allowCustomerThemeSwitch', 'codDepositThreshold', 'codDepositPct',
+          'updatedAt'
         ])
         && d.brandName is string && d.brandName.size() >= 1 && d.brandName.size() <= 60
         && d.shippingFee is number && d.shippingFee >= 0 && d.shippingFee <= 1000000
@@ -361,6 +386,10 @@ service cloud.firestore {
         && d.combo2DiscountPct is number && d.combo2DiscountPct >= 0 && d.combo2DiscountPct <= 50
         && d.combo3DiscountPct is number && d.combo3DiscountPct >= 0 && d.combo3DiscountPct <= 50
         && d.returnDays is number && d.returnDays >= 0 && d.returnDays <= 365
+        && (!('defaultTheme' in d) || (d.defaultTheme is string && d.defaultTheme in ['y2k', 'editorial', 'social', 'vintage', 'varsity']))
+        && (!('allowCustomerThemeSwitch' in d) || d.allowCustomerThemeSwitch is bool)
+        && (!('codDepositThreshold' in d) || (d.codDepositThreshold is number && d.codDepositThreshold >= 0 && d.codDepositThreshold <= 50000000))
+        && (!('codDepositPct' in d) || (d.codDepositPct is number && d.codDepositPct >= 0 && d.codDepositPct <= 100))
         && d.enableVietQR is bool
         && d.enableCard is bool
         && d.enableCOD is bool
@@ -508,11 +537,185 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
+    function isValidHrEmployee(d) {
+      return d.keys().hasAll([
+          'emailHash', 'id', 'email', 'fullName', 'kpiRole', 'position', 'roleTitle',
+          'allowedSections', 'baseMonthlySalary', 'hourlyRate', 'mealAllowancePerDay',
+          'overtimeMultiplier', 'latePenaltyPerMinute', 'salesCommissionPct', 'gradeLevel',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'emailHash', 'id', 'uid', 'email', 'fullName', 'kpiRole', 'position', 'roleTitle',
+          'allowedSections', 'lastLinkedAt', 'baseMonthlySalary', 'hourlyRate',
+          'mealAllowancePerDay', 'overtimeMultiplier', 'latePenaltyPerMinute',
+          'salesCommissionPct', 'gradeLevel', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidPhoneHash(d.emailHash)
+        && isValidId(d.id)
+        && (!('uid' in d) || (d.uid is string && d.uid.size() <= 128))
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 160
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 80
+        && d.kpiRole in ['warehouse', 'cskh', 'manager']
+        && d.position in ['cashier', 'packer', 'support', 'manager']
+        && d.roleTitle in ['owner', 'manager', 'staff']
+        && d.allowedSections is list && d.allowedSections.size() <= 25
+          && (d.allowedSections.size() == 0 || d.allowedSections[0] is string)
+        && (!('lastLinkedAt' in d) || (d.lastLinkedAt is string && d.lastLinkedAt.size() <= 40))
+        && d.baseMonthlySalary is number && d.baseMonthlySalary >= 0 && d.baseMonthlySalary <= 100000000
+        && d.hourlyRate is number && d.hourlyRate >= 0 && d.hourlyRate <= 1000000
+        && d.mealAllowancePerDay is number && d.mealAllowancePerDay >= 0 && d.mealAllowancePerDay <= 500000
+        && d.overtimeMultiplier is number && d.overtimeMultiplier >= 1 && d.overtimeMultiplier <= 5
+        && d.latePenaltyPerMinute is number && d.latePenaltyPerMinute >= 0 && d.latePenaltyPerMinute <= 100000
+        && d.salesCommissionPct is number && d.salesCommissionPct >= 0 && d.salesCommissionPct <= 30
+        && d.gradeLevel is number && d.gradeLevel >= 1 && d.gradeLevel <= 5
+        && d.active is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAffiliate(d) {
+      return d.keys().hasAll([
+          'code', 'displayName', 'contactPhone', 'email', 'bankInfo',
+          'baseCommissionRatePct', 'commissionRatePct', 'tierName',
+          'clicks', 'orders', 'revenueTotal', 'commissionTotal', 'commissionPaid',
+          'active', 'hasPassword', 'recentOrders', 'orderLedger', 'notifications',
+          'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'code', 'displayName', 'contactPhone', 'email', 'bankInfo',
+          'baseCommissionRatePct', 'commissionRatePct', 'tierName',
+          'clicks', 'orders', 'pendingOrders', 'cancelledOrders',
+          'revenueTotal', 'commissionTotal', 'pendingCommissionTotal',
+          'holdingCommissionTotal', 'unlockedCommissionTotal', 'commissionPaid',
+          'active', 'hasPassword', 'recentOrders', 'orderLedger', 'notifications',
+          'affiliateCreatedAt', 'affiliateUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && d.code is string && d.code.size() >= 3 && d.code.size() <= 40 && d.code.matches('^[A-Z0-9_\\-]+$')
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 80
+        && d.contactPhone is string && d.contactPhone.size() <= 30
+        && d.email is string && d.email.size() <= 160
+        && d.bankInfo is string && d.bankInfo.size() <= 160
+        && d.baseCommissionRatePct is number && d.baseCommissionRatePct >= 0 && d.baseCommissionRatePct <= 35
+        && d.commissionRatePct is number && d.commissionRatePct >= 0 && d.commissionRatePct <= 35
+        && d.tierName is string && d.tierName.size() <= 40
+        && d.clicks is number && d.clicks >= 0 && d.clicks <= 100000000
+        && d.orders is number && d.orders >= 0 && d.orders <= 10000000
+        && (!('pendingOrders' in d) || (d.pendingOrders is number && d.pendingOrders >= 0 && d.pendingOrders <= 10000000))
+        && (!('cancelledOrders' in d) || (d.cancelledOrders is number && d.cancelledOrders >= 0 && d.cancelledOrders <= 10000000))
+        && d.revenueTotal is number && d.revenueTotal >= 0 && d.revenueTotal <= 100000000000
+        && d.commissionTotal is number && d.commissionTotal >= 0 && d.commissionTotal <= 50000000000
+        && (!('pendingCommissionTotal' in d) || (d.pendingCommissionTotal is number && d.pendingCommissionTotal >= 0 && d.pendingCommissionTotal <= 50000000000))
+        && (!('holdingCommissionTotal' in d) || (d.holdingCommissionTotal is number && d.holdingCommissionTotal >= 0 && d.holdingCommissionTotal <= 50000000000))
+        && (!('unlockedCommissionTotal' in d) || (d.unlockedCommissionTotal is number && d.unlockedCommissionTotal >= 0 && d.unlockedCommissionTotal <= 50000000000))
+        && d.commissionPaid is number && d.commissionPaid >= 0 && d.commissionPaid <= 50000000000
+        && d.active is bool
+        && d.hasPassword is bool
+        && d.recentOrders is list && d.recentOrders.size() <= 50 && (d.recentOrders.size() == 0 || d.recentOrders[0] is map)
+        && d.orderLedger is list && d.orderLedger.size() <= 250 && (d.orderLedger.size() == 0 || d.orderLedger[0] is map)
+        && d.notifications is list && d.notifications.size() <= 30 && (d.notifications.size() == 0 || d.notifications[0] is map)
+        && (!('affiliateCreatedAt' in d) || (d.affiliateCreatedAt is string && d.affiliateCreatedAt.size() <= 40))
+        && (!('affiliateUpdatedAt' in d) || (d.affiliateUpdatedAt is string && d.affiliateUpdatedAt.size() <= 40))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAffiliateCredential(d) {
+      return d.keys().hasAll(['code', 'passwordHash', 'updatedAt'])
+        && d.keys().hasOnly(['code', 'passwordHash', 'verifierHash', 'emailVerifierHash', 'sessionSecret', 'updatedAt'])
+        && d.code is string && d.code.size() >= 3 && d.code.size() <= 40 && d.code.matches('^[A-Z0-9_\\-]+$')
+        && d.passwordHash is string && d.passwordHash.size() <= 200
+        && (!('verifierHash' in d) || (d.verifierHash is string && d.verifierHash.size() <= 64))
+        && (!('emailVerifierHash' in d) || (d.emailVerifierHash is string && d.emailVerifierHash.size() <= 64))
+        && (!('sessionSecret' in d) || (d.sessionSecret is string && d.sessionSecret.size() <= 128))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAffiliatePayout(d) {
+      return d.keys().hasAll(['id', 'affiliateCode', 'displayName', 'amount', 'bankInfo', 'note', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'affiliateCode', 'displayName', 'amount', 'bankInfo', 'note', 'status', 'createdAtIso', 'processedAtIso', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.affiliateCode is string && d.affiliateCode.size() >= 3 && d.affiliateCode.size() <= 40
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 80
+        && d.amount is number && d.amount >= 1000 && d.amount <= 500000000
+        && d.bankInfo is string && d.bankInfo.size() <= 160
+        && d.note is string && d.note.size() <= 200
+        && d.status in ['pending', 'paid', 'rejected']
+        && (!('createdAtIso' in d) || (d.createdAtIso is string && d.createdAtIso.size() <= 40))
+        && (!('processedAtIso' in d) || (d.processedAtIso is string && d.processedAtIso.size() <= 40))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAffiliatePublicAuth(d) {
+      return d.keys().hasAll([
+          'verifierHash', 'code', 'displayName', 'baseCommissionRatePct', 'commissionRatePct',
+          'clicks', 'orders', 'revenueTotal', 'commissionTotal', 'commissionPaid', 'active', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'verifierHash', 'code', 'displayName', 'tierName', 'baseCommissionRatePct', 'commissionRatePct',
+          'clicks', 'orders', 'pendingOrders', 'cancelledOrders', 'revenueTotal', 'commissionTotal',
+          'pendingCommissionTotal', 'holdingCommissionTotal', 'unlockedCommissionTotal',
+          'commissionPaid', 'active', 'updatedAt'
+        ])
+        && isValidPhoneHash(d.verifierHash)
+        && d.code is string && d.code.size() >= 3 && d.code.size() <= 40 && d.code.matches('^[A-Z0-9_\\-]+$')
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 80
+        && (!('tierName' in d) || (d.tierName is string && d.tierName.size() <= 40))
+        && d.baseCommissionRatePct is number && d.baseCommissionRatePct >= 0 && d.baseCommissionRatePct <= 35
+        && d.commissionRatePct is number && d.commissionRatePct >= 0 && d.commissionRatePct <= 35
+        && d.clicks is number && d.clicks >= 0 && d.clicks <= 100000000
+        && d.orders is number && d.orders >= 0 && d.orders <= 10000000
+        && (!('pendingOrders' in d) || (d.pendingOrders is number && d.pendingOrders >= 0 && d.pendingOrders <= 10000000))
+        && (!('cancelledOrders' in d) || (d.cancelledOrders is number && d.cancelledOrders >= 0 && d.cancelledOrders <= 10000000))
+        && d.revenueTotal is number && d.revenueTotal >= 0 && d.revenueTotal <= 100000000000
+        && d.commissionTotal is number && d.commissionTotal >= 0 && d.commissionTotal <= 50000000000
+        && (!('pendingCommissionTotal' in d) || (d.pendingCommissionTotal is number && d.pendingCommissionTotal >= 0 && d.pendingCommissionTotal <= 50000000000))
+        && (!('holdingCommissionTotal' in d) || (d.holdingCommissionTotal is number && d.holdingCommissionTotal >= 0 && d.holdingCommissionTotal <= 50000000000))
+        && (!('unlockedCommissionTotal' in d) || (d.unlockedCommissionTotal is number && d.unlockedCommissionTotal >= 0 && d.unlockedCommissionTotal <= 50000000000))
+        && d.commissionPaid is number && d.commissionPaid >= 0 && d.commissionPaid <= 50000000000
+        && d.active is bool
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidHrWorkforceSection(d) {
+      return d.keys().hasAll(['sectionId', 'updatedAt'])
+        && d.keys().hasOnly(['sectionId', 'items', 'config', 'updatedAt'])
+        && d.sectionId in ['config', 'shifts', 'attendance', 'advances', 'roleKpis', 'quarterlyReviews', 'payslips', 'notices', 'leaveSwapRequests']
+        && (!('items' in d) || (d.items is list && d.items.size() <= 1000 && (d.items.size() == 0 || d.items[0] is map)))
+        && (!('config' in d) || (d.config is map && d.config.size() <= 20))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAdminPasscodeConfig(d) {
+      return d.keys().hasAll(['id', 'salt', 'hash', 'updatedByEmail', 'updatedAtMs', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'salt', 'hash', 'updatedByEmail', 'updatedAtMs', 'updatedAt'])
+        && d.id == 'passcode'
+        && d.salt is string && d.salt.size() >= 16 && d.salt.size() <= 64
+        && d.hash is string && d.hash.size() >= 64 && d.hash.size() <= 200
+        && d.updatedByEmail is string && d.updatedByEmail.size() >= 3 && d.updatedByEmail.size() <= 160
+        && d.updatedAtMs is number && d.updatedAtMs >= 0
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidKolMediaKit(d) {
+      return d.keys().hasAll(['id', 'title', 'mediaType', 'mediaUrl', 'captionTemplate', 'hashtags', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'title', 'mediaType', 'mediaUrl', 'productCode', 'captionTemplate', 'hashtags', 'updatedAtIso', 'updatedAt'])
+        && isValidId(d.id)
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 120
+        && d.mediaType in ['image', 'video', 'pack']
+        && d.mediaUrl is string && d.mediaUrl.size() <= 500
+        && (!('productCode' in d) || (d.productCode is string && d.productCode.size() <= 40))
+        && d.captionTemplate is string && d.captionTemplate.size() >= 1 && d.captionTemplate.size() <= 1200
+        && d.hashtags is string && d.hashtags.size() <= 240
+        && (!('updatedAtIso' in d) || (d.updatedAtIso is string && d.updatedAtIso.size() <= 40))
+        && d.updatedAt is timestamp;
+    }
+
     // ─── /products/{productId} ───
     match /products/{productId} {
       allow get: if isValidId(productId) && (existing().active == true || isAdmin());
       allow list: if resource.data.active == true || isAdmin();
-      allow create: if isValidId(productId) && isManagerOrOwner()
+      allow create: if isValidId(productId) && hasAdminSection('products')
         && isValidProduct(incoming())
         && incoming().id == productId
         && incoming().createdAt == request.time
@@ -523,21 +726,21 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isManagerOrOwner() && incoming().diff(existing()).affectedKeys().hasOnly([
+          (hasAdminSection('products') && incoming().diff(existing()).affectedKeys().hasOnly([
             'sku', 'name', 'category', 'price', 'costPrice', 'compareAtPrice', 'description',
             'material', 'fit', 'imageUrl', 'secondaryImageUrl', 'colors', 'sizes',
             'stock', 'variantStock', 'ratingAvg', 'ratingCount', 'featured', 'active', 'updatedAt'
           ])) ||
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'variantStock', 'updatedAt']))
         );
-      allow delete: if isValidId(productId) && isManagerOrOwner();
+      allow delete: if isValidId(productId) && hasAdminSection('products');
     }
 
     // ─── /vouchers/{voucherId} ───
     match /vouchers/{voucherId} {
       allow get: if isValidId(voucherId) && (existing().active == true || isAdmin());
       allow list: if resource.data.active == true || isAdmin();
-      allow create: if isValidId(voucherId) && isManagerOrOwner()
+      allow create: if isValidId(voucherId) && hasAdminSection('vouchers')
         && isValidVoucher(incoming())
         && incoming().id == voucherId
         && incoming().createdAt == request.time
@@ -548,14 +751,14 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isManagerOrOwner() && incoming().diff(existing()).affectedKeys().hasOnly([
+          (hasAdminSection('vouchers') && incoming().diff(existing()).affectedKeys().hasOnly([
             'code', 'title', 'description', 'discountType', 'discountValue',
             'minOrderAmount', 'maxDiscountAmount', 'usageLimit', 'usedCount',
             'active', 'expiresAt', 'updatedAt'
           ])) ||
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']))
         );
-      allow delete: if isValidId(voucherId) && isManagerOrOwner();
+      allow delete: if isValidId(voucherId) && hasAdminSection('vouchers');
     }
 
     // ─── /reviews/{reviewId} ───
@@ -578,11 +781,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isManagerOrOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['visible', 'updatedAt'])) ||
+          (hasAdminSection('reviews') && incoming().diff(existing()).affectedKeys().hasOnly(['visible', 'shopReply', 'shopRepliedAt', 'updatedAt'])) ||
           (isOwner(existing().userId) && incoming().visible == existing().visible
             && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'sizePurchased', 'imageUrl', 'updatedAt']))
         );
-      allow delete: if isValidId(reviewId) && (isManagerOrOwner() || (isVerified() && isOwner(existing().userId)));
+      allow delete: if isValidId(reviewId) && (hasAdminSection('reviews') || (isVerified() && isOwner(existing().userId)));
     }
 
     // ─── /users/{userId} ───
@@ -792,7 +995,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'email', 'roleTitle', 'updatedAt'
+          'displayName', 'email', 'roleTitle', 'allowedSections', 'updatedAt'
         ]);
       allow delete: if isValidId(adminUid) && isBootstrapAdmin();
     }
@@ -830,7 +1033,7 @@ service cloud.firestore {
 
     // ─── /auditLogs/{logId} ───
     match /auditLogs/{logId} {
-      allow get, list: if isManagerOrOwner();
+      allow get, list: if hasAdminSection('audit');
       allow create: if isValidId(logId) && isAdmin()
         && isValidAuditLog(incoming())
         && incoming().id == logId
@@ -859,7 +1062,7 @@ service cloud.firestore {
     // ─── /settings/shop (dedicated rule to minimize CEL expression count) ───
     match /settings/shop {
       allow get: if true;
-      allow create, update: if (isBootstrapAdmin() || isManagerOrOwner())
+      allow create, update: if (isBootstrapAdmin() || hasAdminSection('shop'))
         && isValidShopInfo(request.resource.data);
     }
 
@@ -872,19 +1075,19 @@ service cloud.firestore {
         && incoming().id == settingId
         && incoming().updatedAt == request.time
         && (
-          (settingId == 'store' && (isBootstrapAdmin() || isManagerOrOwner()) && isValidFlashSaleSettings(incoming())) ||
-          (settingId == 'quickReplies' && isAdmin() && isValidQuickReplySettings(incoming()))
+          (settingId == 'store' && (isBootstrapAdmin() || hasAdminSection('vouchers')) && isValidFlashSaleSettings(incoming())) ||
+          (settingId == 'quickReplies' && hasAdminSection('support') && isValidQuickReplySettings(incoming()))
         );
     }
 
-    // ─── /adminExpenses/{expenseId} (Manager/Owner only) ───
+    // ─── /adminExpenses/{expenseId} (Manager/Owner or granted analytics section) ───
     match /adminExpenses/{expenseId} {
-      allow get, list: if isManagerOrOwner();
-      allow create: if isValidId(expenseId) && isManagerOrOwner()
+      allow get, list: if hasAdminSection('analytics');
+      allow create: if isValidId(expenseId) && hasAdminSection('analytics')
         && isValidAdminExpense(incoming())
         && incoming().id == expenseId
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(expenseId) && isManagerOrOwner();
+      allow delete: if isValidId(expenseId) && hasAdminSection('analytics');
     }
 
     // ─── /orderInternalMeta/{orderId} (Admin-only internal notes & staff tracking) ───
@@ -911,6 +1114,165 @@ service cloud.firestore {
         && isValidCustomerInternalNote(incoming())
         && incoming().phoneKey == existing().phoneKey
         && incoming().updatedAt == request.time;
+    }
+
+    // ─── /hrEmployees/{emailHash} (Cloud-persisted HR accounts & permissions) ───
+    match /hrEmployees/{emailHash} {
+      allow get: if isValidPhoneHash(emailHash) && (
+        isManagerOrOwner() ||
+        (isVerified() && existing().email == request.auth.token.email.lower())
+      );
+      allow list: if isManagerOrOwner();
+      allow create: if isValidPhoneHash(emailHash) && isVerified()
+        && isValidHrEmployee(incoming())
+        && incoming().emailHash == emailHash
+        && incoming().email != 'phatla1456@gmail.com'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isBootstrapAdmin() ||
+          adminRole() == 'owner' ||
+          (
+            adminRole() == 'manager'
+            && incoming().roleTitle == 'staff'
+            && !incoming().allowedSections.hasAny(['audit', 'shop', 'extensions'])
+          )
+        );
+      allow update: if isValidPhoneHash(emailHash) && isVerified()
+        && isValidHrEmployee(incoming())
+        && incoming().emailHash == existing().emailHash
+        && incoming().email == existing().email
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrapAdmin() || adminRole() == 'owner') ||
+          (
+            adminRole() == 'manager'
+            && existing().roleTitle == 'staff'
+            && incoming().roleTitle == 'staff'
+            && !incoming().allowedSections.hasAny(['audit', 'shop', 'extensions'])
+          )
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'uid', 'fullName', 'kpiRole', 'position', 'roleTitle', 'allowedSections',
+          'lastLinkedAt', 'baseMonthlySalary', 'hourlyRate', 'mealAllowancePerDay',
+          'overtimeMultiplier', 'latePenaltyPerMinute', 'salesCommissionPct',
+          'gradeLevel', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidPhoneHash(emailHash) && isVerified() && (
+        isBootstrapAdmin() ||
+        adminRole() == 'owner' ||
+        (adminRole() == 'manager' && existing().roleTitle == 'staff')
+      );
+    }
+
+    // ─── /affiliates/{affiliateCode} (Cloud-persisted KOL / CTV accounts) ───
+    match /affiliates/{affiliateCode} {
+      allow get: if isValidId(affiliateCode) && (
+        hasAdminSection('kol') ||
+        (isVerified() && 'email' in request.auth.token && existing().email != '' && existing().email == request.auth.token.email.lower())
+      );
+      allow list: if hasAdminSection('kol');
+      allow create: if isValidId(affiliateCode) && isVerified()
+        && isValidAffiliate(incoming())
+        && incoming().code == affiliateCode
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasAdminSection('kol');
+      allow update: if isValidId(affiliateCode) && isVerified()
+        && isValidAffiliate(incoming())
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && hasAdminSection('kol')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'contactPhone', 'email', 'bankInfo',
+          'baseCommissionRatePct', 'commissionRatePct', 'tierName',
+          'clicks', 'orders', 'pendingOrders', 'cancelledOrders',
+          'revenueTotal', 'commissionTotal', 'pendingCommissionTotal',
+          'holdingCommissionTotal', 'unlockedCommissionTotal', 'commissionPaid',
+          'active', 'hasPassword', 'recentOrders', 'orderLedger', 'notifications',
+          'affiliateUpdatedAt', 'updatedAt'
+        ]);
+      allow delete: if isValidId(affiliateCode) && hasAdminSection('kol');
+    }
+
+    // ─── /affiliateCredentials/{affiliateCode} (Admin-only KOL password hashes & session secret) ───
+    match /affiliateCredentials/{affiliateCode} {
+      allow get, list: if hasAdminSection('kol');
+      allow create, update: if isValidId(affiliateCode) && isVerified()
+        && isValidAffiliateCredential(incoming())
+        && incoming().code == affiliateCode
+        && incoming().updatedAt == request.time
+        && hasAdminSection('kol');
+      allow delete: if isValidId(affiliateCode) && hasAdminSection('kol');
+    }
+
+    // ─── /affiliatePayouts/{payoutId} (Cloud-persisted KOL payout requests) ───
+    match /affiliatePayouts/{payoutId} {
+      allow get, list: if hasAdminSection('kol');
+      allow create: if isValidId(payoutId) && isVerified()
+        && isValidAffiliatePayout(incoming())
+        && incoming().id == payoutId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasAdminSection('kol');
+      allow update: if isValidId(payoutId) && isVerified()
+        && isValidAffiliatePayout(incoming())
+        && incoming().id == existing().id
+        && incoming().affiliateCode == existing().affiliateCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && hasAdminSection('kol')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'processedAtIso', 'note', 'bankInfo', 'displayName', 'updatedAt'
+        ]);
+      allow delete: if isValidId(payoutId) && hasAdminSection('kol');
+    }
+
+    // ─── /affiliatePublicAuth/{verifierHash} (Zero-PII exact-hash KOL auth recovery after rebuild) ───
+    match /affiliatePublicAuth/{verifierHash} {
+      allow get: if isValidPhoneHash(verifierHash);
+      allow create, update: if isValidPhoneHash(verifierHash) && isVerified()
+        && isValidAffiliatePublicAuth(incoming())
+        && incoming().verifierHash == verifierHash
+        && incoming().updatedAt == request.time
+        && hasAdminSection('kol');
+      allow delete: if isValidPhoneHash(verifierHash) && hasAdminSection('kol');
+    }
+
+    // ─── /hrWorkforceData/{sectionId} (Cloud-persisted HR shifts, attendance, KPIs, payslips, GPS/QR config) ───
+    match /hrWorkforceData/{sectionId} {
+      allow get, list: if isManagerOrOwner();
+      allow create, update: if isValidId(sectionId) && isVerified()
+        && isValidHrWorkforceSection(incoming())
+        && incoming().sectionId == sectionId
+        && incoming().updatedAt == request.time
+        && isManagerOrOwner();
+      allow delete: if isValidId(sectionId) && isManagerOrOwner();
+    }
+
+    // ─── /adminConfig/{configId} (Owner-only portal passcode backup) ───
+    match /adminConfig/{configId} {
+      allow get: if isValidId(configId) && isBootstrapAdmin();
+      allow create, update: if isValidId(configId) && isBootstrapAdmin()
+        && configId == 'passcode'
+        && isValidAdminPasscodeConfig(incoming())
+        && incoming().id == configId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(configId) && isBootstrapAdmin();
+    }
+
+    // ─── /kolMediaKit/{assetId} (Cloud-persisted KOL media assets & captions) ───
+    match /kolMediaKit/{assetId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(assetId) && isVerified()
+        && isValidKolMediaKit(incoming())
+        && incoming().id == assetId
+        && incoming().updatedAt == request.time
+        && hasAdminSection('kol');
+      allow delete: if isValidId(assetId) && hasAdminSection('kol');
     }
   }
 }

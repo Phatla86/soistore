@@ -89,14 +89,14 @@ export function VisualSearchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Tìm áo bằng hình ảnh AI"
       onClick={onClose}
     >
       <div
-        className="soi-modal-in max-h-[88dvh] w-full max-w-lg overflow-auto rounded-2xl border border-[#E3DDD2] bg-white p-5 shadow-2xl sm:p-6"
+        className="soi-modal-in max-h-[88dvh] w-full max-w-lg overflow-auto rounded-2xl border border-[#E3DDD2] !bg-white p-5 text-[#141413] shadow-2xl sm:p-6 dark:border-zinc-700 dark:!bg-zinc-900 dark:text-zinc-100"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between gap-3">

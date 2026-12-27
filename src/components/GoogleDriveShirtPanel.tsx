@@ -133,7 +133,7 @@ export function GoogleDriveShirtPanel({
                     {userEmail ? ` (${userEmail})` : ''}. Ảnh tải lên sẽ tự bật công khai và đổi thành link ảnh cố định trên web.
                   </>
                 ) : (
-                  'Kết nối Google Drive để tự động tạo thư mục "SỢI Studio - Ảnh Áo", lưu ảnh lên Drive và tự đổi thành link ảnh cố định mỗi khi tải ảnh.'
+                  'Kết nối Google Drive để tự động tạo thư mục "SỢI STORE - Ảnh Áo", lưu ảnh lên Drive và tự đổi thành link ảnh cố định mỗi khi tải ảnh.'
                 )}
               </p>
             </div>

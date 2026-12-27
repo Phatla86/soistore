@@ -3,10 +3,13 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Award,
+  Bell,
   Check,
+  Clock,
   Copy,
   CreditCard,
   DollarSign,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -18,16 +21,29 @@ import {
   QrCode,
   RefreshCw,
   Settings,
+  ShieldAlert,
   ShoppingBag,
   Sparkles,
+  TrendingUp,
   UserPlus,
   Wallet,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { formatVND } from '../utils/commerce';
-import { normalizeAffiliateCode, type AffiliatePayoutRequest, type AffiliateStat } from '../utils/features';
+import {
+  buildAffiliateSettlementCsv,
+  computeAffiliateMonthlyTier,
+  KOL_MILESTONE_BONUSES,
+  normalizeAffiliateCode,
+  type AffiliatePayoutRequest,
+  type AffiliateStat,
+  type KolLeaderboardItem,
+} from '../utils/features';
 import { PaymentQR } from './PaymentQR';
 import { ToastStack } from './ToastStack';
+import { canAccessAdminSection } from '../utils/commerce';
+import { syncAffiliatesCloudBridge } from '../lib/affiliateFirestore';
+import type { KolMediaKitAsset } from '../utils/upgradeFeatures';
 
 interface AffiliateDashboardProps {
   onNavigateStore: () => void;
@@ -39,6 +55,8 @@ interface AffiliateLookupResponse {
     earned: number;
     paid: number;
     pending: number;
+    holding?: number;
+    unlocked?: number;
     available: number;
   };
   payouts: AffiliatePayoutRequest[];
@@ -48,7 +66,31 @@ interface AffiliateLookupResponse {
 const TOKEN_STORAGE_KEY = 'soi_affiliate_token_v1';
 
 export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps) {
-  const { notify } = useApp();
+  const {
+    notify,
+    user,
+    isAdmin,
+    adminRoleTitle,
+    adminAllowedSections,
+    isBootstrapAdmin,
+    getAdminAuthHeaders,
+  } = useApp();
+
+  const syncCloudIfKolAdmin = useCallback(async () => {
+    if (
+      !user?.emailVerified ||
+      !isAdmin ||
+      !canAccessAdminSection(adminRoleTitle, isBootstrapAdmin, 'kol', adminAllowedSections)
+    ) {
+      return;
+    }
+    try {
+      const headers = await getAdminAuthHeaders();
+      await syncAffiliatesCloudBridge({ headers, canAccessKol: true });
+    } catch {
+      // non-fatal best-effort cloud backup
+    }
+  }, [user, isAdmin, adminRoleTitle, isBootstrapAdmin, adminAllowedSections, getAdminAuthHeaders]);
 
   const [token, setToken] = useState<string>(() => {
     try {
@@ -104,6 +146,8 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
   const [payoutBank, setPayoutBank] = useState('');
   const [payoutNote, setPayoutNote] = useState('');
   const [submittingPayout, setSubmittingPayout] = useState(false);
+  const [leaderboard, setLeaderboard] = useState<KolLeaderboardItem[]>([]);
+  const [mediaKit, setMediaKit] = useState<KolMediaKitAsset[]>([]);
 
   const persistSession = useCallback((nextToken: string, payload: AffiliateLookupResponse) => {
     setToken(nextToken);
@@ -153,6 +197,9 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
         };
         if (!resp.ok || !json.affiliate || !json.summary) {
           clearSession();
+          if (resp.status === 401) {
+            notify('Phiên CTV / KOL đã hết hạn. Vui lòng đăng nhập lại bằng mã KOL / Email & mật khẩu.', 'info');
+          }
           return;
         }
         persistSession(activeToken, {
@@ -234,7 +281,10 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
     }
   };
 
+  const [authError, setAuthError] = useState('');
+
   const handleDemoAccess = async () => {
+    setAuthError('');
     setLoggingIn(true);
     try {
       const resp = await fetch('/api/features/affiliates/demo', { method: 'POST' });
@@ -251,7 +301,9 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
       });
       notify(`Đang xem tài khoản mẫu ${json.affiliate.code}.`, 'info');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Lỗi mở tài khoản mẫu.', 'error');
+      const msg = err instanceof Error ? err.message : 'Lỗi mở tài khoản mẫu.';
+      setAuthError(msg);
+      notify(msg, 'error');
     } finally {
       setLoggingIn(false);
     }
@@ -304,6 +356,7 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
       setRegPassword('');
       setRegPasswordConfirm('');
       notify(`Đã tạo & kích hoạt tài khoản CTV / KOL ${cleanCode}!`, 'success');
+      void syncCloudIfKolAdmin();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi tạo tài khoản CTV / KOL.', 'error');
     } finally {
@@ -348,6 +401,7 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
       setEditPassword('');
       setShowProfileSettings(false);
       notify('Đã cập nhật hồ sơ CTV / KOL.', 'success');
+      void syncCloudIfKolAdmin();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi cập nhật hồ sơ.', 'error');
     } finally {
@@ -371,7 +425,10 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
     try {
       const resp = await fetch('/api/features/affiliates/payout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           code: data.affiliate.code,
           amount,
@@ -386,6 +443,7 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
       setPayoutNote('');
       setPayoutAmount('');
       notify('Đã gửi yêu cầu đối soát & rút hoa hồng thành công!', 'success');
+      void syncCloudIfKolAdmin();
       await refreshSession(token);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi gửi yêu cầu rút hoa hồng.', 'error');
@@ -394,10 +452,57 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
     }
   };
 
+  useEffect(() => {
+    if (!data) return;
+    let active = true;
+    fetch('/api/features/affiliates/leaderboard')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { leaderboard?: KolLeaderboardItem[] } | null) => {
+        if (active && json && Array.isArray(json.leaderboard)) {
+          setLeaderboard(json.leaderboard);
+        }
+      })
+      .catch(() => {});
+    fetch('/api/features/kol-media-kit')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { items?: KolMediaKitAsset[] } | null) => {
+        if (active && json && Array.isArray(json.items)) {
+          setMediaKit(json.items);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [data?.affiliate.code, data?.affiliate.updatedAt]);
+
+  const handleExportSettlementCsv = () => {
+    if (!data?.affiliate) return;
+    const csv = buildAffiliateSettlementCsv(data.affiliate);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sao-ke-kol-${data.affiliate.code}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    notify('Đã xuất file sao kê đối soát CSV.', 'success');
+  };
+
   const conversionRate =
     data?.affiliate && data.affiliate.clicks > 0
       ? Math.round((data.affiliate.orders / data.affiliate.clicks) * 1000) / 10
       : 0;
+  const activeTier = data?.affiliate
+    ? computeAffiliateMonthlyTier(
+        data.affiliate.revenueTotal || 0,
+        data.affiliate.baseCommissionRatePct ?? data.affiliate.commissionRatePct ?? 10,
+      )
+    : null;
+  const holdingAmount = data?.summary.holding ?? data?.affiliate.holdingCommissionTotal ?? 0;
+  const unlockedAmount = data?.summary.unlocked ?? data?.affiliate.unlockedCommissionTotal ?? data?.summary.earned ?? 0;
 
   return (
     <div className="min-h-screen bg-[#FAF8F4] text-[#141413]">
@@ -417,7 +522,8 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
             </button>
             <div className="min-w-0">
               <p className="truncate font-display text-sm font-extrabold tracking-tight text-[#141413] sm:text-base">
-                SỢI Studio · Cổng CTV / KOL
+                <span className="sm:hidden">SỢI · KOL</span>
+                <span className="hidden sm:inline">SỢI STORE · Cổng CTV / KOL</span>
               </p>
               <p className="hidden text-[11px] text-[#52525B] sm:block">
                 Không gian quản lý riêng cho Cộng tác viên &amp; Creator
@@ -597,6 +703,15 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                     </div>
                   </div>
 
+                  {authError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                    >
+                      {authError}
+                    </div>
+                  )}
+
                   <button
                     type="submit"
                     disabled={loggingIn}
@@ -609,15 +724,16 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E4E4E0] pt-4 text-xs">
                     <button
                       type="button"
-                      onClick={() => setAuthTab('register')}
+                      onClick={() => { setAuthError(''); setAuthTab('register'); }}
                       className="font-semibold text-[#1D4ED8] hover:underline"
                     >
                       Chưa có tài khoản? Tạo tài khoản CTV / KOL →
                     </button>
                     <button
                       type="button"
+                      disabled={loggingIn}
                       onClick={() => void handleDemoAccess()}
-                      className="font-medium text-[#52525B] hover:text-[#141413] hover:underline"
+                      className="font-medium text-[#52525B] hover:text-[#141413] hover:underline disabled:opacity-50"
                     >
                       Xem thử mẫu (KOL-LINHCHI)
                     </button>
@@ -841,8 +957,13 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                         {data.affiliate.active === false ? 'Tạm ngưng' : 'Đang hoạt động'}
                       </span>
                       <span className="rounded-md border border-[#E3DDD2] bg-[#FAF8F4] px-2 py-0.5 font-mono text-[11px] font-bold text-[#141413]">
-                        Hoa hồng {data.affiliate.commissionRatePct ?? 10}%
+                        Hoa hồng {activeTier?.effectiveRatePct ?? data.affiliate.commissionRatePct ?? 10}%
                       </span>
+                      {activeTier && (
+                        <span className="rounded-md bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-bold text-[#1D4ED8]">
+                          {activeTier.tierBadge}
+                        </span>
+                      )}
                     </div>
                     <h1 className="mt-1.5 font-display text-xl font-bold text-[#141413]">
                       {data.affiliate.displayName || data.affiliate.code}
@@ -852,14 +973,24 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setShowQr((s) => !s)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E3DDD2] bg-[#FAF8F4] px-3 text-xs font-semibold text-[#141413] hover:border-[#1D4ED8]"
-                  >
-                    <QrCode className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                    {showQr ? 'Ẩn mã QR' : 'Lấy QR Bio'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleExportSettlementCsv}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E3DDD2] bg-[#FAF8F4] px-3 text-xs font-semibold text-[#141413] hover:border-[#1D4ED8]"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                      Xuất sao kê CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowQr((s) => !s)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E3DDD2] bg-[#FAF8F4] px-3 text-xs font-semibold text-[#141413] hover:border-[#1D4ED8]"
+                    >
+                      <QrCode className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                      {showQr ? 'Ẩn mã QR' : 'Lấy QR Bio'}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-5 space-y-3 rounded-xl border border-[#E3DDD2] bg-[#FAF8F4] p-4">
@@ -911,7 +1042,7 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                     <div className="min-w-0 flex-1 space-y-1 text-xs">
                       <p className="font-bold text-[#141413]">Mã QR giới thiệu riêng của {data.affiliate.displayName}</p>
                       <p className="text-[#52525B]">
-                        Lưu ảnh QR này chèn vào story hoặc livestream. Khách quét mã sẽ mở thẳng SỢI Studio kèm tracking ?aff={data.affiliate.code}.
+                        Lưu ảnh QR này chèn vào story hoặc livestream. Khách quét mã sẽ mở thẳng SỢI STORE kèm tracking ?aff={data.affiliate.code}.
                       </p>
                     </div>
                   </div>
@@ -934,6 +1065,14 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                       <span className="font-mono font-bold">{formatVND(data.summary.earned)}</span>
                     </div>
                     <div className="flex justify-between">
+                      <span className="text-white/70">Đang giữ 7 ngày:</span>
+                      <span className="font-mono font-semibold text-amber-300">{formatVND(holdingAmount)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-white/70">Đã mở khóa rút:</span>
+                      <span className="font-mono font-semibold text-blue-300">{formatVND(unlockedAmount)}</span>
+                    </div>
+                    <div className="flex justify-between">
                       <span className="text-white/70">Đang chờ duyệt rút:</span>
                       <span className="font-mono font-semibold text-amber-300">{formatVND(data.summary.pending)}</span>
                     </div>
@@ -944,10 +1083,58 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                   </div>
                 </div>
                 <p className="mt-4 rounded-xl bg-white/10 px-3 py-2 text-[11px] text-white/80">
-                  Mức rút tối thiểu 50.000₫ · Đối soát chuyển khoản nhanh trong 24h làm việc.
+                  Mỗi đơn mở khóa sau 7 ngày giao thành công · Rút tối thiểu 50.000₫.
                 </p>
               </div>
             </section>
+
+            {/* Unlocked Commission Ready-to-Withdraw Alert */}
+            {data.summary.available >= 50000 && (
+              <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-3.5 text-xs text-emerald-950">
+                <div className="flex items-center gap-2.5">
+                  <Wallet className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                  <p>
+                    <strong>Bạn có {formatVND(data.summary.available)} hoa hồng đã mở khóa sẵn sàng rút!</strong>{' '}
+                    (Từ các đơn đã giao xong sau 7 ngày đối soát.)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayoutAmount(String(data.summary.available));
+                    notify(`Đã điền sẵn ${formatVND(data.summary.available)} vào ô rút hoa hồng.`, 'info');
+                  }}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-emerald-700 px-3 font-bold text-white hover:bg-emerald-800"
+                >
+                  Điền nhanh lệnh rút →
+                </button>
+              </section>
+            )}
+
+            {/* Monthly Tier Progress */}
+            {activeTier && (
+              <section className="rounded-2xl border border-[#E3DDD2] bg-white p-5 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <TrendingUp className="h-4 w-4 text-[#1D4ED8]" />
+                    <h2 className="font-display text-sm font-bold text-[#141413]">
+                      Bậc hoa hồng tháng hiện tại: {activeTier.tierBadge} · Thực nhận {activeTier.effectiveRatePct}%
+                    </h2>
+                  </div>
+                  <span className="text-xs text-[#52525B]">
+                    {activeTier.nextTierRevenue !== null
+                      ? `Cần thêm ${formatVND(activeTier.revenueToNextTier)} để lên bậc tiếp theo`
+                      : 'Đã đạt bậc hoa hồng cao nhất tháng'}
+                  </span>
+                </div>
+                <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-[#EFEFEA]">
+                  <div
+                    className="h-full rounded-full bg-[#1D4ED8] transition-all"
+                    style={{ width: `${activeTier.progressPct}%` }}
+                  />
+                </div>
+              </section>
+            )}
 
             {/* KPI Cards */}
             <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
@@ -1040,7 +1227,7 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EFEFEA]">
-                        {data.affiliate.recentOrders.map((item) => {
+                        {(data.affiliate.orderLedger || data.affiliate.recentOrders || []).map((item) => {
                           const outcome =
                             item.outcome ||
                             (item.status === 'cancelled' || item.paymentStatus === 'refunded'
@@ -1050,42 +1237,67 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                                 : item.status
                                   ? 'pending'
                                   : 'earned');
+                          const isSelf = Boolean(item.isSelfReferral || item.selfReferralBlocked);
                           return (
                             <tr key={`${item.orderCode}-${item.createdAt}`}>
-                              <td className="py-2.5 pr-3 font-mono font-bold text-[#141413]">{item.orderCode}</td>
+                              <td className="py-2.5 pr-3 font-mono font-bold text-[#141413]">
+                                <span>{item.orderCode}</span>
+                                {isSelf && (
+                                  <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold text-rose-700">
+                                    <ShieldAlert className="h-2.5 w-2.5" />
+                                    Tự đặt · 0₫
+                                  </span>
+                                )}
+                              </td>
                               <td className="py-2.5 px-3 text-[#52525B]">
                                 {new Date(item.createdAt).toLocaleString('vi-VN')}
                               </td>
                               <td className="py-2.5 px-3">
-                                <span
-                                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                                    outcome === 'earned'
-                                      ? 'bg-emerald-50 text-emerald-700'
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span
+                                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                      outcome === 'earned'
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : outcome === 'cancelled'
+                                          ? 'bg-rose-50 text-rose-700'
+                                          : 'bg-amber-50 text-amber-800'
+                                    }`}
+                                  >
+                                    {outcome === 'earned'
+                                      ? 'Thành công'
                                       : outcome === 'cancelled'
-                                        ? 'bg-rose-50 text-rose-700'
-                                        : 'bg-amber-50 text-amber-800'
-                                  }`}
-                                >
-                                  {outcome === 'earned'
-                                    ? 'Thành công'
-                                    : outcome === 'cancelled'
-                                      ? 'Hủy / Hoàn tiền'
-                                      : 'Chờ giao'}
-                                </span>
+                                        ? 'Hủy / Hoàn tiền'
+                                        : 'Chờ giao'}
+                                  </span>
+                                  {outcome === 'earned' && !isSelf && (
+                                    <span
+                                      className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        item.holdingStatus === 'holding'
+                                          ? 'bg-amber-50 text-amber-800'
+                                          : 'bg-blue-50 text-blue-700'
+                                      }`}
+                                    >
+                                      <Clock className="h-2.5 w-2.5" />
+                                      {item.holdingStatus === 'holding'
+                                        ? `Giữ ${item.holdingDaysRemaining ?? 7}d`
+                                        : 'Đã mở khóa'}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                                 {formatVND(item.orderTotal)}
                               </td>
                               <td
                                 className={`py-2.5 pl-3 text-right font-mono font-bold tabular-nums ${
-                                  outcome === 'earned'
-                                    ? 'text-emerald-700'
-                                    : outcome === 'cancelled'
-                                      ? 'text-rose-600 line-through'
+                                  isSelf || outcome === 'cancelled'
+                                    ? 'text-rose-600 line-through'
+                                    : outcome === 'earned'
+                                      ? 'text-emerald-700'
                                       : 'text-amber-700'
                                 }`}
                               >
-                                {outcome === 'cancelled'
+                                {isSelf || outcome === 'cancelled'
                                   ? '0₫'
                                   : outcome === 'pending'
                                     ? `~${formatVND(item.commission)}`
@@ -1175,6 +1387,196 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
                 )}
               </div>
             </section>
+
+            {/* Milestone Bonuses, Leaderboard & Notifications */}
+            <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <div className="space-y-4 rounded-2xl border border-[#E3DDD2] bg-white p-5 sm:p-6 lg:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 font-display text-base font-bold text-[#141413]">
+                    <Award className="h-4 w-4 text-[#1D4ED8]" />
+                    Thưởng mốc đơn &amp; Bảng xếp hạng KOL
+                  </h2>
+                  <span className="text-xs text-[#52525B]">Đơn đã giao thành công: {data.affiliate.orders}</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {KOL_MILESTONE_BONUSES.map((m) => {
+                    const reached = data.affiliate.orders >= m.targetOrders;
+                    return (
+                      <div
+                        key={m.targetOrders}
+                        className={`rounded-xl border p-3 text-xs ${
+                          reached
+                            ? 'border-emerald-200 bg-emerald-50/70'
+                            : 'border-[#E3DDD2] bg-[#FAF8F4]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono font-bold text-[#141413]">{m.badge}</span>
+                          {reached && <Check className="h-3.5 w-3.5 text-emerald-700" />}
+                        </div>
+                        <p className="mt-1 font-mono font-extrabold text-emerald-700">+{formatVND(m.bonusAmount)}</p>
+                        <p className="mt-0.5 text-[11px] text-[#52525B]">{m.title}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {leaderboard.length > 0 && (
+                  <div className="overflow-x-auto border-t border-[#E3DDD2] pt-3">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-[#E3DDD2] text-[#52525B]">
+                          <th className="py-2 pr-2">Hạng</th>
+                          <th className="py-2 px-2">KOL / CTV</th>
+                          <th className="py-2 px-2">Bậc</th>
+                          <th className="py-2 px-2 text-right">Đơn</th>
+                          <th className="py-2 pl-2 text-right">Doanh số</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFEFEA]">
+                        {leaderboard.slice(0, 5).map((row) => (
+                          <tr
+                            key={row.code}
+                            className={row.code === data.affiliate.code ? 'bg-[#EFF6FF]/60 font-semibold' : ''}
+                          >
+                            <td className="py-2 pr-2 font-mono font-bold">#{row.rank}</td>
+                            <td className="py-2 px-2">
+                              {row.displayName}{' '}
+                              <span className="font-mono text-[10px] text-[#52525B]">({row.code})</span>
+                            </td>
+                            <td className="py-2 px-2">{row.tierName}</td>
+                            <td className="py-2 px-2 text-right font-mono">{row.deliveredOrders}</td>
+                            <td className="py-2 pl-2 text-right font-mono font-bold">{formatVND(row.totalRevenue)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-[#E3DDD2] bg-white p-5 sm:p-6 lg:col-span-5">
+                <div className="flex items-center justify-between">
+                  <h2 className="flex items-center gap-2 font-display text-base font-bold text-[#141413]">
+                    <Bell className="h-4 w-4 text-[#1D4ED8]" />
+                    Thông báo tự động (Zalo / Email)
+                  </h2>
+                  <span className="font-mono text-xs text-[#52525B]">
+                    {(data.affiliate.notifications || []).length} tin
+                  </span>
+                </div>
+                {!data.affiliate.notifications || data.affiliate.notifications.length === 0 ? (
+                  <p className="mt-4 rounded-xl border border-dashed border-[#E3DDD2] bg-[#FAF8F4] p-5 text-center text-xs text-[#52525B]">
+                    Chưa có thông báo mới. Hệ thống sẽ tự động báo khi có đơn qua link hoặc khi chuyển khoản hoa hồng.
+                  </p>
+                ) : (
+                  <ul className="mt-4 max-h-72 space-y-2.5 overflow-y-auto pr-1 text-xs">
+                    {data.affiliate.notifications.map((n) => (
+                      <li key={n.id} className="rounded-xl border border-[#E3DDD2] bg-[#FAF8F4] p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-bold text-[#141413]">{n.title}</p>
+                          <span className="shrink-0 font-mono text-[10px] text-[#71717A]">
+                            {new Date(n.createdAt).toLocaleDateString('vi-VN')}
+                          </span>
+                        </div>
+                        <p className="mt-1 leading-relaxed text-[#52525B]">{n.body}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+
+            {/* Media Kit & Caption Templates Gallery */}
+            {mediaKit.length > 0 && (
+              <section className="rounded-2xl border border-[#E3DDD2] bg-white p-5 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="flex items-center gap-2 font-display text-base font-bold text-[#141413]">
+                      <Sparkles className="h-4 w-4 text-[#1D4ED8]" />
+                      Kho Media Kit &amp; Caption mẫu (tự động gắn link ?aff={data.affiliate.code})
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#52525B]">
+                      Tải ảnh/video gốc từ SỢI STORE và sao chép nhanh kịch bản đăng TikTok / Facebook / Reels kèm link giới thiệu của bạn.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  {mediaKit.map((asset) => {
+                    const fullCopy = `${asset.captionTemplate}\n\nĐặt hàng chính hãng tại đây: ${referralUrl}\n${asset.hashtags}`.trim();
+                    return (
+                      <article
+                        key={asset.id}
+                        className="flex flex-col justify-between rounded-2xl border border-[#E3DDD2] bg-[#FAF8F4] p-4 text-xs"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="rounded-md bg-[#EFF6FF] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#1D4ED8]">
+                              {asset.mediaType === 'video' ? 'Video / Reels' : asset.mediaType === 'pack' ? 'Pack tổng hợp' : 'Ảnh Lookbook'}
+                            </span>
+                            {asset.productCode && (
+                              <span className="font-mono text-[10px] font-semibold text-[#52525B]">
+                                {asset.productCode}
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="mt-2 font-display text-sm font-bold text-[#141413]">{asset.title}</h3>
+                          {asset.mediaUrl && asset.mediaType === 'image' && (
+                            <div className="mt-2.5 h-36 overflow-hidden rounded-xl border border-[#E3DDD2] bg-white">
+                              <img
+                                src={asset.mediaUrl}
+                                alt={asset.title}
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          )}
+                          <p className="mt-2.5 whitespace-pre-line leading-relaxed text-[#3F3F3C] line-clamp-4">
+                            {asset.captionTemplate}
+                          </p>
+                          {asset.hashtags && (
+                            <p className="mt-1.5 font-mono text-[10px] font-semibold text-[#1D4ED8]">
+                              {asset.hashtags}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#E3DDD2] pt-3">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(fullCopy);
+                                notify(`Đã sao chép Caption + Link ?aff=${data.affiliate.code}!`, 'success');
+                              } catch {
+                                notify('Không thể copy tự động, hãy thử lại.', 'error');
+                              }
+                            }}
+                            className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#141413] px-3 text-[11px] font-bold text-white hover:bg-[#1D4ED8]"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy Caption + Link
+                          </button>
+                          {asset.mediaUrl && (
+                            <a
+                              href={asset.mediaUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E3DDD2] bg-white px-2.5 text-[11px] font-semibold text-[#141413] hover:border-[#141413]"
+                            >
+                              <Download className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                              Tải media
+                            </a>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
           </>
         )}
       </main>

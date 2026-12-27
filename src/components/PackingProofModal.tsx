@@ -21,7 +21,7 @@ export function PackingProofModal({ order, open, onClose }: PackingProofModalPro
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [previewDataUrl, setPreviewDataUrl] = useState('');
-  const [packedBy, setPackedBy] = useState(() => user?.displayName || 'Kho SỢI Studio');
+  const [packedBy, setPackedBy] = useState(() => user?.displayName || 'Kho SỢI STORE');
   const [checkedIdx, setCheckedIdx] = useState<Record<number, boolean>>({});
   const [saving, setSaving] = useState(false);
 
@@ -41,7 +41,7 @@ export function PackingProofModal({ order, open, onClose }: PackingProofModalPro
       setCheckedIdx({});
       return;
     }
-    setPackedBy((prev) => prev || user?.displayName || 'Kho SỢI Studio');
+    setPackedBy((prev) => prev || user?.displayName || 'Kho SỢI STORE');
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -113,7 +113,7 @@ export function PackingProofModal({ order, open, onClose }: PackingProofModalPro
     setSaving(true);
     try {
       const uploaded = await uploadImageDataUrl(previewDataUrl);
-      await attachOrderPackingProof(order.id, uploaded.url, packedBy.trim() || 'Kho SỢI Studio');
+      await attachOrderPackingProof(order.id, uploaded.url, packedBy.trim() || 'Kho SỢI STORE');
       notify(`Đã lưu ảnh đóng gói xác thực cho đơn ${order.orderCode}.`, 'success');
       onClose();
     } catch (err) {

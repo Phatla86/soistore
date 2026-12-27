@@ -1,48 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
-  BookOpen,
-  Check,
-  CreditCard,
   Download,
   FileSpreadsheet,
   Film,
   Flame,
-  Gift,
   LayoutTemplate,
   Loader2,
   MessageSquare,
   Plus,
-  Printer,
   Receipt,
-  RefreshCw,
-  ScanBarcode,
   Send,
   Sparkles,
   Store,
   Trash2,
   Truck,
   Upload,
-  UserPlus,
-  Users,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { formatVND } from '../utils/commerce';
 import {
   DEFAULT_CMS_SETTINGS,
-  analyzeDeadStock,
-  buildPrintableOrderHtml,
   buildProductsCsv,
   computeCohortMetrics,
-  normalizeAffiliateCode,
   parseProductsCsv,
-  type PosReceiptRecord,
   type StoreCmsSettings,
   type StoreExtensionsPayload,
 } from '../utils/features';
-import type { Order, Product, SizeOption } from '../types';
+import type { SizeOption } from '../types';
+import { computeUnifiedSlowStock } from '../utils/slowStock';
 
-type ExtTab = 'cms' | 'affiliates' | 'preorders' | 'media_csv' | 'pos' | 'suppliers' | 'community' | 'gift_vat' | 'insights';
+type ExtTab = 'cms' | 'preorders' | 'media_csv' | 'suppliers' | 'community' | 'gift_vat' | 'insights';
 
 const EMPTY_EXT: StoreExtensionsPayload = {
   cms: DEFAULT_CMS_SETTINGS,
@@ -66,42 +54,24 @@ const EMPTY_EXT: StoreExtensionsPayload = {
 
 const EXT_TABS: Array<{ id: ExtTab; label: string; icon: typeof LayoutTemplate }> = [
   { id: 'cms', label: 'CMS Trang chủ', icon: LayoutTemplate },
-  { id: 'affiliates', label: 'KOL / CTV', icon: Users },
   { id: 'preorders', label: 'Pre-Order Drop', icon: Flame },
   { id: 'media_csv', label: 'Ảnh/Video & CSV', icon: Film },
-  { id: 'pos', label: 'POS & In A6/K80', icon: ScanBarcode },
   { id: 'suppliers', label: 'NCC, PO & Tồn chậm', icon: Truck },
-  { id: 'community', label: 'Q&A, Đánh giá & Blog', icon: MessageSquare },
-  { id: 'gift_vat', label: 'Gift Card & VAT', icon: Gift },
+  { id: 'community', label: 'Hỏi đáp Q&A', icon: MessageSquare },
+  { id: 'gift_vat', label: 'Hóa đơn VAT', icon: Receipt },
   { id: 'insights', label: 'Cohort, AI & KPI', icon: BarChart3 },
 ];
 
-function printViaHiddenIframe(html: string) {
-  const iframe = document.createElement('iframe');
-  iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
-  iframe.style.border = '0';
-  iframe.srcdoc = html;
-  document.body.appendChild(iframe);
-  iframe.onload = () => {
-    try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-    } catch {
-      // ignore print restrictions
-    } finally {
-      window.setTimeout(() => {
-        iframe.remove();
-      }, 1500);
-    }
-  };
-}
-
 export function AdminExtensionsPanel() {
-  const { adminProducts, adminOrders, reviews, shopInfo, saveProduct, getAdminAuthHeaders, notify } = useApp();
+  const {
+    adminProducts,
+    adminOrders,
+    shopInfo,
+    saveProduct,
+    getAdminAuthHeaders,
+    notify,
+  } = useApp();
+  const brandDisplayName = shopInfo.brandName?.trim() || 'SỢI STORE';
   const [tab, setTab] = useState<ExtTab>('cms');
   const [data, setData] = useState<StoreExtensionsPayload>(EMPTY_EXT);
   const [loading, setLoading] = useState(true);
@@ -122,15 +92,6 @@ export function AdminExtensionsPanel() {
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   const [importingCsv, setImportingCsv] = useState(false);
 
-  // POS & Printable A6/K80 state
-  const [skuQuery, setSkuQuery] = useState('');
-  const [posItems, setPosItems] = useState<PosReceiptRecord['items']>([]);
-  const [posDiscount, setPosDiscount] = useState('0');
-  const [posMethod, setPosMethod] = useState<'cash' | 'vietqr' | 'card'>('cash');
-  const [posPhone, setPosPhone] = useState('');
-  const [posSubmitting, setPosSubmitting] = useState(false);
-  const [printMode, setPrintMode] = useState<'a6' | 'k80'>('a6');
-
   // Suppliers & PO state
   const [supName, setSupName] = useState('');
   const [supPhone, setSupPhone] = useState('');
@@ -140,19 +101,8 @@ export function AdminExtensionsPanel() {
   const [poQty, setPoQty] = useState('50');
   const [poUnitCost, setPoUnitCost] = useState('120000');
 
-  // Community: Q&A, Review replies, Journal
+  // Community: Q&A
   const [qReplyDrafts, setQReplyDrafts] = useState<Record<string, string>>({});
-  const [rReplyDrafts, setRReplyDrafts] = useState<Record<string, string>>({});
-  const [artTitle, setArtTitle] = useState('');
-  const [artCategory, setArtCategory] = useState('Chất liệu');
-  const [artCover, setArtCover] = useState('');
-  const [artExcerpt, setArtExcerpt] = useState('');
-  const [artContent, setArtContent] = useState('');
-
-  // Gift cards
-  const [gcAmount, setGcAmount] = useState('500000');
-  const [gcRecipient, setGcRecipient] = useState('');
-  const [gcMessage, setGcMessage] = useState('');
 
   // Insights: AI report + Shift KPI
   const [aiQuestion, setAiQuestion] = useState('Phân tích hiệu quả bán hàng và đề xuất hành động tuần này');
@@ -165,19 +115,7 @@ export function AdminExtensionsPanel() {
   const [kpiRevenue, setKpiRevenue] = useState('0');
   const [kpiChats, setKpiChats] = useState('0');
 
-  // Affiliates & Pre-order management drafts
-  const [affRateDrafts, setAffRateDrafts] = useState<Record<string, string>>({});
-  const [newAffCode, setNewAffCode] = useState('');
-  const [newAffName, setNewAffName] = useState('');
-  const [newAffEmail, setNewAffEmail] = useState('');
-  const [newAffPhone, setNewAffPhone] = useState('');
-  const [newAffBank, setNewAffBank] = useState('');
-  const [newAffRate, setNewAffRate] = useState('10');
-  const [newAffPassword, setNewAffPassword] = useState('');
-  const [creatingAff, setCreatingAff] = useState(false);
-  const [confirmDeleteAffCode, setConfirmDeleteAffCode] = useState<string | null>(null);
-  const [deletingAffCode, setDeletingAffCode] = useState<string | null>(null);
-  const [syncingAff, setSyncingAff] = useState(false);
+  // Pre-order management drafts
   const [dropTitle, setDropTitle] = useState('');
   const [dropSubtitle, setDropSubtitle] = useState('');
   const [dropImageUrl, setDropImageUrl] = useState('');
@@ -199,8 +137,9 @@ export function AdminExtensionsPanel() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
+      const authHeaders = await getAdminAuthHeaders();
       const [extRes, cfgRes] = await Promise.all([
-        fetch('/api/features/admin'),
+        fetch('/api/features/admin', { headers: authHeaders }),
         fetch('/api/media/config'),
       ]);
       if (extRes.ok) {
@@ -217,7 +156,7 @@ export function AdminExtensionsPanel() {
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [getAdminAuthHeaders, notify]);
 
   useEffect(() => {
     void loadAll();
@@ -236,25 +175,20 @@ export function AdminExtensionsPanel() {
     setVideoUrl(entry?.videoUrl || '');
   }, [selectedProdId, data.productMedia]);
 
-  const deadStock = useMemo(() => analyzeDeadStock(adminProducts, adminOrders, 60), [adminProducts, adminOrders]);
+  const slowStockReport = useMemo(
+    () => computeUnifiedSlowStock(adminProducts, adminOrders, { windowDays: 60 }),
+    [adminProducts, adminOrders],
+  );
+  const deadStock = slowStockReport.slowItems;
   const cohort = useMemo(() => computeCohortMetrics(adminOrders), [adminOrders]);
-  const posMatchedProducts = useMemo(() => {
-    const q = skuQuery.trim().toLowerCase();
-    if (!q) return adminProducts.slice(0, 6);
-    return adminProducts
-      .filter((p) => p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [adminProducts, skuQuery]);
-
-  const posSubtotal = posItems.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
-  const posTotal = Math.max(0, posSubtotal - Math.max(0, Number(posDiscount) || 0));
 
   const handleSaveCms = async () => {
     setSavingCms(true);
     try {
+      const authHeaders = await getAdminAuthHeaders();
       const resp = await fetch('/api/features/cms', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(cmsDraft),
       });
       const json = (await resp.json().catch(() => ({}))) as { cms?: StoreCmsSettings; error?: string };
@@ -272,13 +206,14 @@ export function AdminExtensionsPanel() {
     if (!selectedProdId) return;
     setSavingMedia(true);
     try {
+      const authHeaders = await getAdminAuthHeaders();
       const gallery = galleryText
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
       const resp = await fetch(`/api/features/media/${encodeURIComponent(selectedProdId)}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           gallery,
           videoUrl: videoUrl.trim(),
@@ -302,7 +237,7 @@ export function AdminExtensionsPanel() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `soi-studio-products-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `soi-store-products-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify('Đã xuất danh sách sản phẩm ra CSV.', 'success');
@@ -335,8 +270,8 @@ export function AdminExtensionsPanel() {
           stock: r.stock || 10,
           sizes: (r.sizes && r.sizes.length > 0 ? r.sizes : ['S', 'M', 'L', 'XL']) as SizeOption[],
           colors: r.colors && r.colors.length > 0 ? r.colors : [{ name: 'Đen', hex: '#141413' }],
-          imageUrl: r.imageUrl || 'https://placehold.co/800x600/F3EFE7/141413?text=SOI+Studio',
-          description: r.description || 'Áo thun cotton chất lượng cao từ SỢI Studio.',
+          imageUrl: r.imageUrl || 'https://placehold.co/800x600/F3EFE7/141413?text=SOI+STORE',
+          description: r.description || `Áo thun cotton chất lượng cao từ ${brandDisplayName}.`,
           featured: false,
           active: true,
         });
@@ -349,109 +284,6 @@ export function AdminExtensionsPanel() {
       setImportingCsv(false);
       if (csvInputRef.current) csvInputRef.current.value = '';
     }
-  };
-
-  const addPosProduct = (p: Product) => {
-    setPosItems((prev) => {
-      const idx = prev.findIndex((x) => x.productId === p.id);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = { ...copy[idx], quantity: copy[idx].quantity + 1 };
-        return copy;
-      }
-      return [
-        ...prev,
-        {
-          productId: p.id,
-          name: p.name,
-          sku: p.sku,
-          color: p.colors[0]?.name || 'Đen',
-          size: (p.sizes[1] || p.sizes[0] || 'M') as SizeOption,
-          quantity: 1,
-          unitPrice: p.price,
-        },
-      ];
-    });
-  };
-
-  const handleCheckoutPos = async () => {
-    if (posItems.length === 0) return;
-    setPosSubmitting(true);
-    try {
-      const resp = await fetch('/api/features/pos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          items: posItems,
-          discount: Math.max(0, Number(posDiscount) || 0),
-          paymentMethod: posMethod,
-          customerPhone: posPhone.trim(),
-        }),
-      });
-      const json = (await resp.json().catch(() => ({}))) as { receipt?: PosReceiptRecord; error?: string };
-      if (!resp.ok || !json.receipt) throw new Error(json.error || 'Lỗi lập bill POS.');
-      notify(`Đã lập hóa đơn tại quầy ${json.receipt.receiptCode}!`, 'success');
-      setPosItems([]);
-      setPosDiscount('0');
-      setPosPhone('');
-      await loadAll();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Lỗi POS.', 'error');
-    } finally {
-      setPosSubmitting(false);
-    }
-  };
-
-  const handlePrintOrder = (order: Order) => {
-    const html = buildPrintableOrderHtml(
-      order,
-      shopInfo.brandName || 'SỢI Studio',
-      shopInfo.address || '',
-      shopInfo.hotline || '',
-      printMode,
-    );
-    printViaHiddenIframe(html);
-  };
-
-  const handlePrintPosReceipt = (rc: PosReceiptRecord) => {
-    const fakeOrder: Order = {
-      id: rc.id,
-      orderCode: rc.receiptCode,
-      userId: 'pos',
-      customerName: 'Khách tại quầy',
-      customerPhone: rc.customerPhone || '-',
-      customerEmail: '',
-      shippingAddress: 'Bán trực tiếp tại cửa hàng (POS)',
-      note: rc.note || '',
-      paymentMethod: rc.paymentMethod === 'vietqr' ? 'vietqr' : rc.paymentMethod === 'card' ? 'card' : 'cod',
-      paymentStatus: 'paid',
-      paymentRef: rc.receiptCode,
-      voucherCode: '',
-      trackingNote: 'Đã thanh toán tại quầy',
-      status: 'delivered',
-      items: rc.items.map((it) => ({
-        productId: it.productId,
-        name: it.name,
-        color: it.color,
-        size: it.size,
-        quantity: it.quantity,
-        price: it.unitPrice,
-        imageUrl: '',
-      })),
-      subtotal: rc.subtotal,
-      discount: rc.discount,
-      shippingFee: 0,
-      total: rc.total,
-      createdAt: rc.createdAt,
-    };
-    const html = buildPrintableOrderHtml(
-      fakeOrder,
-      shopInfo.brandName || 'SỢI Studio',
-      shopInfo.address || '',
-      shopInfo.hotline || '',
-      printMode,
-    );
-    printViaHiddenIframe(html);
   };
 
   const handleAskAiInsights = async () => {
@@ -490,7 +322,7 @@ export function AdminExtensionsPanel() {
         <div>
           <h2 className="font-display text-xl font-bold text-slate-900">Tính năng mở rộng &amp; Vận hành</h2>
           <p className="text-xs text-slate-500">
-            CMS trang chủ, Gallery/Video &amp; CSV, POS &amp; In A6/K80, NCC/PO, Q&amp;A/Blog, Gift Card/VAT, Cohort &amp; AI.
+            CMS trang chủ, Pre-Order Drop, Gallery/Video &amp; CSV, NCC/PO &amp; Tồn chậm, Hỏi đáp Q&amp;A, Hóa đơn VAT, Cohort &amp; AI.
           </p>
         </div>
         {mediaConfig.cloudinaryEnabled ? (
@@ -721,6 +553,10 @@ export function AdminExtensionsPanel() {
                 ))}
               </div>
 
+              <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2.5 text-xs text-slate-700">
+                <strong className="text-slate-900">Logo &amp; Giao diện mặc định:</strong> Cấu hình chọn theme mặc định và bật/tắt quyền khách tự đổi giao diện đã được gộp tập trung tại mục <strong className="text-[#1D4ED8]">Cài đặt shop → Logo &amp; Giao diện mặc định</strong>.
+              </div>
+
               <button
                 type="button"
                 disabled={savingCms}
@@ -822,192 +658,7 @@ export function AdminExtensionsPanel() {
             </div>
           )}
 
-          {/* 3. POS & Printable A6/K80 */}
-          {tab === 'pos' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 lg:col-span-7">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-                    <ScanBarcode className="h-4 w-4 text-[#1D4ED8]" />
-                    Bán hàng tại quầy (POS &amp; Quét SKU)
-                  </h3>
-                  <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-[11px] font-semibold">
-                    <button
-                      type="button"
-                      onClick={() => setPrintMode('a6')}
-                      className={`rounded px-2.5 py-1 ${printMode === 'a6' ? 'bg-[#141413] text-white' : 'text-slate-600'}`}
-                    >
-                      Khổ A6
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPrintMode('k80')}
-                      className={`rounded px-2.5 py-1 ${printMode === 'k80' ? 'bg-[#141413] text-white' : 'text-slate-600'}`}
-                    >
-                      Bill nhiệt K80
-                    </button>
-                  </div>
-                </div>
-                <input
-                  value={skuQuery}
-                  onChange={(e) => setSkuQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && posMatchedProducts.length > 0) {
-                      e.preventDefault();
-                      addPosProduct(posMatchedProducts[0]);
-                      setSkuQuery('');
-                    }
-                  }}
-                  placeholder="Quét mã vạch SKU hoặc nhập tên áo rồi nhấn Enter..."
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs"
-                />
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {posMatchedProducts.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => addPosProduct(p)}
-                      className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-left text-xs hover:border-[#1D4ED8]"
-                    >
-                      <p className="truncate font-bold text-slate-900">{p.name}</p>
-                      <p className="font-mono text-[11px] text-slate-500">{p.sku} · {formatVND(p.price)}</p>
-                    </button>
-                  ))}
-                </div>
 
-                {posItems.length > 0 && (
-                  <div className="space-y-2 border-t border-slate-200 pt-3">
-                    {posItems.map((it, idx) => (
-                      <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2.5 text-xs">
-                        <div className="min-w-0 flex-1">
-                          <p className="font-semibold text-slate-900">{it.name}</p>
-                          <p className="text-[11px] text-slate-500">{it.color} · {formatVND(it.unitPrice)}</p>
-                        </div>
-                        <select
-                          value={it.size}
-                          onChange={(e) =>
-                            setPosItems((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, size: e.target.value as SizeOption } : x)),
-                            )
-                          }
-                          className="h-8 rounded border border-slate-200 px-2 text-xs font-semibold"
-                        >
-                          {(['S', 'M', 'L', 'XL', 'XXL'] as SizeOption[]).map((s) => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
-                        </select>
-                        <input
-                          type="number"
-                          min={1}
-                          value={it.quantity}
-                          onChange={(e) =>
-                            setPosItems((prev) =>
-                              prev.map((x, i) =>
-                                i === idx ? { ...x, quantity: Math.max(1, Number(e.target.value) || 1) } : x,
-                              ),
-                            )
-                          }
-                          className="h-8 w-14 rounded border border-slate-200 text-center font-mono text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setPosItems((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-rose-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                    <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-3">
-                      <input
-                        type="number"
-                        min={0}
-                        value={posDiscount}
-                        onChange={(e) => setPosDiscount(e.target.value)}
-                        placeholder="Giảm giá (₫)"
-                        className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
-                      />
-                      <select
-                        value={posMethod}
-                        onChange={(e) => setPosMethod(e.target.value as 'cash' | 'vietqr' | 'card')}
-                        className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold"
-                      >
-                        <option value="cash">Tiền mặt</option>
-                        <option value="vietqr">VietQR</option>
-                        <option value="card">Quẹt thẻ</option>
-                      </select>
-                      <input
-                        value={posPhone}
-                        onChange={(e) => setPosPhone(e.target.value)}
-                        placeholder="SĐT khách (tùy chọn)"
-                        className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between pt-2">
-                      <span className="font-mono text-base font-extrabold text-[#141413]">
-                        Thu: {formatVND(posTotal)}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={posSubmitting}
-                        onClick={() => void handleCheckoutPos()}
-                        className="h-10 rounded-lg bg-[#1D4ED8] px-5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50"
-                      >
-                        {posSubmitting ? 'Đang lưu...' : 'Hoàn tất hóa đơn POS'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-4 lg:col-span-5">
-                <div className="rounded-xl border border-slate-200 bg-white p-5">
-                  <h3 className="font-display text-sm font-bold text-slate-900">Hóa đơn tại quầy gần đây ({data.posReceipts.length})</h3>
-                  <ul className="mt-3 max-h-56 divide-y divide-slate-100 overflow-y-auto text-xs">
-                    {data.posReceipts.slice(0, 12).map((rc) => (
-                      <li key={rc.id} className="flex items-center justify-between py-2">
-                        <div>
-                          <p className="font-mono font-bold text-slate-900">{rc.receiptCode}</p>
-                          <p className="text-[11px] text-slate-500">{rc.items.length} dòng · {rc.paymentMethod}</p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold tabular-nums">{formatVND(rc.total)}</span>
-                          <button
-                            type="button"
-                            onClick={() => handlePrintPosReceipt(rc)}
-                            className="inline-flex h-7 items-center gap-1 rounded border border-slate-300 px-2 text-[11px] font-semibold hover:border-slate-900"
-                          >
-                            <Printer className="h-3 w-3" /> In {printMode.toUpperCase()}
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-white p-5">
-                  <h3 className="font-display text-sm font-bold text-slate-900">In tem giao hàng Online ({printMode.toUpperCase()})</h3>
-                  <ul className="mt-3 max-h-56 divide-y divide-slate-100 overflow-y-auto text-xs">
-                    {adminOrders.slice(0, 10).map((ord) => (
-                      <li key={ord.id} className="flex items-center justify-between py-2">
-                        <div className="min-w-0 pr-2">
-                          <p className="truncate font-mono font-bold text-slate-900">{ord.orderCode}</p>
-                          <p className="truncate text-[11px] text-slate-500">{ord.customerName} · {formatVND(ord.total)}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handlePrintOrder(ord)}
-                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-slate-300 px-2 text-[11px] font-semibold hover:border-slate-900"
-                        >
-                          <Printer className="h-3 w-3" /> In
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* 4. Suppliers, PO & Dead Stock */}
           {tab === 'suppliers' && (
@@ -1024,17 +675,24 @@ export function AdminExtensionsPanel() {
                     type="button"
                     onClick={async () => {
                       if (!supName.trim()) return;
-                      const resp = await fetch('/api/features/suppliers', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ name: supName, phone: supPhone, specialty: supSpecialty }),
-                      });
-                      if (resp.ok) {
+                      try {
+                        const authHeaders = await getAdminAuthHeaders();
+                        const resp = await fetch('/api/features/suppliers', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json', ...authHeaders },
+                          body: JSON.stringify({ name: supName, phone: supPhone, specialty: supSpecialty }),
+                        });
+                        if (!resp.ok) {
+                          notify('Không thể thêm nhà cung cấp.', 'error');
+                          return;
+                        }
                         setSupName('');
                         setSupPhone('');
                         setSupSpecialty('');
                         notify('Đã thêm nhà cung cấp.', 'success');
                         await loadAll();
+                      } catch {
+                        notify('Lỗi kết nối khi thêm nhà cung cấp.', 'error');
                       }
                     }}
                     className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white"
@@ -1069,10 +727,11 @@ export function AdminExtensionsPanel() {
                     onClick={async () => {
                       if (!poItemName.trim()) return;
                       try {
+                        const authHeaders = await getAdminAuthHeaders();
                         const sup = data.suppliers.find((s) => s.id === poSupplierId);
                         const resp = await fetch('/api/features/purchase-orders', {
                           method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
+                          headers: { 'Content-Type': 'application/json', ...authHeaders },
                           body: JSON.stringify({
                             itemName: poItemName,
                             supplierId: poSupplierId,
@@ -1108,9 +767,10 @@ export function AdminExtensionsPanel() {
                             type="button"
                             onClick={async () => {
                               try {
+                                const authHeaders = await getAdminAuthHeaders();
                                 const resp = await fetch(`/api/features/purchase-orders/${po.id}`, {
                                   method: 'PATCH',
-                                  headers: { 'Content-Type': 'application/json' },
+                                  headers: { 'Content-Type': 'application/json', ...authHeaders },
                                   body: JSON.stringify({ status: 'received' }),
                                 });
                                 if (!resp.ok) {
@@ -1136,30 +796,37 @@ export function AdminExtensionsPanel() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <h3 className="font-display text-base font-bold text-slate-900">
-                  Cảnh báo tồn kho chậm (&gt;60 ngày) · {deadStock.length} sản phẩm
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-bold text-slate-900">
+                    Cảnh báo tồn kho chậm (&gt;60 ngày) · {deadStock.length} sản phẩm
+                  </h3>
+                  <span className="font-mono text-xs font-bold text-amber-800">
+                    Vốn đọng: {formatVND(slowStockReport.slowStockCapital)}
+                  </span>
+                </div>
                 {deadStock.length === 0 ? (
                   <p className="mt-2 text-xs text-emerald-700">Tốc độ luân chuyển kho tốt, chưa có mẫu tồn chậm.</p>
                 ) : (
                   <div className="mt-3 overflow-x-auto">
-                    <table className="w-full text-left text-xs">
+                    <table className="w-full min-w-[540px] text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500">
                           <th className="py-2 pr-3">Sản phẩm</th>
                           <th className="py-2 px-3">SKU</th>
                           <th className="py-2 px-3">Tồn kho</th>
                           <th className="py-2 px-3">Đã bán (60 ngày)</th>
+                          <th className="py-2 px-3">Vốn đọng</th>
                           <th className="py-2 pl-3">Gợi ý xử lý</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {deadStock.map((row) => (
-                          <tr key={row.product.id}>
-                            <td className="py-2 pr-3 font-semibold text-slate-900">{row.product.name}</td>
-                            <td className="py-2 px-3 font-mono">{row.product.sku}</td>
-                            <td className="py-2 px-3 font-mono">{row.totalStock}</td>
-                            <td className="py-2 px-3 font-mono">{row.unitsSoldRecent}</td>
+                          <tr key={row.productId}>
+                            <td className="py-2 pr-3 font-semibold text-slate-900">{row.name}</td>
+                            <td className="py-2 px-3 font-mono">{row.sku}</td>
+                            <td className="py-2 px-3 font-mono">{row.stock}</td>
+                            <td className="py-2 px-3 font-mono">{row.soldInWindow}</td>
+                            <td className="py-2 px-3 font-mono text-amber-900">{formatVND(row.capitalTied)}</td>
                             <td className="py-2 pl-3 text-amber-800 font-medium">{row.recommendedAction}</td>
                           </tr>
                         ))}
@@ -1171,281 +838,105 @@ export function AdminExtensionsPanel() {
             </div>
           )}
 
-          {/* 5. Community: Q&A, Review Replies & Journal */}
+          {/* 5. Community: Q&A only (Reviews & Blog are in dedicated sidebar tabs) */}
           {tab === 'community' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                  <h3 className="font-display text-base font-bold text-slate-900">
-                    Hỏi đáp sản phẩm (Q&amp;A) · {data.questions.length}
-                  </h3>
-                  {data.questions.length === 0 ? (
-                    <p className="text-xs text-slate-500">Chưa có câu hỏi nào từ khách hàng.</p>
-                  ) : (
-                    <ul className="space-y-3 text-xs">
-                      {data.questions.map((q) => (
-                        <li key={q.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <p className="font-semibold text-slate-900">{q.productName} · {q.authorName}</p>
-                              <p className="mt-0.5 text-slate-700">{q.question}</p>
-                            </div>
+            <div className="space-y-4">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-2.5 text-xs text-slate-700">
+                Quản lý <strong>Đánh giá sản phẩm</strong> và <strong>Tạp chí &amp; Bài viết</strong> đã được tách riêng ngoài thanh menu bên trái để tránh trùng lặp.
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  Hỏi đáp sản phẩm (Q&amp;A) · {data.questions.length}
+                </h3>
+                {data.questions.length === 0 ? (
+                  <p className="text-xs text-slate-500">Chưa có câu hỏi nào từ khách hàng.</p>
+                ) : (
+                  <ul className="space-y-3 text-xs">
+                    {data.questions.map((q) => (
+                      <li key={q.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-semibold text-slate-900">{q.productName} · {q.authorName}</p>
+                            <p className="mt-0.5 text-slate-700">{q.question}</p>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label="Xóa câu hỏi"
+                            onClick={async () => {
+                              try {
+                                const authHeaders = await getAdminAuthHeaders();
+                                const resp = await fetch(`/api/features/questions/${q.id}`, {
+                                  method: 'DELETE',
+                                  headers: authHeaders,
+                                });
+                                if (!resp.ok) {
+                                  notify('Không thể xóa câu hỏi.', 'error');
+                                  return;
+                                }
+                                await loadAll();
+                              } catch {
+                                notify('Lỗi kết nối khi xóa câu hỏi.', 'error');
+                              }
+                            }}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded border border-rose-200 bg-white text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        {q.answer ? (
+                          <p className="rounded bg-white px-2.5 py-1.5 text-emerald-800">
+                            <strong>Shop đã trả lời:</strong> {q.answer}
+                          </p>
+                        ) : (
+                          <div className="flex gap-2">
+                            <input
+                              value={qReplyDrafts[q.id] || ''}
+                              onChange={(e) => setQReplyDrafts((p) => ({ ...p, [q.id]: e.target.value }))}
+                              placeholder="Nhập câu trả lời..."
+                              className="h-9 flex-1 rounded border border-slate-200 bg-white px-2.5 text-xs"
+                            />
                             <button
                               type="button"
                               onClick={async () => {
+                                const answer = (qReplyDrafts[q.id] || '').trim();
+                                if (!answer) return;
                                 try {
-                                  const resp = await fetch(`/api/features/questions/${q.id}`, { method: 'DELETE' });
+                                  const authHeaders = await getAdminAuthHeaders();
+                                  const resp = await fetch(`/api/features/questions/${q.id}/reply`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json', ...authHeaders },
+                                    body: JSON.stringify({ answer, answeredBy: brandDisplayName }),
+                                  });
                                   if (!resp.ok) {
-                                    notify('Không thể xóa câu hỏi.', 'error');
+                                    notify('Không thể gửi câu trả lời.', 'error');
                                     return;
                                   }
+                                  notify('Đã trả lời câu hỏi.', 'success');
                                   await loadAll();
                                 } catch {
-                                  notify('Lỗi kết nối khi xóa câu hỏi.', 'error');
+                                  notify('Lỗi kết nối khi trả lời câu hỏi.', 'error');
                                 }
                               }}
-                              className="text-rose-600"
+                              className="inline-flex h-9 items-center gap-1 rounded bg-[#1D4ED8] px-3 text-xs font-semibold text-white"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Send className="h-3 w-3" /> Gửi
                             </button>
                           </div>
-                          {q.answer ? (
-                            <p className="rounded bg-white px-2.5 py-1.5 text-emerald-800">
-                              <strong>Shop đã trả lời:</strong> {q.answer}
-                            </p>
-                          ) : (
-                            <div className="flex gap-2">
-                              <input
-                                value={qReplyDrafts[q.id] || ''}
-                                onChange={(e) => setQReplyDrafts((p) => ({ ...p, [q.id]: e.target.value }))}
-                                placeholder="Nhập câu trả lời..."
-                                className="h-8 flex-1 rounded border border-slate-200 bg-white px-2.5 text-xs"
-                              />
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const answer = (qReplyDrafts[q.id] || '').trim();
-                                  if (!answer) return;
-                                  try {
-                                    const resp = await fetch(`/api/features/questions/${q.id}/reply`, {
-                                      method: 'POST',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify({ answer, answeredBy: 'SỢI Studio' }),
-                                    });
-                                    if (!resp.ok) {
-                                      notify('Không thể gửi câu trả lời.', 'error');
-                                      return;
-                                    }
-                                    notify('Đã trả lời câu hỏi.', 'success');
-                                    await loadAll();
-                                  } catch {
-                                    notify('Lỗi kết nối khi trả lời câu hỏi.', 'error');
-                                  }
-                                }}
-                                className="inline-flex h-8 items-center gap-1 rounded bg-[#1D4ED8] px-3 text-xs font-semibold text-white"
-                              >
-                                <Send className="h-3 w-3" /> Gửi
-                              </button>
-                            </div>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                  <h3 className="font-display text-base font-bold text-slate-900">Phản hồi đánh giá khách hàng</h3>
-                  <ul className="max-h-80 space-y-3 overflow-y-auto text-xs">
-                    {reviews.slice(0, 15).map((r) => {
-                      const existingReply = data.reviewMeta.repliesByReview[r.id];
-                      return (
-                        <li key={r.id} className="rounded-lg border border-slate-200 p-3 space-y-2">
-                          <p className="font-semibold text-slate-900">{r.userName} · {r.rating}★</p>
-                          <p className="text-slate-700">{r.comment}</p>
-                          {existingReply ? (
-                            <p className="rounded bg-slate-50 px-2.5 py-1.5 text-slate-600">
-                              <strong>Shop:</strong> {existingReply.text}
-                            </p>
-                          ) : (
-                            <div className="flex gap-2">
-                              <input
-                                value={rReplyDrafts[r.id] || ''}
-                                onChange={(e) => setRReplyDrafts((p) => ({ ...p, [r.id]: e.target.value }))}
-                                placeholder="Cảm ơn / phản hồi khách..."
-                                className="h-8 flex-1 rounded border border-slate-200 px-2.5 text-xs"
-                              />
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const text = (rReplyDrafts[r.id] || '').trim();
-                                  if (!text) return;
-                                  try {
-                                    const resp = await fetch(`/api/features/reviews/${encodeURIComponent(r.id)}/reply`, {
-                                      method: 'POST',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify({ text, repliedBy: 'SỢI Studio' }),
-                                    });
-                                    if (!resp.ok) {
-                                      notify('Không thể đăng phản hồi đánh giá.', 'error');
-                                      return;
-                                    }
-                                    notify('Đã đăng phản hồi đánh giá.', 'success');
-                                    await loadAll();
-                                  } catch {
-                                    notify('Lỗi kết nối khi phản hồi đánh giá.', 'error');
-                                  }
-                                }}
-                                className="h-8 rounded bg-[#141413] px-3 text-xs font-semibold text-white"
-                              >
-                                Trả lời
-                              </button>
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
+                        )}
+                      </li>
+                    ))}
                   </ul>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-                <h3 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-                  <BookOpen className="h-4 w-4 text-[#1D4ED8]" />
-                  Quản lý Tạp chí / Blog ({data.articles.length})
-                </h3>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <input value={artTitle} onChange={(e) => setArtTitle(e.target.value)} placeholder="Tiêu đề bài viết *" className="h-9 rounded-lg border border-slate-200 px-3 text-xs sm:col-span-2" />
-                  <input value={artCategory} onChange={(e) => setArtCategory(e.target.value)} placeholder="Chuyên mục" className="h-9 rounded-lg border border-slate-200 px-3 text-xs" />
-                  <input value={artCover} onChange={(e) => setArtCover(e.target.value)} placeholder="URL ảnh bìa (https://...)" className="h-9 rounded-lg border border-slate-200 px-3 text-xs" />
-                  <input value={artExcerpt} onChange={(e) => setArtExcerpt(e.target.value)} placeholder="Tóm tắt ngắn" className="h-9 rounded-lg border border-slate-200 px-3 text-xs sm:col-span-2" />
-                  <textarea rows={3} value={artContent} onChange={(e) => setArtContent(e.target.value)} placeholder="Nội dung bài viết *" className="rounded-lg border border-slate-200 p-3 text-xs sm:col-span-3" />
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!artTitle.trim() || !artContent.trim()) return;
-                    try {
-                      const resp = await fetch('/api/features/articles', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          title: artTitle,
-                          category: artCategory,
-                          coverImageUrl: artCover,
-                          excerpt: artExcerpt,
-                          content: artContent,
-                        }),
-                      });
-                      if (!resp.ok) {
-                        notify('Không thể đăng bài viết mới.', 'error');
-                        return;
-                      }
-                      setArtTitle('');
-                      setArtCover('');
-                      setArtExcerpt('');
-                      setArtContent('');
-                      notify('Đã đăng bài viết mới lên Tạp chí.', 'success');
-                      await loadAll();
-                    } catch {
-                      notify('Lỗi kết nối khi đăng bài viết.', 'error');
-                    }
-                  }}
-                  className="h-9 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white"
-                >
-                  Đăng bài viết
-                </button>
-                <ul className="divide-y divide-slate-100 text-xs">
-                  {data.articles.map((a) => (
-                    <li key={a.id} className="flex items-center justify-between py-2">
-                      <div>
-                        <p className="font-semibold text-slate-900">{a.title}</p>
-                        <p className="text-[11px] text-slate-500">{a.category} · {a.publishedAt}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const resp = await fetch(`/api/features/articles/${a.id}`, { method: 'DELETE' });
-                            if (!resp.ok) {
-                              notify('Không thể xóa bài viết.', 'error');
-                              return;
-                            }
-                            await loadAll();
-                          } catch {
-                            notify('Lỗi kết nối khi xóa bài viết.', 'error');
-                          }
-                        }}
-                        className="text-rose-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                )}
               </div>
             </div>
           )}
 
-          {/* 6. Gift Cards & VAT */}
+          {/* 6. VAT Invoices only (Gift Cards live in dedicated AdminGiftCardsTab) */}
           {tab === 'gift_vat' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                <h3 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-                  <CreditCard className="h-4 w-4 text-[#1D4ED8]" />
-                  Phát hành Thẻ quà tặng (E-Gift Card)
-                </h3>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input type="number" step={50000} min={50000} value={gcAmount} onChange={(e) => setGcAmount(e.target.value)} placeholder="Mệnh giá (₫)" className="h-9 rounded-lg border border-slate-200 px-3 text-xs" />
-                  <input value={gcRecipient} onChange={(e) => setGcRecipient(e.target.value)} placeholder="Tên người nhận" className="h-9 rounded-lg border border-slate-200 px-3 text-xs" />
-                  <input value={gcMessage} onChange={(e) => setGcMessage(e.target.value)} placeholder="Lời chúc kèm theo" className="h-9 rounded-lg border border-slate-200 px-3 text-xs sm:col-span-2" />
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const authHeaders = await getAdminAuthHeaders();
-                      const resp = await fetch('/api/features/gift-cards', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', ...authHeaders },
-                        body: JSON.stringify({
-                          amount: Number(gcAmount) || 500000,
-                          recipientName: gcRecipient || 'Khách hàng',
-                          message: gcMessage,
-                        }),
-                      });
-                      if (!resp.ok) {
-                        const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
-                        notify(errJson.error || 'Không thể phát hành thẻ quà tặng.', 'error');
-                        return;
-                      }
-                      setGcRecipient('');
-                      setGcMessage('');
-                      notify('Đã phát hành mã thẻ quà tặng mới.', 'success');
-                      await loadAll();
-                    } catch {
-                      notify('Lỗi kết nối khi phát hành thẻ quà tặng.', 'error');
-                    }
-                  }}
-                  className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white"
-                >
-                  Phát hành mã Gift Card
-                </button>
-                <ul className="divide-y divide-slate-100 text-xs">
-                  {data.giftCards.map((gc) => (
-                    <li key={gc.id} className="flex items-center justify-between py-2">
-                      <div>
-                        <p className="font-mono font-bold text-[#1D4ED8]">{gc.code}</p>
-                        <p className="text-[11px] text-slate-500">Tới: {gc.recipientName}</p>
-                      </div>
-                      <span className="font-mono font-bold">
-                        {formatVND(gc.balance)} / {formatVND(gc.initialAmount)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+            <div className="space-y-4">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-2.5 text-xs text-slate-700">
+                Phát hành &amp; tra cứu <strong>Thẻ quà tặng (E-Gift Card)</strong> được quản lý tập trung tại mục <strong>Thẻ quà tặng</strong> ngoài thanh menu bên trái.
               </div>
-
               <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
                 <h3 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
                   <Receipt className="h-4 w-4 text-[#1D4ED8]" />
@@ -1466,7 +957,11 @@ export function AdminExtensionsPanel() {
                             type="button"
                             onClick={async () => {
                               try {
-                                const resp = await fetch(`/api/features/vat-invoices/${v.id}`, { method: 'PATCH' });
+                                const authHeaders = await getAdminAuthHeaders();
+                                const resp = await fetch(`/api/features/vat-invoices/${v.id}`, {
+                                  method: 'PATCH',
+                                  headers: authHeaders,
+                                });
                                 if (!resp.ok) {
                                   notify('Không thể cập nhật trạng thái hóa đơn VAT.', 'error');
                                   return;
@@ -1572,9 +1067,10 @@ export function AdminExtensionsPanel() {
                       onClick={async () => {
                         if (!kpiStaff.trim()) return;
                         try {
+                          const authHeaders = await getAdminAuthHeaders();
                           const resp = await fetch('/api/features/shift-kpis', {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: { 'Content-Type': 'application/json', ...authHeaders },
                             body: JSON.stringify({
                               staffName: kpiStaff,
                               shift: kpiShift,
@@ -1624,463 +1120,6 @@ export function AdminExtensionsPanel() {
                     </ul>
                   )}
                 </div>
-              </div>
-            </div>
-          )}
-
-          {/* 8. Affiliates / KOL & Payouts */}
-          {tab === 'affiliates' && (
-            <div className="space-y-6">
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const cleanCode = normalizeAffiliateCode(newAffCode);
-                  if (cleanCode.length < 3) {
-                    notify('Mã CTV / KOL cần ít nhất 3 ký tự (chữ in hoa, số hoặc gạch ngang).', 'error');
-                    return;
-                  }
-                  if (newAffName.trim().length < 2) {
-                    notify('Vui lòng nhập tên hiển thị CTV / KOL.', 'error');
-                    return;
-                  }
-                  if (newAffPassword.length < 6) {
-                    notify('Mật khẩu tài khoản CTV / KOL cần tối thiểu 6 ký tự.', 'error');
-                    return;
-                  }
-                  setCreatingAff(true);
-                  try {
-                    const resp = await fetch('/api/features/affiliates/register', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        code: cleanCode,
-                        displayName: newAffName.trim(),
-                        email: newAffEmail.trim(),
-                        contactPhone: newAffPhone.trim(),
-                        bankInfo: newAffBank.trim(),
-                        commissionRatePct: Number(newAffRate) || 10,
-                        password: newAffPassword,
-                      }),
-                    });
-                    const json = (await resp.json().catch(() => ({}))) as { error?: string };
-                    if (!resp.ok) {
-                      throw new Error(json.error || 'Không thể tạo tài khoản CTV / KOL.');
-                    }
-                    notify(`Đã tạo tài khoản CTV / KOL ${cleanCode} (${newAffRate || 10}% HH).`, 'success');
-                    setNewAffCode('');
-                    setNewAffName('');
-                    setNewAffEmail('');
-                    setNewAffPhone('');
-                    setNewAffBank('');
-                    setNewAffRate('10');
-                    setNewAffPassword('');
-                    await loadAll();
-                  } catch (err) {
-                    notify(err instanceof Error ? err.message : 'Lỗi tạo tài khoản CTV / KOL.', 'error');
-                  } finally {
-                    setCreatingAff(false);
-                  }
-                }}
-                className="rounded-xl border border-slate-200 bg-white p-5 space-y-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-                      <UserPlus className="h-4 w-4 text-[#1D4ED8]" />
-                      Tạo tài khoản CTV / KOL mới
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Cấp mã giới thiệu, mức hoa hồng và mật khẩu đăng nhập riêng cho CTV / KOL tại <code className="font-mono text-[#1D4ED8]">/affiliate</code> hoặc <code className="font-mono text-[#1D4ED8]">/kol</code>.
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
-                  <div>
-                    <label className="block font-semibold text-slate-700">Mã CTV / KOL *</label>
-                    <input
-                      value={newAffCode}
-                      onChange={(e) => setNewAffCode(normalizeAffiliateCode(e.target.value))}
-                      placeholder="VD: KOL-HANNAH"
-                      required
-                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono font-bold uppercase"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700">Tên hiển thị / Kênh *</label>
-                    <input
-                      value={newAffName}
-                      onChange={(e) => setNewAffName(e.target.value)}
-                      placeholder="VD: Hannah Studio"
-                      required
-                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700">Email đăng nhập</label>
-                    <input
-                      type="email"
-                      value={newAffEmail}
-                      onChange={(e) => setNewAffEmail(e.target.value)}
-                      placeholder="kol@example.com"
-                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700">Mật khẩu khởi tạo *</label>
-                    <input
-                      type="password"
-                      value={newAffPassword}
-                      onChange={(e) => setNewAffPassword(e.target.value)}
-                      placeholder="Tối thiểu 6 ký tự"
-                      minLength={6}
-                      required
-                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700">SĐT / Zalo</label>
-                    <input
-                      value={newAffPhone}
-                      onChange={(e) => setNewAffPhone(e.target.value)}
-                      placeholder="09xx xxx xxx"
-                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700">Hoa hồng (%)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={35}
-                      value={newAffRate}
-                      onChange={(e) => setNewAffRate(e.target.value)}
-                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono font-bold"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block font-semibold text-slate-700">Ngân hàng nhận hoa hồng</label>
-                    <input
-                      value={newAffBank}
-                      onChange={(e) => setNewAffBank(e.target.value)}
-                      placeholder="Techcombank · 1903... · Tên chủ TK"
-                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3"
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={creatingAff}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50"
-                  >
-                    <UserPlus className="h-3.5 w-3.5" />
-                    {creatingAff ? 'Đang tạo...' : 'Tạo tài khoản CTV / KOL'}
-                  </button>
-                </div>
-              </form>
-
-              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-base font-bold text-slate-900">
-                      Danh sách Cộng tác viên / KOL ({Object.keys(data.affiliates).length})
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Tự động đếm theo <code className="font-mono">referralCode</code> trên từng đơn hàng. Đơn hủy/hoàn tiền = 0₫ hoa hồng; đơn chưa giao tính riêng mục tạm tính. Cổng KOL: <code className="font-mono text-[#1D4ED8]">/affiliate</code> hoặc <code className="font-mono text-[#1D4ED8]">/kol</code>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={syncingAff}
-                    onClick={async () => {
-                      setSyncingAff(true);
-                      try {
-                        const authHeaders = await getAdminAuthHeaders();
-                        const orderSnapshots = adminOrders.map((o) => ({
-                          orderCode: o.orderCode,
-                          referralCode: o.referralCode || '',
-                          orderTotal: o.total,
-                          status: o.status,
-                          paymentStatus: o.paymentStatus,
-                          createdAt: typeof o.createdAt === 'string' ? o.createdAt : undefined,
-                        }));
-                        const resp = await fetch('/api/features/affiliates/sync-orders', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json', ...authHeaders },
-                          body: JSON.stringify({ orders: orderSnapshots }),
-                        });
-                        const json = (await resp.json().catch(() => ({}))) as {
-                          error?: string;
-                          matchedOrdersCount?: number;
-                        };
-                        if (!resp.ok) throw new Error(json.error || 'Không thể đồng bộ đơn hàng KOL.');
-                        notify(
-                          `Đã đồng bộ lại ${json.matchedOrdersCount ?? 0} đơn có mã giới thiệu KOL/CTV.`,
-                          'success',
-                        );
-                        await loadAll();
-                      } catch (err) {
-                        notify(err instanceof Error ? err.message : 'Lỗi đồng bộ đơn hàng KOL.', 'error');
-                      } finally {
-                        setSyncingAff(false);
-                      }
-                    }}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${syncingAff ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    {syncingAff ? 'Đang đồng bộ...' : 'Đồng bộ từ đơn hàng'}
-                  </button>
-                </div>
-
-                {Object.keys(data.affiliates).length === 0 ? (
-                  <p className="text-xs text-slate-500">Chưa có KOL / Cộng tác viên nào đăng ký.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[760px] text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-500">
-                          <th className="py-2 pr-3">Mã / Tên KOL</th>
-                          <th className="py-2 px-3">Click / Đơn (TC · Chờ · Hủy)</th>
-                          <th className="py-2 px-3 text-right">Doanh số TC</th>
-                          <th className="py-2 px-3 text-right">HH thực nhận / Tạm tính</th>
-                          <th className="py-2 px-3">Mức % HH</th>
-                          <th className="py-2 pl-3 text-right">Trạng thái & Thao tác</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {Object.values(data.affiliates).map((af) => {
-                          const rateVal = affRateDrafts[af.code] ?? String(af.commissionRatePct ?? 10);
-                          const pendingPayoutCount = (data.payoutRequests || []).filter(
-                            (p) => p.affiliateCode.toUpperCase() === af.code.toUpperCase() && p.status === 'pending',
-                          ).length;
-                          const unpaidCommission = Math.max(0, (af.commissionTotal || 0) - (af.commissionPaid || 0));
-                          const isConfirmingDelete = confirmDeleteAffCode === af.code;
-                          return (
-                            <tr key={af.code}>
-                              <td className="py-2.5 pr-3">
-                                <p className="font-mono font-bold text-[#1D4ED8]">{af.code}</p>
-                                <p className="text-slate-700 font-medium">{af.displayName || af.code}</p>
-                                {af.bankInfo && <p className="text-[11px] text-slate-500">{af.bankInfo}</p>}
-                              </td>
-                              <td className="py-2.5 px-3 font-mono">
-                                <p>{af.clicks} click · <strong className="text-emerald-700">{af.orders} TC</strong></p>
-                                <p className="text-[11px] text-slate-500">
-                                  {af.pendingOrders ?? 0} chờ · <span className="text-rose-600">{af.cancelledOrders ?? 0} hủy</span>
-                                </p>
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums">
-                                {formatVND(af.revenueTotal || 0)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                                <p className="font-bold text-emerald-700">{formatVND(af.commissionTotal)}</p>
-                                <p className="text-[11px] text-amber-700">
-                                  Tạm tính: {formatVND(af.pendingCommissionTotal || 0)}
-                                </p>
-                                <p className="text-[11px] text-slate-500">Đã trả: {formatVND(af.commissionPaid || 0)}</p>
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <div className="flex items-center gap-1">
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    max={35}
-                                    value={rateVal}
-                                    onChange={(e) =>
-                                      setAffRateDrafts((prev) => ({ ...prev, [af.code]: e.target.value }))
-                                    }
-                                    className="h-8 w-16 rounded border border-slate-200 px-2 font-mono text-xs"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      const resp = await fetch(`/api/features/affiliates/${encodeURIComponent(af.code)}`, {
-                                        method: 'PATCH',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ commissionRatePct: Number(rateVal) || 10 }),
-                                      });
-                                      if (resp.ok) {
-                                        notify(`Đã cập nhật hoa hồng ${af.code} thành ${rateVal}%.`, 'success');
-                                        await loadAll();
-                                      }
-                                    }}
-                                    className="h-8 rounded border border-slate-300 px-2 text-[11px] font-semibold hover:border-slate-900"
-                                  >
-                                    Lưu %
-                                  </button>
-                                </div>
-                              </td>
-                              <td className="py-2.5 pl-3 text-right">
-                                {isConfirmingDelete ? (
-                                  <div className="flex flex-col items-end gap-1.5">
-                                    {(pendingPayoutCount > 0 || unpaidCommission > 0) && (
-                                      <p className="max-w-[220px] text-[10px] leading-snug text-rose-700">
-                                        {pendingPayoutCount > 0 ? `${pendingPayoutCount} yêu cầu rút chờ duyệt sẽ bị hủy. ` : ''}
-                                        {unpaidCommission > 0 ? `Chưa chi: ${formatVND(unpaidCommission)}.` : ''}
-                                      </p>
-                                    )}
-                                    <div className="inline-flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        disabled={deletingAffCode === af.code}
-                                        onClick={async () => {
-                                          setDeletingAffCode(af.code);
-                                          try {
-                                            const authHeaders = await getAdminAuthHeaders();
-                                            const resp = await fetch(
-                                              `/api/features/affiliates/${encodeURIComponent(af.code)}`,
-                                              { method: 'DELETE', headers: authHeaders },
-                                            );
-                                            const json = (await resp.json().catch(() => ({}))) as {
-                                              error?: string;
-                                              rejectedPendingPayouts?: number;
-                                            };
-                                            if (!resp.ok) {
-                                              throw new Error(json.error || 'Không thể xóa tài khoản CTV / KOL.');
-                                            }
-                                            const extra =
-                                              json.rejectedPendingPayouts && json.rejectedPendingPayouts > 0
-                                                ? ` (${json.rejectedPendingPayouts} yêu cầu rút chờ duyệt đã hủy).`
-                                                : '.';
-                                            notify(`Đã xóa vĩnh viễn tài khoản CTV / KOL ${af.code}${extra}`, 'success');
-                                            setConfirmDeleteAffCode(null);
-                                            await loadAll();
-                                          } catch (err) {
-                                            notify(
-                                              err instanceof Error ? err.message : 'Lỗi xóa tài khoản CTV / KOL.',
-                                              'error',
-                                            );
-                                          } finally {
-                                            setDeletingAffCode(null);
-                                          }
-                                        }}
-                                        className="inline-flex h-7 items-center rounded-md bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
-                                      >
-                                        {deletingAffCode === af.code ? 'Đang xóa...' : 'Xác nhận xóa'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={deletingAffCode === af.code}
-                                        onClick={() => setConfirmDeleteAffCode(null)}
-                                        className="inline-flex h-7 items-center rounded-md border border-slate-200 px-2 text-[11px] text-slate-600 hover:bg-slate-50"
-                                      >
-                                        Hủy
-                                      </button>
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <div className="inline-flex items-center justify-end gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        const nextActive = af.active === false;
-                                        const resp = await fetch(`/api/features/affiliates/${encodeURIComponent(af.code)}`, {
-                                          method: 'PATCH',
-                                          headers: { 'Content-Type': 'application/json' },
-                                          body: JSON.stringify({ active: nextActive }),
-                                        });
-                                        if (resp.ok) {
-                                          notify(`Đã ${nextActive ? 'kích hoạt' : 'tạm ngưng'} mã ${af.code}.`, 'info');
-                                          await loadAll();
-                                        }
-                                      }}
-                                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
-                                        af.active === false
-                                          ? 'border-rose-200 bg-rose-50 text-rose-700'
-                                          : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                      }`}
-                                    >
-                                      {af.active === false ? 'Đang khóa' : 'Hoạt động'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aria-label={`Xóa tài khoản CTV ${af.code}`}
-                                      onClick={() => setConfirmDeleteAffCode(af.code)}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                      Xóa
-                                    </button>
-                                  </div>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                <h3 className="font-display text-base font-bold text-slate-900">
-                  Yêu cầu rút hoa hồng ({(data.payoutRequests || []).length})
-                </h3>
-                {(data.payoutRequests || []).length === 0 ? (
-                  <p className="text-xs text-slate-500">Chưa có yêu cầu rút hoa hồng nào.</p>
-                ) : (
-                  <ul className="divide-y divide-slate-100 text-xs">
-                    {(data.payoutRequests || []).map((p) => (
-                      <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                        <div>
-                          <p className="font-semibold text-slate-900">
-                            <span className="font-mono text-[#1D4ED8]">{p.affiliateCode}</span> · {p.displayName} ·{' '}
-                            <span className="font-mono font-bold text-emerald-700">{formatVND(p.amount)}</span>
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            NH: {p.bankInfo} {p.note ? `· Ghi chú: ${p.note}` : ''}
-                          </p>
-                        </div>
-                        {p.status === 'pending' ? (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const resp = await fetch(`/api/features/affiliates/payouts/${p.id}`, {
-                                  method: 'PATCH',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ status: 'paid' }),
-                                });
-                                if (resp.ok) {
-                                  notify(`Đã duyệt chi ${formatVND(p.amount)} cho ${p.affiliateCode}.`, 'success');
-                                  await loadAll();
-                                }
-                              }}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                            >
-                              <Check className="h-3.5 w-3.5" /> Đã chuyển khoản
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const resp = await fetch(`/api/features/affiliates/payouts/${p.id}`, {
-                                  method: 'PATCH',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ status: 'rejected' }),
-                                });
-                                if (resp.ok) {
-                                  notify('Đã từ chối yêu cầu rút hoa hồng.', 'info');
-                                  await loadAll();
-                                }
-                              }}
-                              className="h-8 rounded-lg border border-rose-200 bg-rose-50 px-3 text-[11px] font-semibold text-rose-700"
-                            >
-                              Từ chối
-                            </button>
-                          </div>
-                        ) : (
-                          <span
-                            className={`rounded px-2.5 py-1 text-[11px] font-bold ${
-                              p.status === 'paid' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                            }`}
-                          >
-                            {p.status === 'paid' ? 'Đã chuyển khoản' : 'Đã từ chối'}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </div>
             </div>
           )}
@@ -2147,9 +1186,10 @@ export function AdminExtensionsPanel() {
                       }
                       setSavingDrop(true);
                       try {
+                        const authHeaders = await getAdminAuthHeaders();
                         const resp = await fetch('/api/features/drops', {
                           method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
+                          headers: { 'Content-Type': 'application/json', ...authHeaders },
                           body: JSON.stringify({
                             title: dropTitle.trim(),
                             subtitle: dropSubtitle.trim(),
@@ -2211,9 +1251,10 @@ export function AdminExtensionsPanel() {
                               <button
                                 type="button"
                                 onClick={async () => {
+                                  const authHeaders = await getAdminAuthHeaders();
                                   const resp = await fetch(`/api/features/drops/${dr.id}`, {
                                     method: 'PATCH',
-                                    headers: { 'Content-Type': 'application/json' },
+                                    headers: { 'Content-Type': 'application/json', ...authHeaders },
                                     body: JSON.stringify({ active: !dr.active }),
                                   });
                                   if (resp.ok) await loadAll();
@@ -2229,7 +1270,11 @@ export function AdminExtensionsPanel() {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  const resp = await fetch(`/api/features/drops/${dr.id}`, { method: 'DELETE' });
+                                  const authHeaders = await getAdminAuthHeaders();
+                                  const resp = await fetch(`/api/features/drops/${dr.id}`, {
+                                    method: 'DELETE',
+                                    headers: authHeaders,
+                                  });
                                   if (resp.ok) {
                                     notify('Đã xóa đợt Pre-Order Drop.', 'info');
                                     await loadAll();
@@ -2289,9 +1334,10 @@ export function AdminExtensionsPanel() {
                             <button
                               type="button"
                               onClick={async () => {
+                                const authHeaders = await getAdminAuthHeaders();
                                 const resp = await fetch(`/api/features/pre-orders/${resv.id}`, {
                                   method: 'PATCH',
-                                  headers: { 'Content-Type': 'application/json' },
+                                  headers: { 'Content-Type': 'application/json', ...authHeaders },
                                   body: JSON.stringify({ status: 'deposit_paid' }),
                                 });
                                 if (resp.ok) await loadAll();
@@ -2306,9 +1352,10 @@ export function AdminExtensionsPanel() {
                               <button
                                 type="button"
                                 onClick={async () => {
+                                  const authHeaders = await getAdminAuthHeaders();
                                   const resp = await fetch(`/api/features/pre-orders/${resv.id}`, {
                                     method: 'PATCH',
-                                    headers: { 'Content-Type': 'application/json' },
+                                    headers: { 'Content-Type': 'application/json', ...authHeaders },
                                     body: JSON.stringify({ status: 'fulfilled' }),
                                   });
                                   if (resp.ok) await loadAll();
@@ -2320,9 +1367,10 @@ export function AdminExtensionsPanel() {
                               <button
                                 type="button"
                                 onClick={async () => {
+                                  const authHeaders = await getAdminAuthHeaders();
                                   const resp = await fetch(`/api/features/pre-orders/${resv.id}`, {
                                     method: 'PATCH',
-                                    headers: { 'Content-Type': 'application/json' },
+                                    headers: { 'Content-Type': 'application/json', ...authHeaders },
                                     body: JSON.stringify({ status: 'cancelled' }),
                                   });
                                   if (resp.ok) await loadAll();

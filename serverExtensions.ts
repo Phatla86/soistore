@@ -8,14 +8,22 @@ import {
   DEFAULT_CMS_SETTINGS,
   DEFAULT_JOURNAL_ARTICLES,
   DEFAULT_PREORDER_DROPS,
+  KOL_VERIFIER_ITERATIONS,
   LOYALTY_REWARD_OPTIONS,
+  buildKolCodeVerifierSalt,
+  buildKolEmailVerifierSalt,
+  buildKolLeaderboard,
   computeAffiliateAvailableCommission,
   computePreOrderDeposit,
   generateGiftCardCode,
   getPreOrderSizeRemaining,
+  isSelfReferralOrder,
+  mergeAffiliatePayoutsForCloudSync,
+  mergeAffiliateRecordsForCloudSync,
   normalizeAffiliateCode,
   recomputeAffiliateStatFromOrders,
   type AdminChecklistItem,
+  type AffiliateNotification,
   type AffiliateOrderSnapshot,
   type AffiliatePayoutRequest,
   type AffiliateStat,
@@ -34,8 +42,99 @@ import {
   type SupplierRecord,
   type VatInvoiceRequest,
 } from './src/utils/features';
+import { sanitizeKolMediaKitAsset, type KolMediaKitAsset } from './src/utils/upgradeFeatures';
 import { MEMBERSHIP_TIER_PERKS, isBirthdayWindow, normalizePhoneForLookup } from './src/utils/commerce';
+import {
+  sanitizeGroupCode,
+  type GroupOrderParticipantItem,
+  type GroupOrderRoom,
+  type GroupOrderStatus,
+} from './src/utils/operationsPro';
+import type { GenZThemeId } from './src/utils/genzThemes';
 import type { LoyaltyTier, SizeOption, Voucher } from './src/types';
+
+function createDemoAffiliate(): AffiliateStat {
+  const now = Date.now();
+  const twelveDaysAgo = new Date(now - 12 * 86400 * 1000).toISOString();
+  const tenDaysAgo = new Date(now - 10 * 86400 * 1000).toISOString();
+  const eightDaysAgo = new Date(now - 8 * 86400 * 1000).toISOString();
+  const twoDaysAgo = new Date(now - 2 * 86400 * 1000).toISOString();
+  const oneHourAgo = new Date(now - 3600 * 1000).toISOString();
+  const base: AffiliateStat = {
+    code: 'KOL-LINHCHI',
+    displayName: 'Linh Chi Minimal',
+    contactPhone: '0909888881',
+    email: 'linhchi.kol@soistudio.vn',
+    bankInfo: 'Vietcombank · ****6868',
+    baseCommissionRatePct: 10,
+    commissionRatePct: 10,
+    clicks: 128,
+    orders: 3,
+    revenueTotal: 1970000,
+    commissionTotal: 197000,
+    commissionPaid: 40000,
+    active: true,
+    notifications: [
+      {
+        id: 'kol-notif-demo-1',
+        title: 'Đơn hàng mới #SOI-LK9205',
+        body: 'Đơn 490.000₫ đã ghi nhận qua link KOL-LINHCHI (đang giao).',
+        type: 'order',
+        createdAt: oneHourAgo,
+      },
+      {
+        id: 'kol-notif-demo-2',
+        title: 'Hoa hồng đơn #SOI-LK9184 đã mở khóa',
+        body: 'Đơn 390.000₫ đã qua 7 ngày kiểm tra đổi/trả và sẵn sàng rút.',
+        type: 'payout',
+        createdAt: twoDaysAgo,
+      },
+    ],
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: oneHourAgo,
+  };
+  return recomputeAffiliateStatFromOrders(
+    base,
+    [
+      {
+        orderCode: 'SOI-LK9162',
+        referralCode: 'KOL-LINHCHI',
+        orderTotal: 890000,
+        status: 'delivered',
+        paymentStatus: 'paid',
+        deliveredAt: twelveDaysAgo,
+        createdAt: twelveDaysAgo,
+      },
+      {
+        orderCode: 'SOI-LK9184',
+        referralCode: 'KOL-LINHCHI',
+        orderTotal: 390000,
+        status: 'delivered',
+        paymentStatus: 'paid',
+        deliveredAt: eightDaysAgo,
+        createdAt: tenDaysAgo,
+      },
+      {
+        orderCode: 'SOI-LK9201',
+        referralCode: 'KOL-LINHCHI',
+        orderTotal: 690000,
+        status: 'delivered',
+        paymentStatus: 'paid',
+        deliveredAt: twoDaysAgo,
+        createdAt: twoDaysAgo,
+      },
+      {
+        orderCode: 'SOI-LK9205',
+        referralCode: 'KOL-LINHCHI',
+        orderTotal: 490000,
+        status: 'shipping',
+        paymentStatus: 'unpaid',
+        createdAt: oneHourAgo,
+      },
+    ],
+    oneHourAgo,
+  );
+}
 
 function defaultExtensions(): StoreExtensionsPayload {
   return {
@@ -50,25 +149,7 @@ function defaultExtensions(): StoreExtensionsPayload {
     vatInvoices: [],
     redemptions: [],
     affiliates: {
-      'KOL-LINHCHI': {
-        code: 'KOL-LINHCHI',
-        displayName: 'Linh Chi Minimal',
-        contactPhone: '0909***881',
-        bankInfo: 'Vietcombank · ****6868',
-        commissionRatePct: 10,
-        clicks: 128,
-        orders: 14,
-        revenueTotal: 5460000,
-        commissionTotal: 546000,
-        commissionPaid: 250000,
-        active: true,
-        recentOrders: [
-          { orderCode: 'SOI-LK9201', orderTotal: 690000, commission: 69000, createdAt: '2026-12-22T10:15:00.000Z' },
-          { orderCode: 'SOI-LK9184', orderTotal: 390000, commission: 39000, createdAt: '2026-12-21T16:40:00.000Z' },
-        ],
-        createdAt: '2026-12-01T00:00:00.000Z',
-        updatedAt: '2026-12-22T10:15:00.000Z',
-      },
+      'KOL-LINHCHI': createDemoAffiliate(),
     },
     payoutRequests: [],
     preOrderDrops: DEFAULT_PREORDER_DROPS.map((d) => ({
@@ -82,6 +163,31 @@ function defaultExtensions(): StoreExtensionsPayload {
     reviewMeta: { helpfulByReview: {}, repliesByReview: {} },
     pushSubscribers: [],
     adminChecklist: DEFAULT_ADMIN_CHECKLIST.map((item) => ({ ...item })),
+    groupOrders: [],
+    kolMediaKit: [
+      {
+        id: 'mk-heavy-boxy-01',
+        title: 'Lookbook Boxy Heavyweight 280GSM — Ảnh Studio',
+        mediaType: 'image',
+        mediaUrl: '/assets/hero_tshirt_campaign.jpg',
+        productCode: 'SOI-280',
+        captionTemplate:
+          'Áo thun Heavyweight Boxy 280GSM từ SỢI Studio — vải cotton chải kỹ dày đứng form, cổ bo dệt khít không bai giãn sau nhiều lần giặt. Nhắn link bên dưới để chọn đúng size của bạn nhé!',
+        hashtags: '#SOIStudio #BoxyTee #Cotton280GSM #OOTDVietnam',
+        updatedAt: '2026-12-20T00:00:00.000Z',
+      },
+      {
+        id: 'mk-combo-3-02',
+        title: 'Kịch bản Reels / TikTok Phối 3 Áo Trơn Basic',
+        mediaType: 'pack',
+        mediaUrl: '',
+        productCode: 'COMBO-3',
+        captionTemplate:
+          '3 ngày phối 3 outfit tối giản chỉ với combo áo thun trơn Heavyweight của SỢI Studio. Đang có ưu đãi Combo 2–3 áo + freeship tại link bio!',
+        hashtags: '#MinimalStyle #OutfitOfTheDay #SOIStudio #ThoiTrangToiGian',
+        updatedAt: '2026-12-20T00:00:00.000Z',
+      },
+    ],
   };
 }
 
@@ -173,6 +279,23 @@ function writeStoreSnapshotForAffiliate(storeFile: string, store: StoreExtension
   fs.renameSync(tmp, storeFile);
 }
 
+function appendKolNotification(
+  stat: AffiliateStat,
+  notif: Omit<AffiliateNotification, 'id' | 'createdAt'>,
+  nowIso: string = new Date().toISOString(),
+): AffiliateNotification[] {
+  const entry: AffiliateNotification = {
+    id: `kol-notif-${crypto.randomBytes(4).toString('hex')}`,
+    title: notif.title,
+    body: notif.body,
+    type: notif.type,
+    createdAt: nowIso,
+    read: false,
+  };
+  const prev = Array.isArray(stat.notifications) ? stat.notifications : [];
+  return [entry, ...prev].slice(0, 30);
+}
+
 function getAffiliateLedgerEntries(curr: AffiliateStat): AffiliateOrderSnapshot[] {
   const source = Array.isArray(curr.orderLedger) && curr.orderLedger.length > 0
     ? curr.orderLedger
@@ -186,6 +309,9 @@ function getAffiliateLedgerEntries(curr: AffiliateStat): AffiliateOrderSnapshot[
     commissionRatePct: item.commissionRatePct,
     status: item.status ?? 'pending',
     paymentStatus: item.paymentStatus ?? 'unpaid',
+    customerPhone: item.customerPhone,
+    customerEmail: item.customerEmail,
+    deliveredAt: item.deliveredAt,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   }));
@@ -200,6 +326,9 @@ export function recordAffiliateConversionInDisk(
     orderTotal: number;
     status?: string;
     paymentStatus?: string;
+    customerPhone?: string;
+    customerEmail?: string;
+    deliveredAt?: string;
     createdAt?: string;
   },
 ): AffiliateStat | null {
@@ -217,21 +346,54 @@ export function recordAffiliateConversionInDisk(
       return null;
     }
     const nowIso = new Date().toISOString();
+    const resolvedStatus = input.status ?? 'pending';
+    const resolvedDeliveredAt =
+      input.deliveredAt ?? (resolvedStatus === 'delivered' ? input.createdAt || nowIso : undefined);
     const nextEntry: AffiliateOrderSnapshot = {
       orderCode,
       referralCode: code,
       orderTotal: orderTotal > 0 ? orderTotal : existingEntries.find((r) => r.orderCode.toUpperCase() === orderCode)?.orderTotal || 0,
-      status: input.status ?? 'pending',
+      status: resolvedStatus,
       paymentStatus: input.paymentStatus ?? 'unpaid',
+      customerPhone: input.customerPhone,
+      customerEmail: input.customerEmail,
+      deliveredAt: resolvedDeliveredAt,
       createdAt: input.createdAt || nowIso,
       updatedAt: nowIso,
     };
     const updated = recomputeAffiliateStatFromOrders(curr, [...existingEntries, nextEntry], nowIso);
+    const selfCheck = isSelfReferralOrder(curr, input.customerPhone, input.customerEmail);
+    const notifTitle = selfCheck.isSelfReferral
+      ? `Chặn đơn tự giới thiệu #${orderCode}`
+      : `Đơn hàng mới qua link giới thiệu #${orderCode}`;
+    const notifBody = selfCheck.isSelfReferral
+      ? `Đơn #${orderCode} trùng SĐT/Email với tài khoản KOL nên hoa hồng được ghi nhận 0₫.`
+      : `Đơn hàng #${orderCode} (${orderTotal.toLocaleString('vi-VN')}₫) đã được ghi nhận (${updated.commissionRatePct || 10}% · giữ 7 ngày sau giao).`;
+    if (!alreadyExists || selfCheck.isSelfReferral) {
+      updated.notifications = appendKolNotification(
+        updated,
+        {
+          title: notifTitle,
+          body: notifBody,
+          type: selfCheck.isSelfReferral ? 'self_referral' : 'order',
+        },
+        nowIso,
+      );
+    }
     store.affiliates[code] = updated;
     writeStoreSnapshotForAffiliate(storeFile, store);
     broadcast({
       type: 'product:updated',
       payload: { extensionSync: 'affiliates', affiliateCode: code },
+      timestamp: Date.now(),
+    });
+    broadcast({
+      type: 'kol:notification',
+      payload: {
+        recipient: code,
+        title: notifTitle,
+        body: notifBody,
+      },
       timestamp: Date.now(),
     });
     return updated;
@@ -249,6 +411,9 @@ export function syncAffiliateOrderStatusInDisk(
     orderTotal?: number;
     status: string;
     paymentStatus?: string;
+    customerPhone?: string;
+    customerEmail?: string;
+    deliveredAt?: string;
     createdAt?: string;
   },
 ): AffiliateStat[] {
@@ -283,6 +448,9 @@ export function syncAffiliateOrderStatusInDisk(
             orderTotal,
             status: input.status,
             paymentStatus: input.paymentStatus ?? found?.paymentStatus ?? 'unpaid',
+            customerPhone: input.customerPhone ?? found?.customerPhone,
+            customerEmail: input.customerEmail ?? found?.customerEmail,
+            deliveredAt: input.deliveredAt ?? (input.status === 'delivered' ? nowIso : found?.deliveredAt),
             createdAt: input.createdAt || found?.createdAt || nowIso,
             updatedAt: nowIso,
           },
@@ -335,6 +503,11 @@ export function reconcileAffiliatesFromOrdersInDisk(
       orderTotal: Math.max(0, Math.round(Number(raw.orderTotal) || 0)),
       status: raw.status || 'pending',
       paymentStatus: raw.paymentStatus || 'unpaid',
+      customerPhone: raw.customerPhone,
+      customerEmail: raw.customerEmail,
+      deliveredAt:
+        raw.deliveredAt ||
+        (String(raw.status || '').toLowerCase() === 'delivered' ? raw.updatedAt || raw.createdAt || nowIso : undefined),
       createdAt: raw.createdAt || nowIso,
       updatedAt: raw.updatedAt || nowIso,
     });
@@ -345,7 +518,22 @@ export function reconcileAffiliatesFromOrdersInDisk(
     const bucket = byRef.get(normalizeAffiliateCode(code));
     const matched = bucket ? Array.from(bucket.values()) : [];
     matchedOrdersCount += matched.length;
-    store.affiliates[code] = recomputeAffiliateStatFromOrders(curr, matched, nowIso);
+    const prevUnlocked = Math.max(0, Number(curr.unlockedCommissionTotal) || 0);
+    const nextStat = recomputeAffiliateStatFromOrders(curr, matched, nowIso);
+    const nextUnlocked = Math.max(0, Number(nextStat.unlockedCommissionTotal) || 0);
+    if (nextUnlocked > prevUnlocked) {
+      const deltaUnlocked = nextUnlocked - prevUnlocked;
+      const existingNotifs = Array.isArray(nextStat.notifications) ? [...nextStat.notifications] : [];
+      existingNotifs.unshift({
+        id: `kol-unlock-${Date.now()}-${code}`,
+        title: `Đã mở khóa +${deltaUnlocked.toLocaleString('vi-VN')}₫ hoa hồng`,
+        body: `Hoa hồng từ đơn đã qua 7 ngày đổi/trả đã mở khóa. Tổng đã mở khóa hiện tại: ${nextUnlocked.toLocaleString('vi-VN')}₫ — sẵn sàng tạo lệnh rút tiền.`,
+        type: 'payout',
+        createdAt: nowIso,
+      });
+      nextStat.notifications = existingNotifs.slice(0, 30);
+    }
+    store.affiliates[code] = nextStat;
     updatedAffiliatesCount += 1;
   }
 
@@ -370,7 +558,13 @@ export function registerStoreExtensions(params: {
   verifyAdminRequest?: (
     authHeader: unknown,
     adminGateHeader: unknown,
-  ) => Promise<{ ok: boolean; email?: string; error?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    email?: string;
+    roleTitle?: 'owner' | 'manager' | 'staff';
+    allowedSections?: string[] | null;
+    error?: string;
+  }>;
   getGuestOrders?: () => AffiliateOrderSnapshot[];
 }) {
   const { app, ai, dataDir, broadcast, verifyAdminRequest, getGuestOrders } = params;
@@ -378,9 +572,142 @@ export function registerStoreExtensions(params: {
   const storeFile = path.resolve(dataDir, 'store-extensions.json');
   const affiliateAuthFile = path.resolve(dataDir, 'affiliate-credentials.json');
 
+  interface AffiliateVerifierEntry {
+    verifierHash?: string;
+    emailVerifierHash?: string;
+  }
+
   interface AffiliateCredentialsStore {
     secret: string;
     passwords: Record<string, string>;
+    verifiers: Record<string, AffiliateVerifierEntry>;
+    deletedCodes: string[];
+  }
+
+  function readFirebaseProjectTarget(): { projectId: string; dbId: string } {
+    const candidates = [
+      path.resolve(process.cwd(), 'firebase-applet-config.json'),
+      path.resolve(dataDir, '..', 'firebase-applet-config.json'),
+    ];
+    for (const p of candidates) {
+      try {
+        if (!fs.existsSync(p)) continue;
+        const cfg = JSON.parse(fs.readFileSync(p, 'utf8')) as {
+          projectId?: string;
+          firestoreDatabaseId?: string;
+        };
+        const projectId = typeof cfg.projectId === 'string' ? cfg.projectId.trim() : '';
+        const dbId =
+          typeof cfg.firestoreDatabaseId === 'string' && cfg.firestoreDatabaseId.trim()
+            ? cfg.firestoreDatabaseId.trim()
+            : 'ai-studio-e96c9445-480e-40aa-a2d9-a490ff3bbde7';
+        if (projectId) return { projectId, dbId };
+      } catch {
+        // try next
+      }
+    }
+    return {
+      projectId: '',
+      dbId: 'ai-studio-e96c9445-480e-40aa-a2d9-a490ff3bbde7',
+    };
+  }
+
+  function computeKolVerifierHashServer(salt: string, password: string): string {
+    const derived = crypto.pbkdf2Sync(password, salt, KOL_VERIFIER_ITERATIONS, 32, 'sha256');
+    return crypto.createHash('sha256').update(derived).digest('hex');
+  }
+
+  function setVerifiersForAffiliate(
+    authData: AffiliateCredentialsStore,
+    code: string,
+    email: string,
+    password: string,
+  ) {
+    const normCode = normalizeAffiliateCode(code);
+    if (!normCode || !password) return;
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    authData.verifiers[normCode] = {
+      verifierHash: computeKolVerifierHashServer(buildKolCodeVerifierSalt(normCode), password),
+      ...(cleanEmail
+        ? { emailVerifierHash: computeKolVerifierHashServer(buildKolEmailVerifierSalt(cleanEmail), password) }
+        : {}),
+    };
+  }
+
+  async function lookupAffiliatePublicAuthFromFirestore(
+    rawIdentifier: string,
+    password: string,
+  ): Promise<{ affiliate: AffiliateStat; verifierHash: string } | null> {
+    const { projectId, dbId } = readFirebaseProjectTarget();
+    if (!projectId || !password) return null;
+
+    const candidates: string[] = [];
+    const trimmed = rawIdentifier.trim();
+    if (trimmed.includes('@')) {
+      candidates.push(computeKolVerifierHashServer(buildKolEmailVerifierSalt(trimmed), password));
+    }
+    const normCode = normalizeAffiliateCode(trimmed);
+    if (normCode.length >= 3) {
+      candidates.push(computeKolVerifierHashServer(buildKolCodeVerifierSalt(normCode), password));
+    }
+    if (!trimmed.includes('@') && trimmed.includes('.')) {
+      candidates.push(computeKolVerifierHashServer(buildKolEmailVerifierSalt(trimmed), password));
+    }
+
+    for (const vHash of candidates) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/affiliatePublicAuth/${encodeURIComponent(vHash)}`;
+        const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+        if (!resp.ok) continue;
+        const json = (await resp.json().catch(() => ({}))) as {
+          fields?: Record<string, { stringValue?: string; integerValue?: string | number; doubleValue?: number; booleanValue?: boolean }>;
+        };
+        const f = json.fields;
+        if (!f) continue;
+        const docHash = String(f.verifierHash?.stringValue || '');
+        const code = normalizeAffiliateCode(String(f.code?.stringValue || ''));
+        if (docHash !== vHash || !code) continue;
+        const num = (k: string, fb = 0) => {
+          const rawVal = f[k]?.integerValue ?? f[k]?.doubleValue;
+          const n = Number(rawVal);
+          return Number.isFinite(n) ? n : fb;
+        };
+        const nowIso = new Date().toISOString();
+        const recovered: AffiliateStat = {
+          code,
+          displayName: String(f.displayName?.stringValue || code),
+          contactPhone: '',
+          email: trimmed.includes('@') ? trimmed.toLowerCase() : '',
+          bankInfo: '',
+          tierName: String(f.tierName?.stringValue || 'Đồng'),
+          baseCommissionRatePct: num('baseCommissionRatePct', num('commissionRatePct', 10)),
+          commissionRatePct: num('commissionRatePct', 10),
+          clicks: num('clicks', 0),
+          orders: num('orders', 0),
+          pendingOrders: num('pendingOrders', 0),
+          cancelledOrders: num('cancelledOrders', 0),
+          revenueTotal: num('revenueTotal', 0),
+          commissionTotal: num('commissionTotal', 0),
+          pendingCommissionTotal: num('pendingCommissionTotal', 0),
+          holdingCommissionTotal: num('holdingCommissionTotal', 0),
+          unlockedCommissionTotal: num('unlockedCommissionTotal', 0),
+          commissionPaid: num('commissionPaid', 0),
+          active: typeof f.active?.booleanValue === 'boolean' ? f.active.booleanValue : true,
+          hasPassword: true,
+          recentOrders: [],
+          orderLedger: [],
+          notifications: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        return { affiliate: recovered, verifierHash: vHash };
+      } catch {
+        clearTimeout(timer);
+      }
+    }
+    return null;
   }
 
   function loadAffiliateAuth(): AffiliateCredentialsStore {
@@ -391,6 +718,10 @@ export function registerStoreExtensions(params: {
           return {
             secret: parsed.secret,
             passwords: parsed.passwords && typeof parsed.passwords === 'object' ? { ...parsed.passwords } : {},
+            verifiers: parsed.verifiers && typeof parsed.verifiers === 'object' ? { ...parsed.verifiers } : {},
+            deletedCodes: Array.isArray(parsed.deletedCodes)
+              ? Array.from(new Set(parsed.deletedCodes.map((c) => normalizeAffiliateCode(String(c))).filter(Boolean)))
+              : [],
           };
         }
       }
@@ -400,6 +731,8 @@ export function registerStoreExtensions(params: {
     const fresh: AffiliateCredentialsStore = {
       secret: crypto.randomBytes(32).toString('hex'),
       passwords: {},
+      verifiers: {},
+      deletedCodes: [],
     };
     saveAffiliateAuth(fresh);
     return fresh;
@@ -469,8 +802,27 @@ export function registerStoreExtensions(params: {
   function decorateAffiliate(aff: AffiliateStat, authPasswords: Record<string, string>): AffiliateStat {
     return {
       ...aff,
-      hasPassword: Boolean(authPasswords[aff.code.toUpperCase()]),
+      hasPassword: Boolean(authPasswords[aff.code.toUpperCase()] || aff.hasPassword),
     };
+  }
+
+  async function requireKolAdmin(req: Request, res: Response): Promise<boolean> {
+    if (!verifyAdminRequest) return true;
+    const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!check.ok) {
+      res.status(401).json({ error: check.error || 'Yêu cầu quyền quản trị viên.' });
+      return false;
+    }
+    if (
+      check.roleTitle === 'staff' &&
+      check.email !== 'admin-gate' &&
+      Array.isArray(check.allowedSections) &&
+      !check.allowedSections.includes('kol')
+    ) {
+      res.status(403).json({ error: 'Tài khoản nhân sự chưa được cấp quyền quản lý mục KOL / CTV.' });
+      return false;
+    }
+    return true;
   }
 
   function loadStore(): StoreExtensionsPayload {
@@ -485,7 +837,7 @@ export function registerStoreExtensions(params: {
         cms: { ...base.cms, ...(parsed.cms || {}) },
         productMedia: parsed.productMedia && typeof parsed.productMedia === 'object' ? parsed.productMedia : {},
         questions: Array.isArray(parsed.questions) ? parsed.questions : [],
-        articles: Array.isArray(parsed.articles) && parsed.articles.length > 0 ? parsed.articles : base.articles,
+        articles: Array.isArray(parsed.articles) ? parsed.articles : base.articles,
         suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
         purchaseOrders: Array.isArray(parsed.purchaseOrders) ? parsed.purchaseOrders : [],
         posReceipts: Array.isArray(parsed.posReceipts) ? parsed.posReceipts : [],
@@ -508,6 +860,9 @@ export function registerStoreExtensions(params: {
               : {},
         },
         pushSubscribers: Array.isArray(parsed.pushSubscribers) ? parsed.pushSubscribers : [],
+        adminChecklist: Array.isArray(parsed.adminChecklist) ? parsed.adminChecklist : base.adminChecklist,
+        groupOrders: Array.isArray(parsed.groupOrders) ? parsed.groupOrders : [],
+        kolMediaKit: Array.isArray(parsed.kolMediaKit) ? parsed.kolMediaKit : base.kolMediaKit,
       };
     } catch {
       return defaultExtensions();
@@ -525,6 +880,16 @@ export function registerStoreExtensions(params: {
     });
   }
 
+  async function requireAdmin(req: Request, res: Response): Promise<boolean> {
+    if (!verifyAdminRequest) return true;
+    const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!check.ok) {
+      res.status(401).json({ error: check.error || 'Yêu cầu quyền quản trị viên.' });
+      return false;
+    }
+    return true;
+  }
+
   // Public storefront subset + admin overview
   app.get('/api/features/state', (_req, res) => {
     const store = loadStore();
@@ -539,12 +904,14 @@ export function registerStoreExtensions(params: {
     });
   });
 
-  app.get('/api/features/admin', (_req, res) => {
+  app.get('/api/features/admin', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     res.json(loadStore());
   });
 
   // CMS Update
-  app.put('/api/features/cms', (req: Request, res: Response) => {
+  app.put('/api/features/cms', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const b = req.body as Record<string, unknown>;
     const store = loadStore();
     const banner = clampStr(b.heroBannerUrl, 500);
@@ -569,6 +936,16 @@ export function registerStoreExtensions(params: {
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
+    const rawTheme = clampStr(b.defaultGenzTheme, 20);
+    const validThemes: GenZThemeId[] = ['y2k', 'editorial', 'social', 'vintage', 'varsity'];
+    const defaultGenzTheme: GenZThemeId = validThemes.includes(rawTheme as GenZThemeId)
+      ? (rawTheme as GenZThemeId)
+      : (store.cms.defaultGenzTheme || 'y2k');
+    const showThemeSwitcher =
+      typeof b.showThemeSwitcher === 'boolean'
+        ? b.showThemeSwitcher
+        : store.cms.showThemeSwitcher !== false;
+
     store.cms = {
       announcementEnabled: Boolean(b.announcementEnabled),
       announcementText: clampStr(b.announcementText, 240),
@@ -583,6 +960,8 @@ export function registerStoreExtensions(params: {
       dropEndsAt: clampStr(b.dropEndsAt, 60) || DEFAULT_CMS_SETTINGS.dropEndsAt,
       pickupEnabled: Boolean(b.pickupEnabled),
       pickupStores: pickupStores.length > 0 ? pickupStores : DEFAULT_CMS_SETTINGS.pickupStores,
+      defaultGenzTheme,
+      showThemeSwitcher,
       updatedAt: new Date().toISOString(),
     };
     saveStore(store, 'cms');
@@ -590,7 +969,8 @@ export function registerStoreExtensions(params: {
   });
 
   // Multi-angle gallery + video URL per product & color
-  app.put('/api/features/media/:productId', (req: Request, res: Response) => {
+  app.put('/api/features/media/:productId', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const productId = clampStr(req.params.productId, 128);
     if (!/^[a-zA-Z0-9_-]+$/.test(productId)) {
       res.status(400).json({ error: 'Mã sản phẩm không hợp lệ.' });
@@ -656,7 +1036,8 @@ export function registerStoreExtensions(params: {
     res.status(201).json({ question: q });
   });
 
-  app.post('/api/features/questions/:id/reply', (req: Request, res: Response) => {
+  app.post('/api/features/questions/:id/reply', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const id = clampStr(req.params.id, 64);
     const b = req.body as Record<string, unknown>;
     const answer = clampStr(b.answer, 600);
@@ -678,7 +1059,8 @@ export function registerStoreExtensions(params: {
     res.json({ question: target });
   });
 
-  app.delete('/api/features/questions/:id', (req: Request, res: Response) => {
+  app.delete('/api/features/questions/:id', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const id = clampStr(req.params.id, 64);
     const store = loadStore();
     store.questions = store.questions.filter((q) => q.id !== id);
@@ -700,7 +1082,8 @@ export function registerStoreExtensions(params: {
     res.json({ reviewId, helpfulCount: nextCount });
   });
 
-  app.post('/api/features/reviews/:reviewId/reply', (req: Request, res: Response) => {
+  app.post('/api/features/reviews/:reviewId/reply', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const reviewId = clampStr(req.params.reviewId, 128);
     const b = req.body as Record<string, unknown>;
     const text = clampStr(b.text, 500);
@@ -717,7 +1100,14 @@ export function registerStoreExtensions(params: {
   });
 
   // Journal / Blog articles
-  app.post('/api/features/articles', (req: Request, res: Response) => {
+  app.post('/api/features/articles', async (req: Request, res: Response) => {
+    if (verifyAdminRequest) {
+      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!check.ok) {
+        res.status(401).json({ error: check.error || 'Yêu cầu quyền quản trị để đăng bài viết.' });
+        return;
+      }
+    }
     const b = req.body as Record<string, unknown>;
     const title = clampStr(b.title, 160);
     const content = clampStr(b.content, 5000);
@@ -753,7 +1143,14 @@ export function registerStoreExtensions(params: {
     res.status(201).json({ article: art });
   });
 
-  app.delete('/api/features/articles/:id', (req: Request, res: Response) => {
+  app.delete('/api/features/articles/:id', async (req: Request, res: Response) => {
+    if (verifyAdminRequest) {
+      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!check.ok) {
+        res.status(401).json({ error: check.error || 'Yêu cầu quyền quản trị để xóa bài viết.' });
+        return;
+      }
+    }
     const id = clampStr(req.params.id, 64);
     const store = loadStore();
     store.articles = store.articles.filter((a) => a.id !== id);
@@ -762,7 +1159,8 @@ export function registerStoreExtensions(params: {
   });
 
   // Suppliers & Purchase Orders (PO)
-  app.post('/api/features/suppliers', (req: Request, res: Response) => {
+  app.post('/api/features/suppliers', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const b = req.body as Record<string, unknown>;
     const name = clampStr(b.name, 120);
     if (!name) {
@@ -784,7 +1182,8 @@ export function registerStoreExtensions(params: {
     res.status(201).json({ supplier: s });
   });
 
-  app.post('/api/features/purchase-orders', (req: Request, res: Response) => {
+  app.post('/api/features/purchase-orders', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const b = req.body as Record<string, unknown>;
     const itemName = clampStr(b.itemName, 140);
     const quantity = Math.floor(clampNum(b.quantity, 0, 1, 100000));
@@ -813,7 +1212,8 @@ export function registerStoreExtensions(params: {
     res.status(201).json({ purchaseOrder: po });
   });
 
-  app.patch('/api/features/purchase-orders/:id', (req: Request, res: Response) => {
+  app.patch('/api/features/purchase-orders/:id', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const id = clampStr(req.params.id, 60);
     const status = clampStr((req.body as Record<string, unknown>).status, 20);
     if (!['ordered', 'received', 'cancelled'].includes(status)) {
@@ -832,7 +1232,14 @@ export function registerStoreExtensions(params: {
   });
 
   // POS Walk-in Receipts
-  app.post('/api/features/pos', (req: Request, res: Response) => {
+  app.post('/api/features/pos', async (req: Request, res: Response) => {
+    if (verifyAdminRequest) {
+      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!check.ok) {
+        res.status(401).json({ error: check.error || 'Yêu cầu quyền thu ngân / quản trị.' });
+        return;
+      }
+    }
     const b = req.body as Record<string, unknown>;
     const rawItems = Array.isArray(b.items) ? b.items : [];
     const items = rawItems
@@ -894,6 +1301,10 @@ export function registerStoreExtensions(params: {
       res.status(400).json({ error: 'Mệnh giá thẻ quà tặng tối thiểu 50.000₫.' });
       return;
     }
+    const expiresAtRaw = clampStr(b.expiresAt, 40);
+    const parsedExpiry = expiresAtRaw ? new Date(expiresAtRaw) : null;
+    const expiresAt =
+      parsedExpiry && !Number.isNaN(parsedExpiry.getTime()) ? parsedExpiry.toISOString() : undefined;
     const card: GiftCardRecord = {
       id: `gc-${crypto.randomBytes(4).toString('hex')}`,
       code: generateGiftCardCode(),
@@ -901,9 +1312,12 @@ export function registerStoreExtensions(params: {
       balance: amount,
       recipientName: clampStr(b.recipientName, 80) || 'Bạn thân',
       recipientEmail: clampStr(b.recipientEmail, 120),
-      senderName: clampStr(b.senderName, 80) || 'SỢI Studio',
+      senderName: clampStr(b.senderName, 80) || 'SỢI STORE',
       message: clampStr(b.message, 240) || 'Chúc bạn chọn được chiếc áo ưng ý!',
       active: true,
+      locked: false,
+      expiresAt,
+      history: [],
       createdAt: new Date().toISOString(),
     };
     const store = loadStore();
@@ -912,33 +1326,82 @@ export function registerStoreExtensions(params: {
     res.status(201).json({ giftCard: card });
   });
 
+  app.patch('/api/features/gift-cards/:id/lock', async (req: Request, res: Response) => {
+    if (verifyAdminRequest) {
+      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!check.ok) {
+        res.status(401).json({ error: check.error || 'Chỉ quản trị viên mới được khóa/mở khóa thẻ.' });
+        return;
+      }
+    }
+    const id = clampStr(req.params.id, 64);
+    const locked = Boolean((req.body as Record<string, unknown>)?.locked);
+    const store = loadStore();
+    const found = store.giftCards.find((c) => c.id === id);
+    if (!found) {
+      res.status(404).json({ error: 'Không tìm thấy thẻ quà tặng.' });
+      return;
+    }
+    found.locked = locked;
+    saveStore(store, 'giftCards');
+    res.json({ giftCard: found });
+  });
+
   app.post('/api/features/gift-cards/check', (req: Request, res: Response) => {
     const code = clampStr((req.body as Record<string, unknown>).code, 32).toUpperCase();
     const store = loadStore();
-    const found = store.giftCards.find((c) => c.code === code && c.active && c.balance > 0);
-    if (!found) {
+    const found = store.giftCards.find((c) => c.code === code);
+    if (!found || !found.active || found.balance <= 0) {
       res.status(404).json({ error: 'Mã thẻ quà tặng không hợp lệ hoặc đã hết số dư.' });
       return;
     }
-    res.json({ giftCard: found });
+    if (found.locked) {
+      res.status(400).json({ error: 'Thẻ quà tặng này hiện đang bị khóa.' });
+      return;
+    }
+    if (found.expiresAt && new Date(found.expiresAt).getTime() < Date.now()) {
+      res.status(400).json({ error: 'Thẻ quà tặng này đã hết hạn sử dụng.' });
+      return;
+    }
+    const { recipientEmail: _omitEmail, ...safeCard } = found;
+    res.json({ giftCard: { ...safeCard, recipientEmail: '' } });
   });
 
   app.post('/api/features/gift-cards/redeem', (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const code = clampStr(b.code, 32).toUpperCase();
     const useAmount = Math.round(clampNum(b.amount, 0, 1, 10000000));
+    const note = clampStr(b.note, 160) || 'Thanh toán đơn hàng';
     const store = loadStore();
-    const found = store.giftCards.find((c) => c.code === code && c.active && c.balance > 0);
-    if (!found) {
+    const found = store.giftCards.find((c) => c.code === code);
+    if (!found || !found.active || found.balance <= 0) {
       res.status(404).json({ error: 'Mã thẻ quà tặng không hợp lệ hoặc đã hết số dư.' });
+      return;
+    }
+    if (found.locked) {
+      res.status(400).json({ error: 'Thẻ quà tặng đang bị khóa, không thể trừ tiền.' });
+      return;
+    }
+    if (found.expiresAt && new Date(found.expiresAt).getTime() < Date.now()) {
+      res.status(400).json({ error: 'Thẻ quà tặng đã hết hạn sử dụng.' });
       return;
     }
     const deducted = Math.min(found.balance, useAmount);
     found.balance = Math.max(0, found.balance - deducted);
-    found.usedAt = new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    found.usedAt = nowIso;
+    if (!Array.isArray(found.history)) found.history = [];
+    found.history.unshift({
+      id: `gch-${crypto.randomBytes(3).toString('hex')}`,
+      amount: deducted,
+      balanceAfter: found.balance,
+      note,
+      createdAt: nowIso,
+    });
+    found.history = found.history.slice(0, 50);
     if (found.balance === 0) found.active = false;
     saveStore(store, 'giftCards');
-    res.json({ deducted, remainingBalance: found.balance });
+    res.json({ deducted, remainingBalance: found.balance, giftCard: found });
   });
 
   // VAT Invoice requests
@@ -968,7 +1431,8 @@ export function registerStoreExtensions(params: {
     res.status(201).json({ vatInvoice: item });
   });
 
-  app.patch('/api/features/vat-invoices/:id', (req: Request, res: Response) => {
+  app.patch('/api/features/vat-invoices/:id', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const id = clampStr(req.params.id, 60);
     const store = loadStore();
     const target = store.vatInvoices.find((v) => v.id === id);
@@ -1143,34 +1607,43 @@ export function registerStoreExtensions(params: {
     }
 
     const nowIso = new Date().toISOString();
+    const resolvedEmail = email || existing?.email || '';
     const next: AffiliateStat = existing
       ? {
           ...existing,
           displayName,
           contactPhone: contactPhone || existing.contactPhone || '',
-          email: email || existing.email || '',
+          email: resolvedEmail,
           bankInfo: bankInfo || existing.bankInfo || '',
+          hasPassword: true,
           updatedAt: nowIso,
         }
       : {
           code: rawCode,
           displayName,
           contactPhone,
-          email,
+          email: resolvedEmail,
           bankInfo,
+          baseCommissionRatePct: commissionRatePct,
           commissionRatePct,
+          tierName: 'Đồng',
           clicks: 0,
           orders: 0,
           revenueTotal: 0,
           commissionTotal: 0,
           commissionPaid: 0,
           active: true,
+          hasPassword: true,
           recentOrders: [],
+          orderLedger: [],
+          notifications: [],
           createdAt: nowIso,
           updatedAt: nowIso,
         };
     store.affiliates[rawCode] = next;
     authData.passwords[rawCode] = hashAffiliatePassword(password);
+    setVerifiersForAffiliate(authData, rawCode, resolvedEmail, password);
+    authData.deletedCodes = authData.deletedCodes.filter((c) => c !== rawCode);
     saveAffiliateAuth(authData);
     saveStore(store, 'affiliates');
 
@@ -1185,7 +1658,7 @@ export function registerStoreExtensions(params: {
     });
   });
 
-  app.post('/api/features/affiliates/login', (req: Request, res: Response) => {
+  app.post('/api/features/affiliates/login', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const rawIdentifier = clampStr(b.identifier ?? b.code, 120);
     const password = typeof b.password === 'string' ? b.password : '';
@@ -1198,17 +1671,49 @@ export function registerStoreExtensions(params: {
     const authData = loadAffiliateAuth();
     const codeCandidate = normalizeAffiliateCode(rawIdentifier);
     const emailCandidate = rawIdentifier.trim().toLowerCase();
-    const matched =
+    let matched =
       store.affiliates[codeCandidate] ||
       Object.values(store.affiliates).find(
         (af) => af.email && af.email.trim().toLowerCase() === emailCandidate,
       );
 
+    let storedHash = matched ? authData.passwords[matched.code.toUpperCase()] : undefined;
+
+    // Post-rebuild cloud recovery: verify exact PBKDF2-SHA256 verifier hash against Firestore /affiliatePublicAuth/{verifierHash}
+    if (!matched || !storedHash) {
+      const recovered = await lookupAffiliatePublicAuthFromFirestore(rawIdentifier, password);
+      if (recovered && !authData.deletedCodes.includes(recovered.affiliate.code)) {
+        const recCode = recovered.affiliate.code;
+        const baseLocal = store.affiliates[recCode];
+        const hydrated: AffiliateStat = baseLocal
+          ? {
+              ...baseLocal,
+              ...recovered.affiliate,
+              contactPhone: baseLocal.contactPhone || '',
+              email: baseLocal.email || recovered.affiliate.email || '',
+              bankInfo: baseLocal.bankInfo || '',
+              recentOrders: Array.isArray(baseLocal.recentOrders) ? baseLocal.recentOrders : [],
+              orderLedger: Array.isArray(baseLocal.orderLedger) ? baseLocal.orderLedger : [],
+              notifications: Array.isArray(baseLocal.notifications) ? baseLocal.notifications : [],
+              hasPassword: true,
+            }
+          : recovered.affiliate;
+
+        store.affiliates[recCode] = hydrated;
+        authData.passwords[recCode] = hashAffiliatePassword(password);
+        setVerifiersForAffiliate(authData, recCode, hydrated.email || '', password);
+        saveAffiliateAuth(authData);
+        saveStore(store, 'affiliates');
+
+        matched = hydrated;
+        storedHash = authData.passwords[recCode];
+      }
+    }
+
     if (!matched) {
       res.status(404).json({ error: 'Không tìm thấy tài khoản CTV / KOL với thông tin này.' });
       return;
     }
-    const storedHash = authData.passwords[matched.code.toUpperCase()];
     if (!storedHash) {
       res.status(403).json({
         error: `Mã ${matched.code} chưa thiết lập mật khẩu. Vui lòng dùng mục "Tạo tài khoản CTV / KOL" để kích hoạt mật khẩu riêng.`,
@@ -1217,6 +1722,10 @@ export function registerStoreExtensions(params: {
     }
     if (!verifyAffiliatePassword(password, storedHash)) {
       res.status(401).json({ error: 'Mật khẩu CTV / KOL chưa chính xác.' });
+      return;
+    }
+    if (matched.active === false) {
+      res.status(403).json({ error: 'Tài khoản CTV / KOL này hiện đang bị tạm khóa.' });
       return;
     }
 
@@ -1235,10 +1744,23 @@ export function registerStoreExtensions(params: {
     const store = loadStore();
     const authData = loadAffiliateAuth();
     const demoCode = 'KOL-LINHCHI';
-    const demoAff = store.affiliates[demoCode];
-    if (!demoAff || authData.passwords[demoCode]) {
+    if (authData.passwords[demoCode] || authData.deletedCodes.includes(demoCode)) {
       res.status(403).json({ error: 'Tài khoản mẫu không khả dụng, vui lòng đăng nhập bằng tài khoản của bạn.' });
       return;
+    }
+    let demoAff = store.affiliates[demoCode];
+    if (!demoAff) {
+      demoAff = createDemoAffiliate();
+      store.affiliates[demoCode] = demoAff;
+      saveStore(store, 'affiliate:demo-seed');
+    } else if (
+      (demoAff.commissionPaid || 0) > (demoAff.unlockedCommissionTotal ?? 0) &&
+      (demoAff.orders || 0) <= 2 &&
+      store.payoutRequests.filter((p) => p.affiliateCode.toUpperCase() === demoCode).length === 0
+    ) {
+      demoAff = createDemoAffiliate();
+      store.affiliates[demoCode] = demoAff;
+      saveStore(store, 'affiliate:demo-upgrade');
     }
     const summary = computeAffiliateAvailableCommission(demoAff, store.payoutRequests, demoCode);
     const payouts = store.payoutRequests.filter((p) => p.affiliateCode.toUpperCase() === demoCode);
@@ -1287,6 +1809,7 @@ export function registerStoreExtensions(params: {
       return;
     }
     const b = req.body as Record<string, unknown>;
+    const prevEmail = (aff.email || '').trim().toLowerCase();
     if (typeof b.displayName === 'string' && b.displayName.trim().length >= 2) {
       aff.displayName = clampStr(b.displayName, 80);
     }
@@ -1299,6 +1822,12 @@ export function registerStoreExtensions(params: {
         return;
       }
       authData.passwords[code] = hashAffiliatePassword(b.newPassword);
+      setVerifiersForAffiliate(authData, code, aff.email || '', b.newPassword);
+      saveAffiliateAuth(authData);
+    } else if ((aff.email || '').trim().toLowerCase() !== prevEmail && authData.verifiers[code]?.emailVerifierHash) {
+      authData.verifiers[code] = {
+        verifierHash: authData.verifiers[code]?.verifierHash,
+      };
       saveAffiliateAuth(authData);
     }
     aff.updatedAt = new Date().toISOString();
@@ -1310,6 +1839,210 @@ export function registerStoreExtensions(params: {
       summary,
       payouts,
     });
+  });
+
+  app.get('/api/features/affiliates', async (req: Request, res: Response) => {
+    if (!(await requireKolAdmin(req, res))) return;
+    const store = loadStore();
+    const authData = loadAffiliateAuth();
+    const decorated: Record<string, AffiliateStat> = {};
+    for (const [k, v] of Object.entries(store.affiliates)) {
+      decorated[k] = decorateAffiliate(v, authData.passwords);
+    }
+    res.json({
+      affiliates: decorated,
+      payoutRequests: store.payoutRequests,
+    });
+  });
+
+  app.get('/api/features/affiliates/cloud-export', async (req: Request, res: Response) => {
+    if (!(await requireKolAdmin(req, res))) return;
+    const store = loadStore();
+    const authData = loadAffiliateAuth();
+    const decorated: Record<string, AffiliateStat> = {};
+    for (const [k, v] of Object.entries(store.affiliates)) {
+      decorated[k] = decorateAffiliate(v, authData.passwords);
+    }
+    res.json({
+      affiliates: decorated,
+      passwords: authData.passwords,
+      verifiers: authData.verifiers,
+      payoutRequests: store.payoutRequests,
+      sessionSecret: authData.secret,
+      deletedCodes: authData.deletedCodes,
+    });
+  });
+
+  app.post('/api/features/affiliates/sync-from-cloud', async (req: Request, res: Response) => {
+    if (!(await requireKolAdmin(req, res))) return;
+    const b = (req.body || {}) as {
+      affiliates?: Record<string, AffiliateStat>;
+      credentials?: Record<
+        string,
+        {
+          passwordHash?: string;
+          verifierHash?: string;
+          emailVerifierHash?: string;
+        }
+      >;
+      payoutRequests?: AffiliatePayoutRequest[];
+      sessionSecret?: string;
+      deletedCodes?: string[];
+    };
+
+    const store = loadStore();
+    const authData = loadAffiliateAuth();
+    const hadAnyPasswordsLocally = Object.keys(authData.passwords).length > 0;
+
+    const mergedDeleted = Array.from(
+      new Set([
+        ...authData.deletedCodes,
+        ...(Array.isArray(b.deletedCodes)
+          ? b.deletedCodes.map((c) => normalizeAffiliateCode(String(c))).filter(Boolean)
+          : []),
+      ]),
+    );
+    authData.deletedCodes = mergedDeleted;
+    const deletedSet = new Set(mergedDeleted);
+
+    const cloudAffiliatesRaw = b.affiliates && typeof b.affiliates === 'object' ? b.affiliates : {};
+    const decoratedLocal: Record<string, AffiliateStat> = {};
+    for (const [k, v] of Object.entries(store.affiliates)) {
+      decoratedLocal[k] = decorateAffiliate(v, authData.passwords);
+    }
+
+    const mergedAffiliates = mergeAffiliateRecordsForCloudSync(
+      cloudAffiliatesRaw,
+      decoratedLocal,
+      mergedDeleted,
+    );
+
+    const incomingCreds = b.credentials && typeof b.credentials === 'object' ? b.credentials : {};
+    for (const [rawCode, cred] of Object.entries(incomingCreds)) {
+      const code = normalizeAffiliateCode(rawCode);
+      if (!code || code === 'SESSION_KEY' || deletedSet.has(code) || !cred) continue;
+      if (typeof cred.passwordHash === 'string' && cred.passwordHash.includes(':') && !authData.passwords[code]) {
+        authData.passwords[code] = cred.passwordHash;
+      }
+      if (cred.verifierHash || cred.emailVerifierHash) {
+        const prevVer = authData.verifiers[code] || {};
+        authData.verifiers[code] = {
+          verifierHash: prevVer.verifierHash || cred.verifierHash,
+          emailVerifierHash: prevVer.emailVerifierHash || cred.emailVerifierHash,
+        };
+      }
+      if (mergedAffiliates[code] && authData.passwords[code]) {
+        mergedAffiliates[code].hasPassword = true;
+      }
+    }
+
+    for (const delCode of deletedSet) {
+      delete mergedAffiliates[delCode];
+      delete authData.passwords[delCode];
+      delete authData.verifiers[delCode];
+    }
+
+    if (
+      typeof b.sessionSecret === 'string' &&
+      /^[a-fA-F0-9]{32,128}$/.test(b.sessionSecret.trim()) &&
+      !hadAnyPasswordsLocally
+    ) {
+      authData.secret = b.sessionSecret.trim();
+    }
+
+    const cloudPayouts = Array.isArray(b.payoutRequests) ? b.payoutRequests : [];
+    const mergedPayouts = mergeAffiliatePayoutsForCloudSync(cloudPayouts, store.payoutRequests);
+
+    store.affiliates = mergedAffiliates;
+    store.payoutRequests = mergedPayouts;
+    saveAffiliateAuth(authData);
+    saveStore(store, 'affiliates');
+
+    const responseAffiliates: Record<string, AffiliateStat> = {};
+    for (const [k, v] of Object.entries(store.affiliates)) {
+      responseAffiliates[k] = decorateAffiliate(v, authData.passwords);
+    }
+    res.json({
+      ok: true,
+      affiliates: responseAffiliates,
+      payoutRequests: store.payoutRequests,
+      passwords: authData.passwords,
+      verifiers: authData.verifiers,
+      sessionSecret: authData.secret,
+      deletedCodes: authData.deletedCodes,
+    });
+  });
+
+  app.post('/api/features/affiliates', async (req: Request, res: Response) => {
+    if (!(await requireKolAdmin(req, res))) return;
+    const b = req.body as Record<string, unknown>;
+    const rawCode = normalizeAffiliateCode(typeof b.code === 'string' ? b.code : '');
+    const displayName = clampStr(b.displayName, 80);
+    const contactPhone = clampStr(b.contactPhone, 20);
+    const email = clampStr(b.email, 120).toLowerCase();
+    const bankInfo = clampStr(b.bankInfo, 160);
+    const password = typeof b.password === 'string' ? b.password : '';
+    const commissionRatePct = clampNum(b.commissionRatePct, 10, 1, 35);
+    if (!rawCode || rawCode.length < 3) {
+      res.status(400).json({ error: 'Mã KOL cần ít nhất 3 ký tự.' });
+      return;
+    }
+    if (!displayName) {
+      res.status(400).json({ error: 'Vui lòng nhập tên KOL / CTV.' });
+      return;
+    }
+    if (password && password.length < 6) {
+      res.status(400).json({ error: 'Mật khẩu tài khoản CTV / KOL cần tối thiểu 6 ký tự.' });
+      return;
+    }
+    const store = loadStore();
+    if (store.affiliates[rawCode]) {
+      res.status(409).json({ error: `Mã "${rawCode}" đã tồn tại.` });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const created: AffiliateStat = {
+      code: rawCode,
+      displayName,
+      contactPhone,
+      email,
+      bankInfo,
+      baseCommissionRatePct: commissionRatePct,
+      commissionRatePct,
+      tierName: 'Đồng',
+      clicks: 0,
+      orders: 0,
+      revenueTotal: 0,
+      commissionTotal: 0,
+      commissionPaid: 0,
+      active: true,
+      hasPassword: Boolean(password),
+      recentOrders: [],
+      orderLedger: [],
+      notifications: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const authData = loadAffiliateAuth();
+    authData.deletedCodes = authData.deletedCodes.filter((c) => c !== rawCode);
+    if (password) {
+      authData.passwords[rawCode] = hashAffiliatePassword(password);
+      setVerifiersForAffiliate(authData, rawCode, email, password);
+    }
+    saveAffiliateAuth(authData);
+    store.affiliates[rawCode] = created;
+    saveStore(store, 'affiliates');
+    res.status(201).json({
+      affiliate: decorateAffiliate(created, authData.passwords),
+      passwordHash: authData.passwords[rawCode] || '',
+      verifiers: authData.verifiers[rawCode] || null,
+    });
+  });
+
+  app.get('/api/features/affiliates/leaderboard', (_req: Request, res: Response) => {
+    const store = loadStore();
+    const leaderboard = buildKolLeaderboard(Object.values(store.affiliates)).slice(0, 20);
+    res.json({ leaderboard });
   });
 
   app.get('/api/features/affiliates/:code', (req: Request, res: Response) => {
@@ -1338,6 +2071,9 @@ export function registerStoreExtensions(params: {
     const orderTotal = Math.round(clampNum(b.orderTotal, 0, 0, 500000000));
     const status = clampStr(b.status, 24) || 'pending';
     const paymentStatus = clampStr(b.paymentStatus, 24) || 'unpaid';
+    const customerPhone = clampStr(b.customerPhone, 30) || undefined;
+    const customerEmail = clampStr(b.customerEmail, 120) || undefined;
+    const deliveredAt = clampStr(b.deliveredAt, 40) || undefined;
     const createdAt = clampStr(b.createdAt, 40) || undefined;
     if (!orderCode) {
       res.status(400).json({ error: 'Thiếu mã đơn hàng.' });
@@ -1349,6 +2085,9 @@ export function registerStoreExtensions(params: {
         orderTotal: orderTotal > 0 ? orderTotal : undefined,
         status,
         paymentStatus,
+        customerPhone,
+        customerEmail,
+        deliveredAt,
         createdAt,
       });
       res.json({ affiliate: touched[0] || null, updatedCount: touched.length });
@@ -1360,19 +2099,16 @@ export function registerStoreExtensions(params: {
       orderTotal,
       status,
       paymentStatus,
+      customerPhone,
+      customerEmail,
+      deliveredAt,
       createdAt,
     });
     res.json({ affiliate: aff });
   });
 
   app.post('/api/features/affiliates/sync-orders', async (req: Request, res: Response) => {
-    if (verifyAdminRequest) {
-      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
-      if (!check.ok) {
-        res.status(401).json({ error: check.error || 'Yêu cầu quyền quản trị viên để đồng bộ đơn hàng KOL.' });
-        return;
-      }
-    }
+    if (!(await requireKolAdmin(req, res))) return;
     const b = req.body as { orders?: unknown };
     const incomingRaw = Array.isArray(b.orders) ? b.orders : [];
     const incoming: AffiliateOrderSnapshot[] = incomingRaw.slice(0, 5000).map((item) => {
@@ -1383,6 +2119,9 @@ export function registerStoreExtensions(params: {
         orderTotal: Math.round(clampNum(o.orderTotal ?? o.total, 0, 0, 500000000)),
         status: clampStr(o.status, 24) || 'pending',
         paymentStatus: clampStr(o.paymentStatus, 24) || 'unpaid',
+        customerPhone: clampStr(o.customerPhone, 30) || undefined,
+        customerEmail: clampStr(o.customerEmail, 120) || undefined,
+        deliveredAt: clampStr(o.deliveredAt, 40) || undefined,
         createdAt: clampStr(o.createdAt, 40) || undefined,
       };
     });
@@ -1401,9 +2140,13 @@ export function registerStoreExtensions(params: {
     });
   });
 
-  app.post('/api/features/affiliates/payout', (req: Request, res: Response) => {
+  app.post('/api/features/affiliates/payout', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const code = clampStr(b.code, 32).toUpperCase();
+    const authedCode = readBearerAffiliateCode(req);
+    if (!authedCode || authedCode !== code) {
+      if (!(await requireKolAdmin(req, res))) return;
+    }
     const bankInfo = clampStr(b.bankInfo, 160);
     const amount = Math.round(clampNum(b.amount, 0, 50000, 500000000));
     const note = clampStr(b.note, 200);
@@ -1452,34 +2195,58 @@ export function registerStoreExtensions(params: {
     });
   });
 
-  app.patch('/api/features/affiliates/:code', (req: Request, res: Response) => {
+  app.patch('/api/features/affiliates/:code', async (req: Request, res: Response) => {
+    if (!(await requireKolAdmin(req, res))) return;
     const code = clampStr(req.params.code, 32).toUpperCase();
     const b = req.body as Record<string, unknown>;
     const store = loadStore();
-    const aff = store.affiliates[code];
+    const authData = loadAffiliateAuth();
+    let aff = store.affiliates[code];
     if (!aff) {
       res.status(404).json({ error: 'Không tìm thấy mã CTV.' });
       return;
     }
+    const prevEmail = (aff.email || '').trim().toLowerCase();
     if (b.commissionRatePct !== undefined) {
-      aff.commissionRatePct = clampNum(b.commissionRatePct, aff.commissionRatePct || 10, 1, 35);
+      const newBaseRate = clampNum(b.commissionRatePct, aff.baseCommissionRatePct ?? aff.commissionRatePct ?? 10, 1, 35);
+      aff.baseCommissionRatePct = newBaseRate;
+      aff.commissionRatePct = newBaseRate;
     }
     if (typeof b.active === 'boolean') aff.active = b.active;
     if (typeof b.displayName === 'string' && b.displayName.trim()) aff.displayName = clampStr(b.displayName, 80);
+    if (typeof b.contactPhone === 'string') aff.contactPhone = clampStr(b.contactPhone, 20);
+    if (typeof b.email === 'string') aff.email = clampStr(b.email, 120).toLowerCase();
     if (typeof b.bankInfo === 'string') aff.bankInfo = clampStr(b.bankInfo, 160);
-    aff.updatedAt = new Date().toISOString();
+
+    const newPw = typeof b.newPassword === 'string' ? b.newPassword : '';
+    if (newPw) {
+      if (newPw.length < 6) {
+        res.status(400).json({ error: 'Mật khẩu mới cần tối thiểu 6 ký tự.' });
+        return;
+      }
+      authData.passwords[code] = hashAffiliatePassword(newPw);
+      setVerifiersForAffiliate(authData, code, aff.email || '', newPw);
+      saveAffiliateAuth(authData);
+    } else if ((aff.email || '').trim().toLowerCase() !== prevEmail && authData.verifiers[code]?.emailVerifierHash) {
+      authData.verifiers[code] = {
+        verifierHash: authData.verifiers[code]?.verifierHash,
+      };
+      saveAffiliateAuth(authData);
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingEntries = getAffiliateLedgerEntries(aff).map((entry) => ({
+      ...entry,
+      commissionRatePct: b.commissionRatePct !== undefined ? undefined : entry.commissionRatePct,
+    }));
+    aff = recomputeAffiliateStatFromOrders(aff, existingEntries, nowIso);
+    store.affiliates[code] = aff;
     saveStore(store, 'affiliates');
-    res.json({ affiliate: aff });
+    res.json({ affiliate: decorateAffiliate(aff, authData.passwords) });
   });
 
   app.delete('/api/features/affiliates/:code', async (req: Request, res: Response) => {
-    if (verifyAdminRequest) {
-      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
-      if (!check.ok) {
-        res.status(401).json({ error: check.error || 'Yêu cầu quyền quản trị viên để xóa tài khoản CTV / KOL.' });
-        return;
-      }
-    }
+    if (!(await requireKolAdmin(req, res))) return;
     const code = normalizeAffiliateCode(String(req.params.code || ''));
     if (!code) {
       res.status(400).json({ error: 'Mã CTV / KOL không hợp lệ.' });
@@ -1508,19 +2275,24 @@ export function registerStoreExtensions(params: {
     saveStore(store, 'affiliates');
 
     const authData = loadAffiliateAuth();
-    if (authData.passwords[code]) {
-      delete authData.passwords[code];
-      saveAffiliateAuth(authData);
+    const oldVerifiers = authData.verifiers[code] ? { ...authData.verifiers[code] } : null;
+    delete authData.passwords[code];
+    delete authData.verifiers[code];
+    if (!authData.deletedCodes.includes(code)) {
+      authData.deletedCodes.push(code);
     }
+    saveAffiliateAuth(authData);
 
     res.json({
       deletedCode: code,
+      deletedVerifiers: oldVerifiers,
       rejectedPendingPayouts,
       remainingAffiliates: Object.keys(store.affiliates).length,
     });
   });
 
-  app.patch('/api/features/affiliates/payouts/:id', (req: Request, res: Response) => {
+  app.patch('/api/features/affiliates/payouts/:id', async (req: Request, res: Response) => {
+    if (!(await requireKolAdmin(req, res))) return;
     const id = clampStr(req.params.id, 60);
     const status = clampStr((req.body as Record<string, unknown>).status, 20);
     if (status !== 'paid' && status !== 'rejected') {
@@ -1533,20 +2305,146 @@ export function registerStoreExtensions(params: {
       res.status(404).json({ error: 'Không tìm thấy yêu cầu rút hoa hồng.' });
       return;
     }
+    const nowIso = new Date().toISOString();
     const prevStatus = payout.status;
     payout.status = status;
-    payout.processedAt = new Date().toISOString();
+    payout.processedAt = nowIso;
     const aff = store.affiliates[payout.affiliateCode.toUpperCase()];
     if (aff && prevStatus === 'pending' && status === 'paid') {
       aff.commissionPaid = (aff.commissionPaid || 0) + payout.amount;
-      aff.updatedAt = new Date().toISOString();
+      aff.updatedAt = nowIso;
+      const title = 'Đã chuyển khoản hoa hồng thành công';
+      const body = `Yêu cầu rút hoa hồng ${payout.amount.toLocaleString('vi-VN')}₫ của bạn đã được chuyển khoản vào tài khoản ngân hàng. Vui lòng kiểm tra biến động số dư.`;
+      aff.notifications = appendKolNotification(aff, { title, body, type: 'payout' }, nowIso);
+      broadcast({
+        type: 'kol:notification',
+        payload: {
+          recipient: payout.affiliateCode,
+          title,
+          body,
+        },
+        timestamp: Date.now(),
+      });
+    } else if (aff && prevStatus === 'pending' && status === 'rejected') {
+      const title = 'Yêu cầu rút hoa hồng bị từ chối';
+      const body = `Yêu cầu rút ${payout.amount.toLocaleString('vi-VN')}₫ không được duyệt. Vui lòng kiểm tra lại thông tin tài khoản hoặc số dư khả dụng.`;
+      aff.notifications = appendKolNotification(aff, { title, body, type: 'payout' }, nowIso);
     }
     saveStore(store, 'payoutRequests');
     res.json({ payoutRequest: payout, affiliate: aff || null });
   });
 
+  // KOL Media Kit & Caption Templates (with Firestore REST recovery on rebuild)
+  app.get('/api/features/kol-media-kit', async (_req: Request, res: Response) => {
+    const store = loadStore();
+    let items = Array.isArray(store.kolMediaKit) ? store.kolMediaKit : [];
+    const onlyStarters =
+      items.length <= 2 &&
+      items.every((it) => it.id === 'mk-heavy-boxy-01' || it.id === 'mk-combo-3-02');
+    if (onlyStarters) {
+      const { projectId, dbId } = readFirebaseProjectTarget();
+      if (projectId) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        try {
+          const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/kolMediaKit?pageSize=100`;
+          const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+          if (resp.ok) {
+            const json = (await resp.json().catch(() => ({}))) as {
+              documents?: Array<{ fields?: Record<string, { stringValue?: string }> }>;
+            };
+            const cloudList: KolMediaKitAsset[] = [];
+            for (const docItem of json.documents || []) {
+              const f = docItem.fields;
+              if (!f) continue;
+              const asset = sanitizeKolMediaKitAsset({
+                id: f.id?.stringValue,
+                title: f.title?.stringValue,
+                mediaType: (f.mediaType?.stringValue as KolMediaKitAsset['mediaType']) || 'image',
+                mediaUrl: f.mediaUrl?.stringValue || '',
+                productCode: f.productCode?.stringValue || '',
+                captionTemplate: f.captionTemplate?.stringValue || '',
+                hashtags: f.hashtags?.stringValue || '',
+                updatedAt: f.updatedAtIso?.stringValue || new Date().toISOString(),
+              });
+              if (asset) cloudList.push(asset);
+            }
+            if (cloudList.length > 0) {
+              const byId = new Map(items.map((x) => [x.id, x]));
+              for (const c of cloudList) byId.set(c.id, c);
+              items = Array.from(byId.values()).sort(
+                (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0),
+              );
+              store.kolMediaKit = items;
+              saveStore(store, 'kolMediaKit');
+            }
+          }
+        } catch {
+          clearTimeout(timer);
+        }
+      }
+    }
+    res.json({ items });
+  });
+
+  app.post('/api/features/kol-media-kit', async (req: Request, res: Response) => {
+    if (!(await requireKolAdmin(req, res))) return;
+    const b = req.body as Partial<KolMediaKitAsset>;
+    const asset = sanitizeKolMediaKitAsset({
+      ...b,
+      updatedAt: new Date().toISOString(),
+    });
+    if (!asset) {
+      res.status(400).json({ error: 'Vui lòng nhập đầy đủ tiêu đề và nội dung caption mẫu.' });
+      return;
+    }
+    const store = loadStore();
+    const list = Array.isArray(store.kolMediaKit) ? [...store.kolMediaKit] : [];
+    const idx = list.findIndex((x) => x.id === asset.id);
+    if (idx >= 0) {
+      list[idx] = asset;
+    } else {
+      list.unshift(asset);
+    }
+    store.kolMediaKit = list.slice(0, 100);
+    saveStore(store, 'kolMediaKit');
+    res.json({ item: asset, items: store.kolMediaKit });
+  });
+
+  app.delete('/api/features/kol-media-kit/:id', async (req: Request, res: Response) => {
+    if (!(await requireKolAdmin(req, res))) return;
+    const id = clampStr(req.params.id, 64);
+    const store = loadStore();
+    const list = Array.isArray(store.kolMediaKit) ? store.kolMediaKit : [];
+    store.kolMediaKit = list.filter((x) => x.id !== id);
+    saveStore(store, 'kolMediaKit');
+    res.json({ ok: true, items: store.kolMediaKit });
+  });
+
+  app.post('/api/features/kol-media-kit/sync-from-cloud', async (req: Request, res: Response) => {
+    if (!(await requireKolAdmin(req, res))) return;
+    const b = req.body as { items?: Array<Partial<KolMediaKitAsset>> };
+    const store = loadStore();
+    const localList = Array.isArray(store.kolMediaKit) ? store.kolMediaKit : [];
+    const byId = new Map<string, KolMediaKitAsset>();
+    for (const item of [...localList, ...(Array.isArray(b.items) ? b.items : [])]) {
+      const clean = sanitizeKolMediaKitAsset(item);
+      if (!clean) continue;
+      const prev = byId.get(clean.id);
+      if (!prev || (Date.parse(clean.updatedAt) || 0) >= (Date.parse(prev.updatedAt) || 0)) {
+        byId.set(clean.id, clean);
+      }
+    }
+    store.kolMediaKit = Array.from(byId.values())
+      .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+      .slice(0, 100);
+    saveStore(store, 'kolMediaKit');
+    res.json({ items: store.kolMediaKit });
+  });
+
   // Pre-Order Drops & Reservations
-  app.post('/api/features/drops', (req: Request, res: Response) => {
+  app.post('/api/features/drops', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const b = req.body as Record<string, unknown>;
     const title = clampStr(b.title, 120);
     const imageUrl = clampStr(b.imageUrl, 500);
@@ -1608,7 +2506,8 @@ export function registerStoreExtensions(params: {
     res.status(201).json({ drop });
   });
 
-  app.patch('/api/features/drops/:id', (req: Request, res: Response) => {
+  app.patch('/api/features/drops/:id', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const id = clampStr(req.params.id, 64);
     const b = req.body as Record<string, unknown>;
     const store = loadStore();
@@ -1637,7 +2536,8 @@ export function registerStoreExtensions(params: {
     res.json({ drop: target });
   });
 
-  app.delete('/api/features/drops/:id', (req: Request, res: Response) => {
+  app.delete('/api/features/drops/:id', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const id = clampStr(req.params.id, 64);
     const store = loadStore();
     store.preOrderDrops = store.preOrderDrops.filter((d) => d.id !== id);
@@ -1724,7 +2624,8 @@ export function registerStoreExtensions(params: {
     res.json({ items });
   });
 
-  app.patch('/api/features/pre-orders/:id', (req: Request, res: Response) => {
+  app.patch('/api/features/pre-orders/:id', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
     const id = clampStr(req.params.id, 64);
     const status = clampStr((req.body as Record<string, unknown>).status, 24);
     if (!['reserved', 'deposit_paid', 'fulfilled', 'cancelled'].includes(status)) {
@@ -1752,7 +2653,14 @@ export function registerStoreExtensions(params: {
   });
 
   // Staff Shift KPI log
-  app.post('/api/features/shift-kpis', (req: Request, res: Response) => {
+  app.post('/api/features/shift-kpis', async (req: Request, res: Response) => {
+    if (verifyAdminRequest) {
+      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!check.ok) {
+        res.status(401).json({ error: check.error || 'Yêu cầu quyền quản trị viên.' });
+        return;
+      }
+    }
     const b = req.body as Record<string, unknown>;
     const staffName = clampStr(b.staffName, 80);
     if (!staffName) {
@@ -2166,5 +3074,218 @@ export function registerStoreExtensions(params: {
     store.adminChecklist = next;
     saveStore(store, 'adminChecklist');
     res.json({ ok: true, items: store.adminChecklist });
+  });
+
+  // ─── Group Orders / Mua chung chia size API ───
+  function ensureGroupOrders(store: StoreExtensionsPayload): GroupOrderRoom[] {
+    if (!Array.isArray(store.groupOrders)) store.groupOrders = [];
+    return store.groupOrders;
+  }
+
+  function validGroupSize(raw: unknown): SizeOption {
+    const s = clampStr(raw, 6).toUpperCase();
+    return (['S', 'M', 'L', 'XL', 'XXL'].includes(s) ? s : 'M') as SizeOption;
+  }
+
+  app.get('/api/features/group-orders', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
+    const store = loadStore();
+    res.json({ groupOrders: ensureGroupOrders(store) });
+  });
+
+  app.post('/api/features/group-orders', (req: Request, res: Response) => {
+    const b = req.body as Record<string, unknown>;
+    const productId = clampStr(b.productId, 128);
+    const productName = clampStr(b.productName, 140);
+    const organizerName = clampStr(b.organizerName, 80);
+    const organizerPhone = normalizePhoneForLookup(clampStr(b.organizerPhone, 24));
+    const unitPrice = Math.round(clampNum(b.unitPrice, 0, 1000, 50_000_000));
+    if (!productId || !productName || !organizerName || organizerPhone.length < 9 || unitPrice <= 0) {
+      res.status(400).json({ error: 'Vui lòng nhập đầy đủ sản phẩm, tên trưởng nhóm và số điện thoại hợp lệ.' });
+      return;
+    }
+    const productImageUrl = clampStr(b.productImageUrl, 500);
+    if (productImageUrl && !isSafeUrl(productImageUrl)) {
+      res.status(400).json({ error: 'Ảnh sản phẩm không hợp lệ.' });
+      return;
+    }
+    const colors = Array.isArray(b.colors)
+      ? b.colors.map((c) => clampStr(c, 40)).filter(Boolean).slice(0, 12)
+      : ['Đen'];
+    const sizes = Array.isArray(b.sizes)
+      ? b.sizes.map((s) => validGroupSize(s)).slice(0, 5)
+      : (['S', 'M', 'L', 'XL'] as SizeOption[]);
+    const nowIso = new Date().toISOString();
+    const store = loadStore();
+    const list = ensureGroupOrders(store);
+    let code = `GRP-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    while (list.some((r) => r.code === code)) {
+      code = `GRP-${crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 4)}`;
+    }
+    const items: GroupOrderParticipantItem[] = [];
+    if (b.includeOrganizerItem !== false) {
+      items.push({
+        id: `gi-${crypto.randomBytes(4).toString('hex')}`,
+        name: organizerName,
+        phone: organizerPhone,
+        color: clampStr(b.initialColor, 40) || colors[0] || 'Mặc định',
+        size: validGroupSize(b.initialSize),
+        quantity: Math.floor(clampNum(b.initialQuantity, 1, 1, 50)),
+        paid: false,
+        note: clampStr(b.initialNote, 160),
+        createdAt: nowIso,
+      });
+    }
+    const room: GroupOrderRoom = {
+      id: `gr-${crypto.randomBytes(5).toString('hex')}`,
+      code,
+      productId,
+      productName,
+      productImageUrl,
+      unitPrice,
+      colors: colors.length > 0 ? colors : ['Mặc định'],
+      sizes: sizes.length > 0 ? Array.from(new Set(sizes)) : ['S', 'M', 'L', 'XL'],
+      organizerName,
+      organizerPhone,
+      organizationName: clampStr(b.organizationName, 120) || 'Nhóm bạn / Lớp',
+      note: clampStr(b.note, 300),
+      status: 'open',
+      items,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    store.groupOrders = [room, ...list].slice(0, 150);
+    saveStore(store, 'groupOrders');
+    res.status(201).json({ room });
+  });
+
+  app.get('/api/features/group-orders/:code', (req: Request, res: Response) => {
+    const code = sanitizeGroupCode(clampStr(req.params.code, 30));
+    if (!code) {
+      res.status(400).json({ error: 'Mã nhóm không hợp lệ.' });
+      return;
+    }
+    const store = loadStore();
+    const room = ensureGroupOrders(store).find((r) => r.code === code);
+    if (!room) {
+      res.status(404).json({ error: 'Không tìm thấy phòng mua chung này.' });
+      return;
+    }
+    res.json({ room });
+  });
+
+  app.post('/api/features/group-orders/:code/join', (req: Request, res: Response) => {
+    const code = sanitizeGroupCode(clampStr(req.params.code, 30));
+    const b = req.body as Record<string, unknown>;
+    const name = clampStr(b.name, 80);
+    const phone = normalizePhoneForLookup(clampStr(b.phone, 24));
+    const quantity = Math.floor(clampNum(b.quantity, 1, 1, 50));
+    if (!name || phone.length < 9) {
+      res.status(400).json({ error: 'Vui lòng nhập tên và số điện thoại hợp lệ.' });
+      return;
+    }
+    const store = loadStore();
+    const list = ensureGroupOrders(store);
+    const room = list.find((r) => r.code === code);
+    if (!room) {
+      res.status(404).json({ error: 'Không tìm thấy phòng mua chung.' });
+      return;
+    }
+    if (room.status !== 'open') {
+      res.status(400).json({ error: 'Phòng mua chung này đã chốt danh sách, không thể thêm người mới.' });
+      return;
+    }
+    if (room.items.length >= 100) {
+      res.status(400).json({ error: 'Phòng mua chung đã đạt tối đa 100 thành viên.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const entry: GroupOrderParticipantItem = {
+      id: `gi-${crypto.randomBytes(4).toString('hex')}`,
+      name,
+      phone,
+      color: clampStr(b.color, 40) || room.colors[0] || 'Mặc định',
+      size: validGroupSize(b.size),
+      quantity,
+      paid: false,
+      note: clampStr(b.note, 160),
+      createdAt: nowIso,
+    };
+    room.items = [...room.items, entry];
+    room.updatedAt = nowIso;
+    saveStore(store, 'groupOrders');
+    res.status(201).json({ room, item: entry });
+  });
+
+  app.delete('/api/features/group-orders/:code/items/:itemId', async (req: Request, res: Response) => {
+    const code = sanitizeGroupCode(clampStr(req.params.code, 30));
+    const itemId = clampStr(req.params.itemId, 64);
+    const phoneCheck = normalizePhoneForLookup(clampStr(req.query.phone || (req.body as Record<string, unknown>)?.phone, 24));
+    const store = loadStore();
+    const room = ensureGroupOrders(store).find((r) => r.code === code);
+    if (!room) {
+      res.status(404).json({ error: 'Không tìm thấy phòng mua chung.' });
+      return;
+    }
+    const target = room.items.find((i) => i.id === itemId);
+    if (!target) {
+      res.status(404).json({ error: 'Không tìm thấy mục đăng ký.' });
+      return;
+    }
+    const isAdminOk = verifyAdminRequest
+      ? (await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token'])).ok
+      : true;
+    const isPhoneMatch = phoneCheck && (phoneCheck === target.phone || phoneCheck === room.organizerPhone);
+    if (!isAdminOk && !isPhoneMatch) {
+      res.status(403).json({ error: 'Chỉ trưởng nhóm, chính chủ số điện thoại hoặc quản trị viên mới được xóa.' });
+      return;
+    }
+    room.items = room.items.filter((i) => i.id !== itemId);
+    room.updatedAt = new Date().toISOString();
+    saveStore(store, 'groupOrders');
+    res.json({ room });
+  });
+
+  app.patch('/api/features/group-orders/:code', async (req: Request, res: Response) => {
+    const code = sanitizeGroupCode(clampStr(req.params.code, 30));
+    const b = req.body as Record<string, unknown>;
+    const store = loadStore();
+    const room = ensureGroupOrders(store).find((r) => r.code === code);
+    if (!room) {
+      res.status(404).json({ error: 'Không tìm thấy phòng mua chung.' });
+      return;
+    }
+    const isAdminOk = verifyAdminRequest
+      ? (await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token'])).ok
+      : true;
+    const organizerPhone = normalizePhoneForLookup(clampStr(b.organizerPhone, 24));
+    const isOrganizer = organizerPhone && organizerPhone === room.organizerPhone;
+
+    if (b.togglePaidItemId) {
+      if (!isAdminOk && !isOrganizer) {
+        res.status(403).json({ error: 'Chỉ trưởng nhóm hoặc quản trị viên mới đánh dấu đã chuyển khoản.' });
+        return;
+      }
+      const itemId = clampStr(b.togglePaidItemId, 64);
+      const item = room.items.find((i) => i.id === itemId);
+      if (item) item.paid = typeof b.paid === 'boolean' ? b.paid : !item.paid;
+    }
+
+    if (b.status !== undefined) {
+      const nextStatus = clampStr(b.status, 20) as GroupOrderStatus;
+      if (!['open', 'locked', 'converted', 'cancelled'].includes(nextStatus)) {
+        res.status(400).json({ error: 'Trạng thái không hợp lệ.' });
+        return;
+      }
+      if (!isAdminOk && !(isOrganizer && (nextStatus === 'open' || nextStatus === 'locked'))) {
+        res.status(403).json({ error: 'Chỉ quản trị viên mới được đổi trạng thái này.' });
+        return;
+      }
+      room.status = nextStatus;
+    }
+
+    room.updatedAt = new Date().toISOString();
+    saveStore(store, 'groupOrders');
+    res.json({ room });
   });
 }

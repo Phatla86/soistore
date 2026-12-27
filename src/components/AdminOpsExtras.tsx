@@ -25,6 +25,7 @@ import type {
   CustomerInternalNote,
   Order,
   OrderInternalMeta,
+  Product,
   SizeOption,
 } from '../types';
 import {
@@ -38,6 +39,7 @@ import {
   sanitizeCustomerTags,
 } from '../utils/adminOps';
 import { formatVND } from '../utils/commerce';
+import { computeUnifiedSlowStock } from '../utils/slowStock';
 import { MobileSheet } from './MobileSheet';
 
 /* ── 1. Daily Revenue Digest & Instant Telegram/Zalo Alerts ── */
@@ -260,9 +262,9 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
               <button
                 type="button"
                 onClick={() => setTarget(item)}
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#141413] px-2.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#141413] px-3 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
               >
-                <Plus className="h-3 w-3" aria-hidden="true" />
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 Nhập nhanh
               </button>
             </div>
@@ -923,3 +925,162 @@ export function CustomerNoteModal({ customer, noteData, onClose, onSave }: Custo
     </MobileSheet>
   );
 }
+
+interface InventoryVelocityPanelProps {
+  products: Product[];
+  orders: Order[];
+  onSelectProductForRestock: (productId: string) => void;
+}
+
+export function InventoryVelocityPanel({
+  products,
+  orders,
+  onSelectProductForRestock,
+}: InventoryVelocityPanelProps) {
+  const [filterTier, setFilterTier] = useState<'all' | 'slow' | 'fast'>('all');
+  const report = useMemo(
+    () => computeUnifiedSlowStock(products, orders, { windowDays: 30 }),
+    [products, orders],
+  );
+  const visibleItems = useMemo(
+    () =>
+      filterTier === 'all'
+        ? report.items
+        : report.items.filter((item) => item.tier === filterTier),
+    [report.items, filterTier],
+  );
+
+  if (report.items.length === 0) return null;
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-display text-base font-bold text-slate-900">
+            Phân tích Vòng quay &amp; Vốn tồn kho (30 ngày)
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Theo dõi SKU bán chạy sắp hết hàng và nhóm hàng tồn chậm đang đọng vốn để chủ động nhập hoặc xả kho.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setFilterTier('all')}
+            className={`h-8 rounded-lg border px-3 font-semibold ${
+              filterTier === 'all'
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            Tất cả ({report.items.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterTier('slow')}
+            className={`h-8 rounded-lg border px-3 font-semibold ${
+              filterTier === 'slow'
+                ? 'border-amber-600 bg-amber-600 text-white'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            }`}
+          >
+            Tồn chậm ({report.slowCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterTier('fast')}
+            className={`h-8 rounded-lg border px-3 font-semibold ${
+              filterTier === 'fast'
+                ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
+                : 'border-blue-200 bg-blue-50 text-[#1D4ED8]'
+            }`}
+          >
+            Bán chạy ({report.fastCount})
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+          <p className="text-slate-500">Tổng vốn tồn kho ước tính</p>
+          <p className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
+            {formatVND(report.totalCapitalTied)}
+          </p>
+        </div>
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5">
+          <p className="text-amber-800">Vốn đọng hàng tồn chậm</p>
+          <p className="mt-0.5 font-mono text-base font-bold text-amber-900 tabular-nums">
+            {formatVND(report.slowStockCapital)}
+          </p>
+        </div>
+        <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3.5 py-2.5">
+          <p className="text-blue-800">Tổng số áo đang lưu kho</p>
+          <p className="mt-0.5 font-mono text-base font-bold text-[#1D4ED8] tabular-nums">
+            {report.totalStockUnits.toLocaleString('vi-VN')} áo
+          </p>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[680px] text-left text-xs">
+          <thead className="border-b border-slate-200 text-slate-500">
+            <tr>
+              <th className="py-2 pr-3 font-semibold">SKU / Sản phẩm</th>
+              <th className="py-2 px-2 text-right font-semibold">Tồn hiện tại</th>
+              <th className="py-2 px-2 text-right font-semibold">Bán 30 ngày</th>
+              <th className="py-2 px-2 text-right font-semibold">Đủ bán</th>
+              <th className="py-2 px-2 text-right font-semibold">Vốn tồn kho</th>
+              <th className="py-2 px-2 text-center font-semibold">Nhóm tốc độ</th>
+              <th className="py-2 pl-2 text-right font-semibold">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {visibleItems.slice(0, 20).map((row) => (
+              <tr key={row.productId}>
+                <td className="py-2.5 pr-3">
+                  <p className="font-semibold text-slate-900">{row.name}</p>
+                  <p className="font-mono text-[11px] text-slate-500">{row.sku}</p>
+                </td>
+                <td className="py-2.5 px-2 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                  {row.stock}
+                </td>
+                <td className="py-2.5 px-2 text-right font-mono text-slate-700 tabular-nums">
+                  {row.soldInWindow}
+                </td>
+                <td className="py-2.5 px-2 text-right font-mono tabular-nums">
+                  {row.daysCover === 999 ? 'Chưa có đơn' : `~${row.daysCover} ngày`}
+                </td>
+                <td className="py-2.5 px-2 text-right font-mono font-semibold text-slate-800 tabular-nums">
+                  {formatVND(row.capitalTied)}
+                </td>
+                <td className="py-2.5 px-2 text-center">
+                  <span
+                    className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                      row.tier === 'fast'
+                        ? 'bg-blue-50 text-[#1D4ED8]'
+                        : row.tier === 'slow'
+                          ? 'bg-amber-50 text-amber-800'
+                          : 'bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    {row.tier === 'fast' ? 'Sắp hết hàng' : row.tier === 'slow' ? 'Tồn chậm' : 'Bán đều'}
+                  </span>
+                </td>
+                <td className="py-2.5 pl-2 text-right">
+                  <button
+                    type="button"
+                    onClick={() => onSelectProductForRestock(row.productId)}
+                    className="h-7 rounded border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:border-slate-900 hover:text-slate-900"
+                  >
+                    Chọn nhập
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Download, Link2, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { formatVND } from '../../utils/commerce';
@@ -45,6 +45,19 @@ export function SuiteCommerceTab({
   const [popupCode, setPopupCode] = useState(state.settings.popupCode);
   const [socialNames, setSocialNames] = useState(state.settings.socialProofNames);
   const [prepayPct, setPrepayPct] = useState(String(state.settings.paymentIncentivePct));
+
+  useEffect(() => {
+    setPopupTitle(state.settings.popupTitle);
+    setPopupCode(state.settings.popupCode);
+    setSocialNames(state.settings.socialProofNames);
+    setPrepayPct(String(state.settings.paymentIncentivePct));
+  }, [
+    state.settings.popupTitle,
+    state.settings.popupCode,
+    state.settings.socialProofNames,
+    state.settings.paymentIncentivePct,
+    state.updatedAt,
+  ]);
 
   const exportCatalog = () => {
     const csv = buildFacebookCatalogCsv(adminProducts, window.location.origin);
@@ -402,9 +415,13 @@ export function SuiteCommerceTab({
             <button
               type="button"
               onClick={() => {
-                if (!slSlug.trim()) return;
+                const cleanSlug = slSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
+                if (!cleanSlug) {
+                  notify('Slug chỉ được chứa chữ không dấu, số, "-" hoặc "_".', 'error');
+                  return;
+                }
                 void onAddRecord('shortLinks', {
-                  slug: slSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, ''),
+                  slug: cleanSlug,
                   targetUrl: slTarget.trim() || '/',
                   utmSource: slUtm.trim() || 'social',
                   clicks: 0,

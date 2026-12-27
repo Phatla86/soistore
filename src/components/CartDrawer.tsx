@@ -50,6 +50,10 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
   const [buyXRules, setBuyXRules] = useState<BuyXGetYRule[]>([]);
 
   useEffect(() => {
+    setCodeInput(appliedVoucherCode);
+  }, [appliedVoucherCode]);
+
+  useEffect(() => {
     if (!cartDrawerOpen) return;
     void fetch('/api/suite/public')
       .then((r) => (r.ok ? r.json() : null))
@@ -96,6 +100,18 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
       ? 100
       : Math.min(100, Math.round((totals.subtotal / freeThreshold) * 100));
   const { crossSell, recentlyViewed } = recommendCartCrossSell(cart, products, recentlyViewedIds, 3);
+  const cheapFreeshipAddOns = remainingForFreeShip > 0
+    ? [...products]
+        .filter((p) => p.active && p.stock > 0 && !cart.some((c) => c.productId === p.id))
+        .sort((a, b) => a.price - b.price)
+        .slice(0, 2)
+    : [];
+  const emptyCartBestSellers = cart.length === 0
+    ? [...products]
+        .filter((p) => p.active && p.stock > 0)
+        .sort((a, b) => Number(b.featured) - Number(a.featured) || (b.ratingCount || 0) - (a.ratingCount || 0))
+        .slice(0, 4)
+    : [];
   const giftProgress = computeGiftProgress(totals.subtotal, giftTiers);
   const buyXPreview = computeBuyXGetYDiscount(
     cart.map((i) => ({ unitPrice: i.price, quantity: i.quantity })),
@@ -166,7 +182,7 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
                         : 'Bạn đã được miễn phí giao hàng!'}
                   </span>
                 </p>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E3DDD2]">
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#E3DDD2]">
                   <div
                     className={`h-full transition-all duration-300 ${
                       remainingForFreeShip === 0 ? 'bg-emerald-500' : 'bg-[#1D4ED8]'
@@ -174,6 +190,47 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
+                {cheapFreeshipAddOns.length > 0 && (
+                  <div className="mt-2.5 space-y-1.5">
+                    <p className="text-[11px] font-semibold text-[#141413]">
+                      Gợi ý thêm nhanh để đạt Freeship ({formatVND(freeThreshold)}):
+                    </p>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {cheapFreeshipAddOns.map((addon) => (
+                        <div
+                          key={addon.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[#E3DDD2] bg-white px-2.5 py-1.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <div className="h-9 w-9 shrink-0 overflow-hidden rounded bg-[#F3EFE7]">
+                              <ProductImage src={addon.imageUrl} alt={addon.name} className="h-full w-full" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate text-[11px] font-semibold text-[#141413]">{addon.name}</p>
+                              <p className="font-mono text-[11px] font-bold text-[#1D4ED8] tabular-nums">
+                                {formatVND(addon.price)}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void addToCart(
+                                addon,
+                                addon.sizes[1] || addon.sizes[0] || 'M',
+                                addon.colors[0]?.name || 'Mặc định',
+                                1,
+                              )
+                            }
+                            className="inline-flex h-8 shrink-0 items-center rounded-md bg-[#141413] px-2.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap"
+                          >
+                            + Thêm
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
             {(shopInfo.combo2DiscountPct > 0 || shopInfo.combo3DiscountPct > 0 || shopInfo.wholesale5DiscountPct > 0) && (
@@ -208,23 +265,64 @@ export function CartDrawer({ onCheckout }: CartDrawerProps) {
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {cart.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E3DDD2] bg-[#FAF8F4] px-6 py-12 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#E3DDD2] bg-white text-[#1D4ED8] shadow-xs">
-                <ShoppingBag className="h-5 w-5" aria-hidden="true" />
+            <div className="space-y-5">
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E3DDD2] bg-[#FAF8F4] px-6 py-9 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#E3DDD2] bg-white text-[#1D4ED8] shadow-xs">
+                  <ShoppingBag className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <p className="mt-3 font-display text-base font-bold text-[#141413]">
+                  Giỏ hàng đang trống
+                </p>
+                <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-[#5C5C58]">
+                  Chọn một mẫu áo thun yêu thích bên dưới hoặc khám phá bộ sưu tập mới nhất từ {shopInfo.brandName || 'SỢI STORE'}.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCartDrawerOpen(false)}
+                  className="mt-4 h-10 rounded-xl bg-[#141413] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8]"
+                >
+                  Xem toàn bộ cửa hàng
+                </button>
               </div>
-              <p className="mt-3 font-display text-base font-bold text-[#141413]">
-                Giỏ hàng đang trống
-              </p>
-              <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-[#5C5C58]">
-                Chọn một mẫu áo thun yêu thích để bắt đầu đặt hàng và đồng bộ trên mọi thiết bị.
-              </p>
-              <button
-                type="button"
-                onClick={() => setCartDrawerOpen(false)}
-                className="mt-5 h-10 rounded-xl bg-[#141413] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8]"
-              >
-                Khám phá mẫu bán chạy
-              </button>
+              {emptyCartBestSellers.length > 0 && (
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wide text-[#5C5C58]">
+                    Mẫu bán chạy gợi ý cho bạn
+                  </p>
+                  <div className="mt-2.5 grid grid-cols-1 gap-2">
+                    {emptyCartBestSellers.map((prod) => (
+                      <div
+                        key={prod.id}
+                        className="flex items-center gap-3 rounded-xl border border-[#E3DDD2] bg-white p-2.5"
+                      >
+                        <div className="h-14 w-12 shrink-0 overflow-hidden rounded-lg bg-[#F3EFE7]">
+                          <ProductImage src={prod.imageUrl} alt={prod.name} className="h-full w-full" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-[#141413]">{prod.name}</p>
+                          <p className="mt-0.5 font-mono text-xs font-bold text-[#1D4ED8] tabular-nums">
+                            {formatVND(prod.price)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void addToCart(
+                              prod,
+                              prod.sizes[1] || prod.sizes[0] || 'M',
+                              prod.colors[0]?.name || 'Mặc định',
+                              1,
+                            )
+                          }
+                          className="inline-flex h-9 shrink-0 items-center rounded-lg border border-[#141413] bg-white px-3 text-xs font-semibold text-[#141413] hover:bg-[#141413] hover:text-white whitespace-nowrap"
+                        >
+                          + Thêm
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <ul className="divide-y divide-[#E4E4E0]">

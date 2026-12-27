@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Download, Search, ShieldAlert, Sun, Target, Upload } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { formatVND } from '../../utils/commerce';
@@ -24,6 +24,11 @@ export function SuiteOverviewTab({
   const [goalDraft, setGoalDraft] = useState(String(state.settings.goalMonthlyRevenue || 250_000_000));
   const [maintMsg, setMaintMsg] = useState(state.settings.maintenanceMessage);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setGoalDraft(String(state.settings.goalMonthlyRevenue || 250_000_000));
+    setMaintMsg(state.settings.maintenanceMessage);
+  }, [state.settings.goalMonthlyRevenue, state.settings.maintenanceMessage, state.updatedAt]);
 
   const brief = useMemo(
     () =>

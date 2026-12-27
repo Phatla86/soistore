@@ -57,9 +57,10 @@ interface ProductImageProps {
   secondarySrc?: string;
   alt: string;
   className?: string;
+  priority?: boolean;
 }
 
-export function ProductImage({ src, secondarySrc, alt, className = '' }: ProductImageProps) {
+export function ProductImage({ src, secondarySrc, alt, className = '', priority = false }: ProductImageProps) {
   const primaryCandidates = useMemo(() => buildImageDisplayCandidates(src), [src]);
   const secondaryCandidates = useMemo(() => buildImageDisplayCandidates(secondarySrc), [secondarySrc]);
 
@@ -74,7 +75,7 @@ export function ProductImage({ src, secondarySrc, alt, className = '' }: Product
     setSecondaryIdx(0);
   }, [secondarySrc]);
 
-  const fallbackSrc = pickStudioFallback(alt || 'soi-studio-tee');
+  const fallbackSrc = pickStudioFallback(alt || 'soi-store-tee');
   const primaryFailed = primaryCandidates.length === 0 || primaryIdx >= primaryCandidates.length;
   const displayPrimary = primaryFailed ? fallbackSrc : primaryCandidates[primaryIdx];
 
@@ -90,6 +91,7 @@ export function ProductImage({ src, secondarySrc, alt, className = '' }: Product
           src={displayPrimary}
           alt={alt}
           referrerPolicy="no-referrer"
+          loading={priority ? 'eager' : 'lazy'}
           decoding="async"
           onError={() => {
             if (!primaryFailed) setPrimaryIdx((idx) => idx + 1);
@@ -100,6 +102,7 @@ export function ProductImage({ src, secondarySrc, alt, className = '' }: Product
           src={displaySecondary}
           alt={`${alt} - góc chụp thứ hai`}
           referrerPolicy="no-referrer"
+          loading="lazy"
           decoding="async"
           onError={() => {
             if (!secondaryFailed) setSecondaryIdx((idx) => idx + 1);
@@ -115,6 +118,7 @@ export function ProductImage({ src, secondarySrc, alt, className = '' }: Product
       src={displayPrimary}
       alt={alt}
       referrerPolicy="no-referrer"
+      loading={priority ? 'eager' : 'lazy'}
       decoding="async"
       onError={() => {
         if (!primaryFailed) setPrimaryIdx((idx) => idx + 1);

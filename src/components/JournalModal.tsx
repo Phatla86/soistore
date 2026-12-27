@@ -29,7 +29,7 @@ export function JournalModal({ open, articles, onClose }: JournalModalProps) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
-      aria-label="Tạp chí SỢI Studio"
+      aria-label="Tạp chí SỢI STORE"
       onClick={onClose}
     >
       <div

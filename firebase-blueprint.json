@@ -45,6 +45,9 @@
         "maxDiscountAmount": { "type": "number" },
         "usageLimit": { "type": "number" },
         "usedCount": { "type": "number" },
+        "perUserLimit": { "type": "number" },
+        "scopeCategory": { "type": "string", "enum": ["", "all", "men", "women", "unisex"] },
+        "scopeProductIds": { "type": "array", "description": "Danh sách mã sản phẩm áp dụng (tối đa 50)" },
         "active": { "type": "boolean" },
         "expiresAt": { "type": "string", "minLength": 8, "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -128,6 +131,9 @@
         "wholesaleDiscount": { "type": "number" },
         "memberTier": { "type": "string", "minLength": 0, "maxLength": 32 },
         "memberDiscount": { "type": "number" },
+        "pointsUsed": { "type": "number" },
+        "pointsDiscount": { "type": "number" },
+        "codDepositRequired": { "type": "number" },
         "discount": { "type": "number" },
         "shippingFee": { "type": "number" },
         "total": { "type": "number" },
@@ -165,6 +171,7 @@
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "roleTitle": { "type": "string", "enum": ["owner", "manager", "staff"] },
+        "allowedSections": { "type": "array", "description": "Danh sách mã phân quyền chi tiết được cấp cho nhân viên (tối đa 25 mục)." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -354,6 +361,10 @@
         "returnDays": { "type": "number" },
         "returnPolicy": { "type": "string", "minLength": 0, "maxLength": 500 },
         "invoiceFooter": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "defaultTheme": { "type": "string", "enum": ["y2k", "editorial", "social", "vintage", "varsity"] },
+        "allowCustomerThemeSwitch": { "type": "boolean" },
+        "codDepositThreshold": { "type": "number" },
+        "codDepositPct": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -453,6 +464,185 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["phoneKey", "note", "pinned", "usualSize", "tags", "updatedAt"]
+    },
+    "HrEmployee": {
+      "title": "HrEmployee",
+      "description": "Tài khoản nhân viên, vai trò, danh sách quyền chi tiết, trạng thái khóa đăng nhập và thông tin lương lưu bền vững trên Firestore theo SHA-256 email.",
+      "type": "object",
+      "properties": {
+        "emailHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kpiRole": { "type": "string", "enum": ["warehouse", "cskh", "manager"] },
+        "position": { "type": "string", "enum": ["cashier", "packer", "support", "manager"] },
+        "roleTitle": { "type": "string", "enum": ["owner", "manager", "staff"] },
+        "allowedSections": { "type": "array", "description": "Danh sách mã quyền chi tiết (tối đa 25 mục)." },
+        "lastLinkedAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "baseMonthlySalary": { "type": "number" },
+        "hourlyRate": { "type": "number" },
+        "mealAllowancePerDay": { "type": "number" },
+        "overtimeMultiplier": { "type": "number" },
+        "latePenaltyPerMinute": { "type": "number" },
+        "salesCommissionPct": { "type": "number" },
+        "gradeLevel": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "emailHash", "id", "email", "fullName", "kpiRole", "position", "roleTitle",
+        "allowedSections", "baseMonthlySalary", "hourlyRate", "mealAllowancePerDay",
+        "overtimeMultiplier", "latePenaltyPerMinute", "salesCommissionPct", "gradeLevel",
+        "active", "createdAt", "updatedAt"
+      ]
+    },
+    "AffiliateProfile": {
+      "title": "AffiliateProfile",
+      "description": "Tài khoản CTV / KOL, cấu hình hoa hồng, thống kê click/đơn hàng, lịch sử đơn và thông báo.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "contactPhone": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "email": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "bankInfo": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "baseCommissionRatePct": { "type": "number" },
+        "commissionRatePct": { "type": "number" },
+        "tierName": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "clicks": { "type": "number" },
+        "orders": { "type": "number" },
+        "pendingOrders": { "type": "number" },
+        "cancelledOrders": { "type": "number" },
+        "revenueTotal": { "type": "number" },
+        "commissionTotal": { "type": "number" },
+        "pendingCommissionTotal": { "type": "number" },
+        "holdingCommissionTotal": { "type": "number" },
+        "unlockedCommissionTotal": { "type": "number" },
+        "commissionPaid": { "type": "number" },
+        "active": { "type": "boolean" },
+        "hasPassword": { "type": "boolean" },
+        "recentOrders": { "type": "array", "description": "Tối đa 50 đơn hàng gần nhất qua mã KOL" },
+        "orderLedger": { "type": "array", "description": "Sổ cái đối soát đơn hàng KOL (tối đa 250 đơn)" },
+        "notifications": { "type": "array", "description": "Thông báo KOL (tối đa 30)" },
+        "affiliateCreatedAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "affiliateUpdatedAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code", "displayName", "contactPhone", "email", "bankInfo",
+        "baseCommissionRatePct", "commissionRatePct", "tierName",
+        "clicks", "orders", "revenueTotal", "commissionTotal", "commissionPaid",
+        "active", "hasPassword", "recentOrders", "orderLedger", "notifications",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "AffiliateCredential": {
+      "title": "AffiliateCredential",
+      "description": "Thông tin xác thực scrypt & session secret của CTV / KOL (chỉ quản lý có quyền KOL truy cập).",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "passwordHash": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "verifierHash": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "emailVerifierHash": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "sessionSecret": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "passwordHash", "updatedAt"]
+    },
+    "AffiliatePayout": {
+      "title": "AffiliatePayout",
+      "description": "Yêu cầu rút hoa hồng của CTV / KOL.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "affiliateCode": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "bankInfo": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "note": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "paid", "rejected"] },
+        "createdAtIso": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "processedAtIso": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "affiliateCode", "displayName", "amount", "bankInfo", "note", "status", "createdAt", "updatedAt"]
+    },
+    "AffiliatePublicAuth": {
+      "title": "AffiliatePublicAuth",
+      "description": "Chỉ mục đăng nhập KOL không chứa PII, khóa bằng PBKDF2-SHA256 hash 64 hex để khôi phục phiên đăng nhập ngay cả trước khi Admin mở trang.",
+      "type": "object",
+      "properties": {
+        "verifierHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "code": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "tierName": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "baseCommissionRatePct": { "type": "number" },
+        "commissionRatePct": { "type": "number" },
+        "clicks": { "type": "number" },
+        "orders": { "type": "number" },
+        "pendingOrders": { "type": "number" },
+        "cancelledOrders": { "type": "number" },
+        "revenueTotal": { "type": "number" },
+        "commissionTotal": { "type": "number" },
+        "pendingCommissionTotal": { "type": "number" },
+        "holdingCommissionTotal": { "type": "number" },
+        "unlockedCommissionTotal": { "type": "number" },
+        "commissionPaid": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "verifierHash", "code", "displayName", "baseCommissionRatePct", "commissionRatePct",
+        "clicks", "orders", "revenueTotal", "commissionTotal", "commissionPaid", "active", "updatedAt"
+      ]
+    },
+    "HrWorkforceSection": {
+      "title": "HrWorkforceSection",
+      "description": "Dữ liệu vận hành nhân sự bền vững (lịch ca, chấm công, KPI, tạm ứng, phiếu lương, đánh giá quý, thông báo, cấu hình GPS/QR).",
+      "type": "object",
+      "properties": {
+        "sectionId": { "type": "string", "enum": ["config", "shifts", "attendance", "advances", "roleKpis", "quarterlyReviews", "payslips", "notices", "leaveSwapRequests"] },
+        "items": { "type": "array", "description": "Danh sách bản ghi theo từng phân hệ HR (tối đa 1000)" },
+        "config": { "type": "object", "description": "Cấu hình tọa độ GPS & secret QR chấm công" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sectionId", "updatedAt"]
+    },
+    "AdminPasscodeConfig": {
+      "title": "AdminPasscodeConfig",
+      "description": "Mã băm scrypt mật khẩu lớp ngoài cổng quản trị lưu bền vững cho chủ sở hữu.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["passcode"] },
+        "salt": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "hash": { "type": "string", "minLength": 64, "maxLength": 200 },
+        "updatedByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "salt", "hash", "updatedByEmail", "updatedAtMs", "updatedAt"]
+    },
+    "KolMediaKitAsset": {
+      "title": "KolMediaKitAsset",
+      "description": "Bộ tư liệu ảnh, video và caption mẫu dành cho CTV / KOL tải về đăng bài.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mediaType": { "type": "string", "enum": ["image", "video", "pack"] },
+        "mediaUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "productCode": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "captionTemplate": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "hashtags": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "updatedAtIso": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "mediaType", "mediaUrl", "captionTemplate", "hashtags", "updatedAt"]
     }
   },
   "firestore": {
@@ -535,6 +725,38 @@
     "/customerInternalNotes/{phoneKey}": {
       "schema": { "$ref": "#/entities/CustomerInternalNote" },
       "description": "Ghi chú nội bộ khách hàng CRM, nhãn phân loại và size quen thuộc (chỉ admin)."
+    },
+    "/hrEmployees/{emailHash}": {
+      "schema": { "$ref": "#/entities/HrEmployee" },
+      "description": "Hồ sơ tài khoản nhân viên, phân quyền chi tiết và trạng thái khóa đăng nhập cổng quản trị lưu bền vững theo SHA-256 email."
+    },
+    "/affiliates/{affiliateCode}": {
+      "schema": { "$ref": "#/entities/AffiliateProfile" },
+      "description": "Hồ sơ CTV / KOL, tỷ lệ hoa hồng, doanh số và thông báo lưu bền vững trên Firestore."
+    },
+    "/affiliateCredentials/{affiliateCode}": {
+      "schema": { "$ref": "#/entities/AffiliateCredential" },
+      "description": "Thông tin xác thực mật khẩu băm & secret phiên KOL (chỉ quản lý quyền KOL truy cập)."
+    },
+    "/affiliatePayouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/AffiliatePayout" },
+      "description": "Lịch sử yêu cầu rút hoa hồng và trạng thái chuyển khoản của CTV / KOL."
+    },
+    "/affiliatePublicAuth/{verifierHash}": {
+      "schema": { "$ref": "#/entities/AffiliatePublicAuth" },
+      "description": "Chỉ mục xác thực KOL không chứa PII dùng để khôi phục đăng nhập KOL sau khi rebuild ứng dụng."
+    },
+    "/hrWorkforceData/{sectionId}": {
+      "schema": { "$ref": "#/entities/HrWorkforceSection" },
+      "description": "Dữ liệu vận hành nhân sự bền vững (lịch ca, chấm công, KPI, tạm ứng, phiếu lương, đánh giá quý, cấu hình GPS/QR)."
+    },
+    "/adminConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AdminPasscodeConfig" },
+      "description": "Cấu hình bảo mật cổng quản trị chỉ dành cho chủ sở hữu."
+    },
+    "/kolMediaKit/{assetId}": {
+      "schema": { "$ref": "#/entities/KolMediaKitAsset" },
+      "description": "Kho tư liệu ảnh/video và caption mẫu dành cho cộng tác viên và KOL."
     }
   }
 }

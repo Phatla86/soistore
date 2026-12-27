@@ -4,6 +4,7 @@ import { Printer, X } from 'lucide-react';
 import type { Order, ShopInfo } from '../types';
 import { formatVND, ORDER_STATUS_LABELS } from '../utils/commerce';
 import { formatCarrierLabel } from '../utils/shipping';
+import { buildPackingProofUrl } from '../utils/operationsPro';
 
 interface BatchPrintModalProps {
   open: boolean;
@@ -19,11 +20,11 @@ export function BatchPrintModal({ open, onClose, orders, shopInfo }: BatchPrintM
   useEffect(() => {
     if (!open || orders.length === 0) return;
     let cancelled = false;
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
     Promise.all(
       orders.map(async (order) => {
-        const codVal = order.paymentStatus === 'paid' ? 0 : Math.round(order.total);
-        const payload = `SOI:${order.orderCode}|${order.waybillCode || ''}|COD:${codVal}`;
-        const url = await QRCode.toDataURL(payload, { width: 120, margin: 1 }).catch(() => '');
+        const payload = buildPackingProofUrl(origin, order.orderCode);
+        const url = await QRCode.toDataURL(payload, { width: 140, margin: 1 }).catch(() => '');
         return [order.id, url] as const;
       }),
     ).then((pairs) => {
@@ -147,11 +148,16 @@ export function BatchPrintModal({ open, onClose, orders, shopInfo }: BatchPrintM
                     )}
                   </div>
                   {qrUrl && (
-                    <img
-                      src={qrUrl}
-                      alt={`Mã QR đơn ${order.orderCode}`}
-                      className="h-20 w-20 shrink-0 rounded border border-slate-200 bg-white p-0.5"
-                    />
+                    <div className="shrink-0 text-center">
+                      <img
+                        src={qrUrl}
+                        alt={`Mã QR xác nhận đóng gói đơn ${order.orderCode}`}
+                        className="h-20 w-20 rounded border border-slate-200 bg-white p-0.5"
+                      />
+                      <p className="mt-0.5 font-mono text-[8px] font-bold text-slate-500">
+                        QUÉT ĐÓNG GÓI
+                      </p>
+                    </div>
                   )}
                 </div>
 
@@ -177,6 +183,7 @@ export function BatchPrintModal({ open, onClose, orders, shopInfo }: BatchPrintM
                 <table className="mt-3 w-full border-y border-slate-200 text-left text-[11px]">
                   <thead className="bg-slate-50 text-slate-600">
                     <tr>
+                      <th className="w-7 py-1.5 pr-1 text-center" aria-label="Tick nhặt hàng">✓</th>
                       <th className="py-1.5 pr-2">Sản phẩm</th>
                       <th className="px-2 py-1.5">Màu / Size</th>
                       <th className="px-1.5 py-1.5 text-center">SL</th>
@@ -186,9 +193,15 @@ export function BatchPrintModal({ open, onClose, orders, shopInfo }: BatchPrintM
                   <tbody className="divide-y divide-slate-100">
                     {order.items.map((item, idx) => (
                       <tr key={idx}>
+                        <td className="py-1.5 pr-1 text-center">
+                          <span
+                            className="inline-block h-3.5 w-3.5 rounded-[3px] border border-slate-500"
+                            aria-hidden="true"
+                          />
+                        </td>
                         <td className="py-1.5 pr-2 font-medium text-slate-900">{item.name}</td>
-                        <td className="px-2 py-1.5 text-slate-600">
-                          {item.color} / {item.size}
+                        <td className="px-2 py-1.5 font-semibold text-slate-700">
+                          {item.color} / <span className="font-mono">{item.size}</span>
                         </td>
                         <td className="px-1.5 py-1.5 text-center font-mono font-bold">{item.quantity}</td>
                         {layout === 'a5' && (

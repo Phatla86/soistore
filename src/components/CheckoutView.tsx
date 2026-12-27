@@ -154,6 +154,10 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
   const [checkingGiftCard, setCheckingGiftCard] = useState(false);
   const [giftCardMsg, setGiftCardMsg] = useState('');
 
+  // Direct loyalty points redemption (1 điểm = 1.000₫, tối đa 30% tạm tính)
+  const [redeemPointsEnabled, setRedeemPointsEnabled] = useState(false);
+  const [pointsToRedeem, setPointsToRedeem] = useState(0);
+
   // VAT invoice request
   const [needVat, setNeedVat] = useState(false);
   const [vatCompany, setVatCompany] = useState('');
@@ -232,10 +236,32 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
     giftWrap,
   });
 
-  const giftCardDiscount = appliedGiftCard
-    ? Math.min(totals.total, appliedGiftCard.balance)
+  const maxRedeemablePoints = user
+    ? Math.max(
+        0,
+        Math.min(
+          loyaltyStatus.points || 0,
+          Math.floor((totals.subtotal * 0.3) / 1000),
+          Math.floor(totals.total / 1000),
+        ),
+      )
     : 0;
-  const finalPayableTotal = Math.max(0, totals.total - giftCardDiscount);
+  const activePointsUsed = redeemPointsEnabled
+    ? Math.max(0, Math.min(maxRedeemablePoints, Math.round(pointsToRedeem || maxRedeemablePoints)))
+    : 0;
+  const pointsDiscount = activePointsUsed * 1000;
+  const afterPointsTotal = Math.max(0, totals.total - pointsDiscount);
+  const giftCardDiscount = appliedGiftCard
+    ? Math.min(afterPointsTotal, appliedGiftCard.balance)
+    : 0;
+  const finalPayableTotal = Math.max(0, afterPointsTotal - giftCardDiscount);
+  const codDepositThreshold = shopInfo.codDepositThreshold || 0;
+  const codDepositPct = shopInfo.codDepositPct || 20;
+  const requiresCodDeposit =
+    paymentMethod === 'cod' && codDepositThreshold > 0 && finalPayableTotal >= codDepositThreshold;
+  const codDepositAmount = requiresCodDeposit
+    ? Math.max(20000, Math.round((finalPayableTotal * codDepositPct) / 100))
+    : 0;
 
   const submitPostOrderExtras = useCallback(
     async (createdOrder: Order) => {
@@ -341,6 +367,7 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
           note: [
             note.trim(),
             deliveryMode === 'pickup' ? 'Khách nhận tại cửa hàng (Click & Collect)' : '',
+            activePointsUsed > 0 ? `Đổi ${activePointsUsed} điểm thành viên (-${formatVND(pointsDiscount)})` : '',
             appliedGiftCard ? `Thẻ quà tặng ${appliedGiftCard.code} (-${formatVND(giftCardDiscount)})` : '',
             needVat && vatTaxCode ? `Yêu cầu hóa đơn VAT MST ${vatTaxCode}` : '',
             deliverySlot ? `Khung giờ giao: ${deliverySlot}` : '',
@@ -354,6 +381,7 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
           referralCode,
           giftWrap,
           giftMessage,
+          ...(activePointsUsed > 0 ? { pointsUsed: activePointsUsed, pointsDiscount } : {}),
         });
         await submitPostOrderExtras(created);
         setPendingSession(null);
@@ -579,7 +607,9 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
       note: [
         note.trim(),
         deliveryMode === 'pickup' ? 'Khách nhận tại cửa hàng (Click & Collect)' : '',
+        activePointsUsed > 0 ? `Đổi ${activePointsUsed} điểm thành viên (-${formatVND(pointsDiscount)})` : '',
         appliedGiftCard ? `Thẻ quà tặng ${appliedGiftCard.code} (-${formatVND(giftCardDiscount)})` : '',
+        codDepositAmount > 0 ? `Đơn COD vượt ngưỡng — yêu cầu cọc VietQR ${formatVND(codDepositAmount)} (${codDepositPct}%)` : '',
         needVat && vatTaxCode ? `Yêu cầu hóa đơn VAT MST ${vatTaxCode}` : '',
         deliverySlot ? `Khung giờ giao: ${deliverySlot}` : '',
         giftWrap && hidePriceReceipt ? 'Ẩn giá trên phiếu giao (Quà tặng)' : '',
@@ -589,6 +619,8 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
       referralCode,
       giftWrap,
       giftMessage,
+      ...(activePointsUsed > 0 ? { pointsUsed: activePointsUsed, pointsDiscount } : {}),
+      ...(codDepositAmount > 0 ? { codDepositRequired: codDepositAmount } : {}),
     });
     await submitPostOrderExtras(created);
     setConfirmedOrder(created);
@@ -821,6 +853,50 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
         </div>
       )}
 
+      {/* Direct Loyalty Points Redemption */}
+      {user && maxRedeemablePoints > 0 && (
+        <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-xs">
+          <label className="flex cursor-pointer items-center justify-between gap-2">
+            <span className="flex items-center gap-2 font-semibold text-emerald-950">
+              <input
+                type="checkbox"
+                checked={redeemPointsEnabled}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setRedeemPointsEnabled(checked);
+                  if (checked && pointsToRedeem <= 0) {
+                    setPointsToRedeem(maxRedeemablePoints);
+                  }
+                }}
+                className="h-4 w-4 accent-emerald-600"
+              />
+              Đổi điểm thành viên ({loyaltyStatus.points} điểm)
+            </span>
+            <span className="font-mono font-bold text-emerald-700">
+              Tối đa -{formatVND(maxRedeemablePoints * 1000)}
+            </span>
+          </label>
+          {redeemPointsEnabled && (
+            <div className="mt-2.5 flex items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                max={maxRedeemablePoints}
+                aria-label="Số điểm muốn đổi"
+                value={activePointsUsed}
+                onChange={(e) =>
+                  setPointsToRedeem(Math.max(1, Math.min(maxRedeemablePoints, Math.round(Number(e.target.value) || 0))))
+                }
+                className="h-8 w-24 rounded-lg border border-emerald-300 bg-white px-2.5 font-mono text-xs text-[#141413]"
+              />
+              <span className="text-[11px] text-emerald-900">
+                điểm = <strong className="font-mono">-{formatVND(pointsDiscount)}</strong> (1 điểm = 1.000₫)
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Gift Card Code Input */}
       <div className="mt-4 border-t border-[#E4E4E0] pt-4">
         <label htmlFor={`chk-giftcard${idSuffix}`} className="flex items-center gap-1.5 text-xs font-semibold text-[#141413]">
@@ -879,6 +955,12 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
           <div className="flex justify-between text-emerald-700">
             <dt>Voucher ({appliedVoucher?.code})</dt>
             <dd className="font-mono tabular-nums">-{formatVND(totals.discount)}</dd>
+          </div>
+        )}
+        {pointsDiscount > 0 && (
+          <div className="flex justify-between text-emerald-700">
+            <dt>Đổi điểm thành viên ({activePointsUsed} điểm)</dt>
+            <dd className="font-mono tabular-nums">-{formatVND(pointsDiscount)}</dd>
           </div>
         )}
         {giftCardDiscount > 0 && appliedGiftCard && (
@@ -1460,6 +1542,33 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
                   );
                 })}
               </div>
+              {requiresCodDeposit && (
+                <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="font-bold">
+                        Đơn COD từ {formatVND(codDepositThreshold)} cần cọc trước {codDepositPct}% ({formatVND(codDepositAmount)})
+                      </p>
+                      <p className="leading-relaxed text-amber-900">
+                        Chính sách xác thực đơn giá trị cao của {shopInfo.brandName || 'SỢI STORE'}. Sau khi đặt đơn, bạn chỉ cần chuyển cọc{' '}
+                        <strong className="font-mono">{formatVND(codDepositAmount)}</strong> qua VietQR ({shopInfo.bankName} · STK{' '}
+                        <strong className="font-mono">{shopInfo.accountNumber}</strong>) — phần còn lại{' '}
+                        <strong className="font-mono">{formatVND(finalPayableTotal - codDepositAmount)}</strong> thanh toán khi nhận hàng.
+                      </p>
+                      {shopInfo.enableVietQR && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMethod('vietqr')}
+                          className="mt-1 inline-flex h-8 items-center rounded-lg bg-[#1D4ED8] px-3 text-[11px] font-semibold text-white hover:bg-[#1E40AF]"
+                        >
+                          Chuyển sang thanh toán VietQR toàn bộ (Nhanh hơn)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
             {/* Mobile Submit CTA & COD Risk Warning */}
             <div className="md:hidden">

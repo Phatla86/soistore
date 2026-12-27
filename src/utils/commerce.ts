@@ -1,4 +1,4 @@
-import type { CartItem, LoyaltyTier, Order, OrderStatus, PaymentMethod, Product, Review, Voucher } from '../types';
+import type { CartItem, LoyaltyTier, Order, OrderStatus, PaymentMethod, PaymentStatus, Product, Review, Voucher } from '../types';
 export type { LoyaltyTier } from '../types';
 
 export const FREE_SHIPPING_THRESHOLD = 499000;
@@ -65,11 +65,17 @@ export interface ShopPricingConfig {
   giftWrap?: boolean;
 }
 
+export interface VoucherEvalContext {
+  userUsageCount?: number;
+  cartItems?: Array<{ productId: string; category?: string }>;
+}
+
 export function evaluateVoucher(
   voucher: Voucher | null | undefined,
   subtotal: number,
   nowMs: number = Date.now(),
   shippingFeeBase: number = STANDARD_SHIPPING_FEE,
+  context?: VoucherEvalContext,
 ): VoucherEvaluation {
   if (!voucher) {
     return { valid: false, reason: 'Mã giảm giá không tồn tại.', discount: 0, shippingDiscount: 0 };
@@ -80,9 +86,48 @@ export function evaluateVoucher(
   if (voucher.usedCount >= voucher.usageLimit) {
     return { valid: false, reason: 'Mã giảm giá đã hết lượt sử dụng.', discount: 0, shippingDiscount: 0 };
   }
+  if (
+    voucher.perUserLimit &&
+    voucher.perUserLimit > 0 &&
+    typeof context?.userUsageCount === 'number' &&
+    context.userUsageCount >= voucher.perUserLimit
+  ) {
+    return {
+      valid: false,
+      reason: `Mỗi khách chỉ được dùng mã ${voucher.code} tối đa ${voucher.perUserLimit} lần.`,
+      discount: 0,
+      shippingDiscount: 0,
+    };
+  }
   const expiresMs = Date.parse(voucher.expiresAt);
   if (Number.isFinite(expiresMs) && expiresMs < nowMs) {
     return { valid: false, reason: 'Mã giảm giá đã hết hạn.', discount: 0, shippingDiscount: 0 };
+  }
+  if (context?.cartItems && context.cartItems.length > 0) {
+    if (voucher.scopeCategory && voucher.scopeCategory !== 'all') {
+      const hasCat = context.cartItems.some((item) => item.category === voucher.scopeCategory);
+      if (!hasCat) {
+        const catLabel = CATEGORY_LABELS[voucher.scopeCategory] || voucher.scopeCategory;
+        return {
+          valid: false,
+          reason: `Mã ${voucher.code} chỉ áp dụng cho danh mục ${catLabel}.`,
+          discount: 0,
+          shippingDiscount: 0,
+        };
+      }
+    }
+    if (Array.isArray(voucher.scopeProductIds) && voucher.scopeProductIds.length > 0) {
+      const allowedSet = new Set(voucher.scopeProductIds);
+      const hasProd = context.cartItems.some((item) => allowedSet.has(item.productId));
+      if (!hasProd) {
+        return {
+          valid: false,
+          reason: `Mã ${voucher.code} không áp dụng cho các sản phẩm đang có trong giỏ.`,
+          discount: 0,
+          shippingDiscount: 0,
+        };
+      }
+    }
   }
   if (subtotal < voucher.minOrderAmount) {
     return {
@@ -451,6 +496,9 @@ function getOrderTimestampMs(order: Order): number {
   if (raw && typeof raw === 'object' && 'seconds' in raw && typeof (raw as { seconds: number }).seconds === 'number') {
     return (raw as { seconds: number }).seconds * 1000;
   }
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw;
+  }
   if (typeof raw === 'string') {
     const parsed = Date.parse(raw);
     if (Number.isFinite(parsed)) return parsed;
@@ -727,23 +775,158 @@ export function generateReferralCode(uid: string): string {
   return `SOI-REF-${part}`;
 }
 
+export interface AdminPermissionOption {
+  id: string;
+  label: string;
+  group: 'Bán hàng' | 'Kho & Sản phẩm' | 'Nội dung & Đánh giá' | 'Nhân sự & Hệ thống';
+}
+
+export const ADMIN_PERMISSION_SECTIONS: AdminPermissionOption[] = [
+  { id: 'analytics', label: 'Tổng quan & Lãi lỗ', group: 'Bán hàng' },
+  { id: 'orders', label: 'Quản lý đơn hàng', group: 'Bán hàng' },
+  { id: 'pos', label: 'Bán tại quầy (POS)', group: 'Bán hàng' },
+  { id: 'returns', label: 'Đổi size / Trả hàng', group: 'Bán hàng' },
+  { id: 'uniforms', label: 'Đặt đồng phục & Sỉ', group: 'Bán hàng' },
+  { id: 'vouchers', label: 'Voucher & Flash Sale', group: 'Bán hàng' },
+  { id: 'gift_cards', label: 'Thẻ quà tặng', group: 'Bán hàng' },
+  { id: 'kol', label: 'Quản lý KOL / CTV', group: 'Bán hàng' },
+  { id: 'products', label: 'Sản phẩm & Kho', group: 'Kho & Sản phẩm' },
+  { id: 'articles', label: 'Bài viết & Tạp chí', group: 'Nội dung & Đánh giá' },
+  { id: 'reviews', label: 'Đánh giá sản phẩm', group: 'Nội dung & Đánh giá' },
+  { id: 'crm', label: 'Khách hàng (CRM)', group: 'Nội dung & Đánh giá' },
+  { id: 'notifications', label: 'Nhắc hàng & ZNS/Email', group: 'Nội dung & Đánh giá' },
+  { id: 'support', label: 'Hội thoại & Tin nhắn nhanh', group: 'Nội dung & Đánh giá' },
+  { id: 'checklist', label: 'Checklist vận hành', group: 'Nhân sự & Hệ thống' },
+  { id: 'hr', label: 'Nhân sự, Lương & Phân quyền', group: 'Nhân sự & Hệ thống' },
+  { id: 'extensions', label: 'Tiện ích & Workspace', group: 'Nhân sự & Hệ thống' },
+  { id: 'audit', label: 'Nhật ký quản trị', group: 'Nhân sự & Hệ thống' },
+  { id: 'shop', label: 'Cài đặt shop', group: 'Nhân sự & Hệ thống' },
+];
+
+export const VALID_PERMISSION_SECTION_IDS = new Set(ADMIN_PERMISSION_SECTIONS.map((s) => s.id));
+
+export const DEFAULT_STAFF_SECTIONS = [
+  'orders',
+  'pos',
+  'returns',
+  'crm',
+  'uniforms',
+  'notifications',
+  'support',
+  'checklist',
+  'hr',
+];
+
+export const DEFAULT_MANAGER_SECTIONS = ADMIN_PERMISSION_SECTIONS.map((s) => s.id).filter(
+  (id) => id !== 'audit' && id !== 'shop' && id !== 'extensions',
+);
+
+export const ROLE_PERMISSION_PRESETS: Record<
+  'cashier' | 'packer' | 'support' | 'manager',
+  { label: string; roleTitle: 'staff' | 'manager'; sections: string[] }
+> = {
+  cashier: {
+    label: 'Thu ngân / Bán hàng',
+    roleTitle: 'staff',
+    sections: ['orders', 'pos', 'returns', 'vouchers', 'gift_cards', 'crm', 'checklist', 'hr'],
+  },
+  packer: {
+    label: 'Kho / Đóng gói',
+    roleTitle: 'staff',
+    sections: ['orders', 'products', 'returns', 'uniforms', 'checklist', 'hr'],
+  },
+  support: {
+    label: 'CSKH / Chăm sóc khách',
+    roleTitle: 'staff',
+    sections: ['orders', 'returns', 'crm', 'notifications', 'reviews', 'support', 'checklist', 'hr'],
+  },
+  manager: {
+    label: 'Quản lý vận hành',
+    roleTitle: 'manager',
+    sections: DEFAULT_MANAGER_SECTIONS,
+  },
+};
+
+export function normalizeAllowedSections(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const unique = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    // Map legacy consolidated section aliases cleanly
+    if (clean === 'inventory') unique.add('products');
+    else if (clean === 'quick_replies') unique.add('support');
+    else if (clean === 'kpi' || clean === 'roles') unique.add('hr');
+    else if (clean === 'suite100') unique.add('extensions');
+    else if (VALID_PERMISSION_SECTION_IDS.has(clean)) unique.add(clean);
+  }
+  return Array.from(unique);
+}
+
 export function canAccessAdminSection(
   roleTitle: 'owner' | 'manager' | 'staff',
   isBootstrapAdmin: boolean,
   section: string,
+  customAllowedSections?: string[] | null,
 ): boolean {
   if (isBootstrapAdmin || roleTitle === 'owner') return true;
-  if (roleTitle === 'manager') return section !== 'roles';
-  // staff: focused on fulfillment, returns, CRM verification, uniform inquiries, notifications, checklist, and live support
+
+  // Normalize consolidated legacy section IDs
+  const normalizedSection =
+    section === 'inventory'
+      ? 'products'
+      : section === 'quick_replies'
+        ? 'support'
+        : section === 'kpi'
+          ? 'hr'
+          : section === 'suite100'
+            ? 'extensions'
+            : section;
+
+  // When explicit custom permissions are assigned on the employee profile, enforce them strictly
+  if (Array.isArray(customAllowedSections) && customAllowedSections.length > 0) {
+    const allowedSet = new Set(normalizeAllowedSections(customAllowedSections) || []);
+    // Always keep employee self-service HR accessible so staff can clock in, view shifts/payslips
+    if (normalizedSection === 'hr') return true;
+    // Keep audit/shop/roles owner-only unless explicitly allowed for manager
+    if (normalizedSection === 'roles') return false;
+    return allowedSet.has(normalizedSection);
+  }
+
+  if (roleTitle === 'manager') {
+    // Manager cannot access roles, audit log, edit shop info, or feature extension tabs
+    return (
+      normalizedSection !== 'roles' &&
+      normalizedSection !== 'audit' &&
+      normalizedSection !== 'shop' &&
+      normalizedSection !== 'extensions'
+    );
+  }
+  // Default staff permissions
   return (
-    section === 'orders' ||
-    section === 'returns' ||
-    section === 'crm' ||
-    section === 'uniforms' ||
-    section === 'notifications' ||
-    section === 'support' ||
-    section === 'quick_replies' ||
-    section === 'checklist'
+    normalizedSection === 'orders' ||
+    normalizedSection === 'pos' ||
+    normalizedSection === 'returns' ||
+    normalizedSection === 'crm' ||
+    normalizedSection === 'uniforms' ||
+    normalizedSection === 'notifications' ||
+    normalizedSection === 'support' ||
+    normalizedSection === 'checklist' ||
+    normalizedSection === 'hr'
+  );
+}
+
+/**
+ * Returns the exact ordered list of AdminPermissionOption section IDs accessible to a user.
+ * Shared single source of truth for /staff, /admin, and automated tests.
+ */
+export function getAllowedAdminSectionIds(
+  roleTitle: 'owner' | 'manager' | 'staff',
+  isBootstrapAdmin: boolean,
+  customAllowedSections?: string[] | null,
+): string[] {
+  return ADMIN_PERMISSION_SECTIONS.map((s) => s.id).filter((id) =>
+    canAccessAdminSection(roleTitle, isBootstrapAdmin, id, customAllowedSections),
   );
 }
 
@@ -802,6 +985,119 @@ export function computeOrderRestockUpdates(
     });
   }
   return updates;
+}
+
+export interface OrderInventoryDelta {
+  productId: string;
+  productName: string;
+  sku: string;
+  /** Negative when deducting on sale/confirmation, positive when restoring on cancellation/failure */
+  delta: number;
+  qtyAbs: number;
+  newStock: number;
+  nextVariantStock?: Record<string, number>;
+}
+
+export interface OrderInventoryTransition {
+  action: 'deduct' | 'restore' | 'none';
+  nextInventoryApplied: boolean;
+  totalUnits: number;
+  updates: OrderInventoryDelta[];
+}
+
+/**
+ * Computes exact inventory mutation for any order status / payment status transition.
+ * Guarantees idempotency:
+ * - Deducts exactly once when order becomes confirmed / shipping / delivered / paid (unless cancelled).
+ * - Restores exactly once when a previously deducted order becomes cancelled.
+ * - Never creates phantom stock or double-deducts.
+ */
+export function computeOrderInventoryTransition(
+  order: Pick<Order, 'items' | 'inventoryApplied'> | null | undefined,
+  nextStatus: OrderStatus,
+  nextPaymentStatus: PaymentStatus,
+  products: Product[],
+): OrderInventoryTransition {
+  const alreadyApplied = Boolean(order?.inventoryApplied);
+  if (!order || !Array.isArray(order.items) || order.items.length === 0) {
+    return { action: 'none', nextInventoryApplied: alreadyApplied, totalUnits: 0, updates: [] };
+  }
+
+  const isDeductTarget =
+    nextStatus === 'confirmed' ||
+    nextStatus === 'shipping' ||
+    nextStatus === 'delivered' ||
+    (nextPaymentStatus === 'paid' && nextStatus !== 'cancelled');
+  const isRestoreTarget = nextStatus === 'cancelled';
+
+  if (isRestoreTarget && alreadyApplied) {
+    const restock = computeOrderRestockUpdates(order, products);
+    const totalUnits = restock.reduce((sum, u) => sum + u.addedQty, 0);
+    return {
+      action: 'restore',
+      nextInventoryApplied: false,
+      totalUnits,
+      updates: restock.map((u) => ({
+        productId: u.productId,
+        productName: u.productName,
+        sku: u.sku,
+        delta: u.addedQty,
+        qtyAbs: u.addedQty,
+        newStock: u.newStock,
+        ...(u.nextVariantStock ? { nextVariantStock: u.nextVariantStock } : {}),
+      })),
+    };
+  }
+
+  if (isDeductTarget && !alreadyApplied) {
+    const deltasByProduct = new Map<string, { totalQty: number; variantDeltas: Record<string, number> }>();
+    for (const item of order.items) {
+      const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+      if (!item.productId || qty <= 0) continue;
+      const entry = deltasByProduct.get(item.productId) || { totalQty: 0, variantDeltas: {} };
+      entry.totalQty += qty;
+      const vk = variantStockKey(item.color || '', item.size || '');
+      entry.variantDeltas[vk] = (entry.variantDeltas[vk] || 0) + qty;
+      deltasByProduct.set(item.productId, entry);
+    }
+
+    const updates: OrderInventoryDelta[] = [];
+    let totalUnits = 0;
+    for (const [productId, delta] of deltasByProduct.entries()) {
+      if (delta.totalQty <= 0) continue;
+      const prod = products.find((p) => p.id === productId);
+      if (!prod) continue;
+      const newStock = Math.max(0, Math.floor((Number(prod.stock) || 0) - delta.totalQty));
+      let nextVariantStock: Record<string, number> | undefined;
+      if (prod.variantStock && typeof prod.variantStock === 'object' && Object.keys(prod.variantStock).length > 0) {
+        nextVariantStock = { ...prod.variantStock };
+        for (const [vk, qty] of Object.entries(delta.variantDeltas)) {
+          if (vk in nextVariantStock) {
+            nextVariantStock[vk] = Math.max(0, Math.floor((Number(nextVariantStock[vk]) || 0) - qty));
+          }
+        }
+      }
+      totalUnits += delta.totalQty;
+      updates.push({
+        productId: prod.id,
+        productName: prod.name,
+        sku: prod.sku,
+        delta: -delta.totalQty,
+        qtyAbs: delta.totalQty,
+        newStock,
+        ...(nextVariantStock ? { nextVariantStock } : {}),
+      });
+    }
+
+    return {
+      action: 'deduct',
+      nextInventoryApplied: true,
+      totalUnits,
+      updates,
+    };
+  }
+
+  return { action: 'none', nextInventoryApplied: alreadyApplied, totalUnits: 0, updates: [] };
 }
 
 export interface ExtendedAnalytics {

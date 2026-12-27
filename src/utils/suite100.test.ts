@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SUITE_100_FEATURES,
+  SUITE100_ARRAY_SECTION_KEYS,
   buildFacebookCatalogCsv,
   checkFraudRiskScore,
   computeBomUnitCost,
@@ -14,10 +15,15 @@ import {
   computeNegativeMarginAlert,
   computePnlStatement,
   computeWavePickingList,
+  createDefaultSuite100State,
   estimateDeliveryWindow,
   parseCodReconciliationCsv,
   recommendSizeFromFitProfile,
   runDataHealthCheck,
+  sanitizeSuite100RbacMatrix,
+  sanitizeSuite100Settings,
+  sanitizeSuite100State,
+  stripUnsafeObjectKeys,
 } from './suite100';
 import type { Order, Product } from '../types';
 
@@ -143,4 +149,57 @@ test('wave picking, badges, data health and catalog CSV work properly', () => {
   assert.ok(computeCustomerBadges([sampleOrder], 1).length >= 2);
   assert.equal(runDataHealthCheck([sampleProduct], [sampleOrder]).every((x) => x.severity === 'ok'), true);
   assert.match(buildFacebookCatalogCsv([sampleProduct]), /BT-1/);
+});
+
+test('stripUnsafeObjectKeys removes prototype-pollution keys and handles non-objects', () => {
+  const malicious = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"x":1},"prototype":{"y":2},"safe":42}');
+  const cleaned = stripUnsafeObjectKeys(malicious);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, 'constructor'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, 'prototype'), false);
+  assert.equal(cleaned.safe, 42);
+  assert.deepEqual(stripUnsafeObjectKeys(['a']), {});
+  assert.deepEqual(stripUnsafeObjectKeys(null), {});
+});
+
+test('sanitizeSuite100Settings clamps invalid numbers and rejects invalid currencies', () => {
+  const base = createDefaultSuite100State().settings;
+  const sanitized = sanitizeSuite100Settings(base, {
+    usdRate: 0,
+    jpyRate: Number.NaN,
+    krwRate: -5,
+    giftWrapFee: -10000,
+    paymentIncentivePct: 999,
+    goalMonthlyRevenue: -10,
+    defaultCurrency: 'EUR',
+    popupCode: '  hello20  ',
+  });
+  assert.equal(sanitized.usdRate, 1000);
+  assert.equal(sanitized.jpyRate, base.jpyRate);
+  assert.equal(sanitized.krwRate, 0.1);
+  assert.equal(sanitized.giftWrapFee, 0);
+  assert.equal(sanitized.paymentIncentivePct, 50);
+  assert.equal(sanitized.goalMonthlyRevenue, 1_000_000);
+  assert.equal(sanitized.defaultCurrency, base.defaultCurrency);
+  assert.equal(sanitized.popupCode, 'HELLO20');
+});
+
+test('sanitizeSuite100RbacMatrix and sanitizeSuite100State repair corrupted inputs', () => {
+  const base = createDefaultSuite100State();
+  const rbac = sanitizeSuite100RbacMatrix(base.rbacMatrix, {
+    orders: { manager: 'yes', staff: false },
+    __proto__: { manager: true, staff: true },
+  });
+  assert.equal(rbac.orders.manager, base.rbacMatrix.orders.manager);
+  assert.equal(rbac.orders.staff, false);
+
+  const repaired = sanitizeSuite100State({
+    polls: 'not-an-array',
+    wallets: null,
+    settings: { usdRate: 25000 },
+  });
+  for (const key of SUITE100_ARRAY_SECTION_KEYS) {
+    assert.equal(Array.isArray(repaired[key]), true, `Expected ${String(key)} to be repaired into an array`);
+  }
+  assert.equal(repaired.settings.usdRate, 25000);
 });

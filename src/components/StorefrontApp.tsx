@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ArrowUp, BookOpen, Camera, Check, ChevronDown, Copy, Eye, Gift, Globe, Heart, Layers, Moon, PackageSearch, Paintbrush, Phone, Scale, Search, ShieldCheck, ShoppingBag, SlidersHorizontal, Star, Sun, X, Zap } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, ArrowUp, BookOpen, Camera, Check, ChevronDown, Copy, Eye, Gift, Globe, Heart, Layers, Moon, PackageSearch, Paintbrush, Palette, Phone, Scale, Search, ShieldCheck, ShoppingBag, SlidersHorizontal, Star, Sun, Users, X, Zap } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import heroCampaignImg from '../assets/images/hero_tshirt_campaign_1797908455941.jpg';
 import { CATEGORY_LABELS, filterAndSortProducts, formatVND } from '../utils/commerce';
@@ -10,6 +10,15 @@ import { useScrollReveal } from '../hooks/useScrollReveal';
 import { useStoreExtensions } from '../hooks/useStoreExtensions';
 import type { Product, SizeOption } from '../types';
 import { countActiveShopFilters } from '../utils/mobileLayout';
+import {
+  extractWishlistCodeFromSearch,
+  matchesStorefrontVibe,
+  STOREFRONT_VIBES,
+  type StorefrontVibeId,
+} from '../utils/essentialOps';
+import { extractGroupCodeFromSearch } from '../utils/operationsPro';
+import { SharedWishlistModal } from './SharedWishlistModal';
+import { GroupOrderModal } from './GroupOrderModal';
 import { BundleBuilderModal } from './BundleBuilderModal';
 import { CartDrawer } from './CartDrawer';
 import { CheckoutView } from './CheckoutView';
@@ -34,6 +43,23 @@ import { SupportChatWidget } from './SupportChatWidget';
 import { ToastStack } from './ToastStack';
 import { UniformOrderModal } from './UniformOrderModal';
 import { VisualSearchModal } from './VisualSearchModal';
+import {
+  CommunityOotdSection,
+  FitAndGroupOrderSection,
+  TopBestSellersSection,
+} from './GenZConversionSections';
+import { BrandLogo } from './BrandLogo';
+import { PolicyModal, type PolicyTabId } from './PolicyModal';
+import {
+  GENZ_THEMES,
+  GENZ_THEME_STORAGE_KEY,
+  applyThemeFavicon,
+  getLowStockAlertLabel,
+  getProductSizeStock,
+  getSavedGenZThemeId,
+  rankTopBestSellers,
+  type GenZThemeId,
+} from '../utils/genzThemes';
 
 function formatCountdown(msRemaining: number): string {
   const totalSec = Math.max(0, Math.floor(msRemaining / 1000));
@@ -70,12 +96,12 @@ function getProductBadges(product: Product): ProductBadge[] {
 
 function badgeClassName(tone: ProductBadge['tone']): string {
   if (tone === 'discount') {
-    return 'bg-[#1D4ED8] text-white';
+    return 'soi-acid-badge border border-[#141413] font-extrabold';
   }
   if (tone === 'accent') {
-    return 'bg-[#141413]/90 text-white';
+    return 'bg-[#1D4ED8] text-white border border-[#141413]';
   }
-  return 'border border-[#E3DDD2] bg-[#FAF8F4]/95 text-[#141413]';
+  return 'border border-[#141413] bg-white/95 text-[#141413]';
 }
 
 export function StorefrontApp() {
@@ -98,6 +124,7 @@ export function StorefrontApp() {
     dismissAbandonedBanner,
     setCartDrawerOpen,
     authReady,
+    catalogLoading,
   } = useApp();
   const t = I18N[lang];
   const [activeTab, setActiveTab] = useState<CustomerTab>('home');
@@ -106,6 +133,7 @@ export function StorefrontApp() {
   const [spotlightSizes, setSpotlightSizes] = useState<Record<string, SizeOption>>({});
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'men' | 'women' | 'unisex'>('all');
+  const [selectedVibe, setSelectedVibe] = useState<StorefrontVibeId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'featured' | 'price_asc' | 'price_desc' | 'rating'>('featured');
   const [copiedCode, setCopiedCode] = useState('');
@@ -131,6 +159,9 @@ export function StorefrontApp() {
     socialProofNames?: string;
   }>({});
   const [popupDismissed, setPopupDismissed] = useState(false);
+  const [sharedWishlistCode, setSharedWishlistCode] = useState(() =>
+    typeof window !== 'undefined' ? extractWishlistCodeFromSearch(window.location.search) : '',
+  );
   const [wheelOpen, setWheelOpen] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [filterFit, setFilterFit] = useState('');
@@ -142,13 +173,72 @@ export function StorefrontApp() {
   const [mobileShopPopup, setMobileShopPopup] = useState<'none' | 'filters' | 'services'>('none');
   const [mobileHomeHubOpen, setMobileHomeHubOpen] = useState(false);
   const [mobileRecentOpen, setMobileRecentOpen] = useState(false);
+  const [studioShelfTab, setStudioShelfTab] = useState<'preorder' | 'ootd' | 'fit'>('preorder');
   const [footerPanel, setFooterPanel] = useState<'none' | 'links' | 'contact'>('none');
   const [flashDismissed, setFlashDismissed] = useState(false);
   const [heroBannerFailed, setHeroBannerFailed] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [genzTheme, setGenzTheme] = useState<GenZThemeId>(() => getSavedGenZThemeId(shopInfo.defaultTheme));
+  const [hasUserThemeOverride, setHasUserThemeOverride] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem(GENZ_THEME_STORAGE_KEY));
+    } catch {
+      return false;
+    }
+  });
+  const [themePopoverOpen, setThemePopoverOpen] = useState(false);
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [policyTab, setPolicyTab] = useState<PolicyTabId>('privacy');
+  const [groupOrderOpen, setGroupOrderOpen] = useState(() =>
+    typeof window !== 'undefined' ? Boolean(extractGroupCodeFromSearch(window.location.search)) : false,
+  );
+  const [groupOrderCode, setGroupOrderCode] = useState(() =>
+    typeof window !== 'undefined' ? extractGroupCodeFromSearch(window.location.search) : '',
+  );
+  const [groupOrderProduct, setGroupOrderProduct] = useState<Product | null>(null);
   const featuredReveal = useScrollReveal<HTMLElement>();
   const recentReveal = useScrollReveal<HTMLElement>();
   const ext = useStoreExtensions();
+
+  const canCustomerSwitchTheme = shopInfo.allowCustomerThemeSwitch !== false;
+  const resolvedDefaultTheme: GenZThemeId = shopInfo.defaultTheme || 'y2k';
+
+  useEffect(() => {
+    if (!canCustomerSwitchTheme) {
+      setThemePopoverOpen(false);
+      setHasUserThemeOverride(false);
+      try {
+        localStorage.removeItem(GENZ_THEME_STORAGE_KEY);
+      } catch {
+        // ignore storage errors
+      }
+      setGenzTheme(resolvedDefaultTheme);
+      document.documentElement.dataset.genzTheme = resolvedDefaultTheme;
+      applyThemeFavicon(resolvedDefaultTheme);
+      return;
+    }
+    if (!hasUserThemeOverride) {
+      setGenzTheme(resolvedDefaultTheme);
+    }
+  }, [canCustomerSwitchTheme, resolvedDefaultTheme, hasUserThemeOverride]);
+
+  useEffect(() => {
+    const activeTheme = canCustomerSwitchTheme ? genzTheme : resolvedDefaultTheme;
+    document.documentElement.dataset.genzTheme = activeTheme;
+    applyThemeFavicon(activeTheme);
+  }, [genzTheme, canCustomerSwitchTheme, resolvedDefaultTheme]);
+
+  const handleSelectGenzTheme = (nextTheme: GenZThemeId) => {
+    if (!canCustomerSwitchTheme) return;
+    setGenzTheme(nextTheme);
+    setHasUserThemeOverride(true);
+    try {
+      localStorage.setItem(GENZ_THEME_STORAGE_KEY, nextTheme);
+    } catch {
+      // ignore storage errors
+    }
+    setThemePopoverOpen(false);
+  };
 
   useEffect(() => {
     void fetch('/api/suite/public')
@@ -179,6 +269,42 @@ export function StorefrontApp() {
       // ignore URL parsing errors
     }
   }, []);
+
+  useEffect(() => {
+    try {
+      if (vouchers.length === 0) return;
+      const params = new URLSearchParams(window.location.search);
+      const rawCode = (
+        params.get('aff') ||
+        params.get('ref') ||
+        localStorage.getItem('soi_ref_code') ||
+        ''
+      )
+        .trim()
+        .toUpperCase();
+      if (!rawCode || !/^[A-Z0-9_-]{3,32}$/.test(rawCode)) return;
+      const voucherSessionKey = `soi_aff_voucher_applied_${rawCode}`;
+      if (sessionStorage.getItem(voucherSessionKey)) return;
+
+      const matchedVoucher =
+        vouchers.find(
+          (v) =>
+            v.active &&
+            (v.code.toUpperCase() === rawCode ||
+              v.code.toUpperCase() === `KOL-${rawCode}` ||
+              v.code.toUpperCase() === 'KOL10'),
+        ) || vouchers.find((v) => v.active);
+
+      sessionStorage.setItem(voucherSessionKey, '1');
+      if (matchedVoucher) {
+        applyVoucherCode(matchedVoucher.code);
+        const linkLabel = rawCode.startsWith('KOL') ? rawCode : `link KOL ${rawCode}`;
+        notify(`🎉 Đã tự động gắn mã ưu đãi ${matchedVoucher.code} từ ${linkLabel}!`, 'success');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [vouchers, applyVoucherCode, notify]);
 
   useEffect(() => {
     const onScroll = () => setShowBackToTop(window.scrollY > 460);
@@ -286,9 +412,9 @@ export function StorefrontApp() {
     const badges = getProductBadges(product);
     const chosenSize = spotlightSizes[product.id] || product.sizes[1] || product.sizes[0] || 'M';
     return (
-      <article className="group grid grid-cols-1 overflow-hidden rounded-2xl border border-[#E3DDD2] bg-[#FAF8F4] shadow-xs lg:grid-cols-12">
+      <article className="soi-bento-card group grid grid-cols-1 overflow-hidden rounded-2xl bg-[#FAF8F4] lg:grid-cols-12">
         <div className="relative bg-[#F3EFE7] lg:col-span-6">
-          <div className="relative aspect-[4/3] w-full overflow-hidden lg:h-full lg:min-h-[380px]">
+          <div className="relative aspect-[3/4] w-full overflow-hidden lg:h-full lg:min-h-[420px]">
             <button
               type="button"
               onClick={() => openProduct(product.id)}
@@ -468,18 +594,19 @@ export function StorefrontApp() {
   const renderProductCard = (product: Product) => {
     const isLiked = wishlistIds.includes(product.id);
     const badges = getProductBadges(product);
+    const lowStockText = getLowStockAlertLabel(product.stock);
     return (
       <article
         key={product.id}
-        className="group relative flex flex-col overflow-hidden rounded-xl border border-[#E4E4E0] bg-white transition-all duration-200 hover:-translate-y-0.5 hover:border-[#E3DDD2] hover:shadow-md sm:rounded-2xl"
+        className="group relative flex flex-col overflow-hidden rounded-xl border-2 border-[var(--color-hairline)] bg-[var(--color-surface)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--color-ink)] hover:shadow-[4px_4px_0_0_var(--color-ink)] dark:border-zinc-700 dark:hover:border-[#3b82f6] dark:hover:shadow-[4px_4px_0_0_#2563eb] sm:rounded-2xl"
       >
         <div className="relative bg-[#F3EFE7]">
-          <div className="relative aspect-[4/3] w-full overflow-hidden">
+          <div className="relative aspect-[3/4] w-full overflow-hidden">
             <button
               type="button"
               onClick={() => openProduct(product.id)}
               aria-label={`Xem chi tiết ${product.name}`}
-              className="absolute inset-0 block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8]"
+              className="absolute inset-0 block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
             >
               <ProductImage
                 src={product.imageUrl}
@@ -501,49 +628,81 @@ export function StorefrontApp() {
               ))}
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => setQuickViewProduct(product)}
-            aria-label={`Xem nhanh ${product.name}`}
-            className="absolute bottom-3 left-3 hidden h-8 items-center gap-1 rounded-lg border border-[#E4E4E0] bg-white/95 px-2.5 text-[11px] font-semibold text-[#141413] opacity-95 shadow-sm backdrop-blur-xs transition-all duration-200 hover:bg-[#141413] hover:text-white focus-visible:opacity-100 md:inline-flex md:opacity-0 md:group-hover:opacity-100"
-          >
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            Xem nhanh
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleCompare(product.id)}
-            aria-label={`So sánh ${product.name}`}
-            aria-pressed={compareIds.includes(product.id)}
-            className={`absolute bottom-3 right-3 hidden h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold shadow-sm backdrop-blur-xs transition-all duration-200 md:inline-flex ${
-              compareIds.includes(product.id)
-                ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
-                : 'border-[#E4E4E0] bg-white/95 text-[#141413] opacity-90 hover:border-[#1D4ED8] md:opacity-0 md:group-hover:opacity-100'
-            }`}
-          >
-            <Scale className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{compareIds.includes(product.id) ? 'Đã chọn' : 'So sánh'}</span>
-          </button>
+          {/* Editorial 1-Tap Quick-Size Bar on hover (desktop) */}
+          {product.sizes.length > 0 && (
+            <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 hidden flex-col gap-1.5 opacity-0 transition-opacity duration-200 md:flex md:group-hover:pointer-events-auto md:group-hover:opacity-100 md:focus-within:pointer-events-auto md:focus-within:opacity-100">
+              <div className="flex items-center justify-between gap-1 rounded-lg border border-black/15 bg-white/95 p-1.5 shadow-md backdrop-blur-xs">
+                <div className="flex flex-1 flex-wrap items-center gap-1">
+                  {product.sizes.slice(0, 5).map((sz) => {
+                    const szStock = getProductSizeStock(product, sz);
+                    const outOfStock = szStock <= 0;
+                    return (
+                      <button
+                        key={sz}
+                        type="button"
+                        disabled={outOfStock}
+                        title={outOfStock ? `Size ${sz} tạm hết` : `Thêm nhanh size ${sz} vào giỏ`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          addToCart(product, sz, product.colors[0]?.name || 'Mặc định', 1);
+                        }}
+                        className={`inline-flex h-9 min-w-[2.25rem] flex-1 items-center justify-center rounded-md px-1 font-mono text-[11px] font-bold transition-colors ${
+                          outOfStock
+                            ? 'cursor-not-allowed bg-zinc-100 text-zinc-400 line-through'
+                            : 'bg-[var(--color-canvas)] text-[var(--color-ink)] hover:bg-[var(--color-ink)] hover:text-[var(--color-acid)]'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuickViewProduct(product)}
+                  aria-label={`Xem nhanh ${product.name}`}
+                  title="Xem nhanh"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#E4E4E0] bg-white text-[#141413] hover:bg-[#141413] hover:text-white"
+                >
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleCompare(product.id)}
+                  aria-label={`So sánh ${product.name}`}
+                  aria-pressed={compareIds.includes(product.id)}
+                  title="So sánh"
+                  className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border ${
+                    compareIds.includes(product.id)
+                      ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
+                      : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#1D4ED8]'
+                  }`}
+                >
+                  <Scale className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => toggleWishlist(product.id)}
             aria-label={isLiked ? `Bỏ thích ${product.name}` : `Yêu thích ${product.name}`}
-            className={`absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#E4E4E0] bg-white/95 shadow-xs transition-colors sm:right-3 sm:top-3 sm:h-9 sm:w-9 ${
-              isLiked ? 'text-rose-600' : 'text-[#141413] hover:text-[#1D4ED8]'
+            className={`absolute right-2 top-2 inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E4E4E0] bg-white/95 shadow-xs transition-colors sm:right-3 sm:top-3 ${
+              isLiked ? 'text-rose-600' : 'text-[#141413] hover:text-[var(--color-accent)]'
             }`}
           >
-            <Heart className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
+            <Heart className={`h-4 w-4 ${isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
           </button>
         </div>
 
         <div className="flex flex-1 flex-col justify-between p-3 sm:p-5">
           <div>
-            <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-[#52525B] sm:gap-2 sm:text-xs">
+            <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-[var(--color-muted)] sm:gap-2 sm:text-xs">
               <span className="truncate">
                 {CATEGORY_LABELS[product.category]}
                 <span className="hidden sm:inline"> · {product.fit}</span>
               </span>
-              <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[#141413] tabular-nums sm:gap-1">
+              <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[var(--color-ink)] tabular-nums sm:gap-1">
                 <Star className="h-3 w-3 fill-amber-500 text-amber-500 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
                 {product.ratingAvg}
               </span>
@@ -552,23 +711,30 @@ export function StorefrontApp() {
             <button
               type="button"
               onClick={() => openProduct(product.id)}
-              className="mt-1 line-clamp-1 text-left font-display text-sm font-bold leading-snug text-[#141413] transition-colors hover:text-[#1D4ED8] sm:mt-1.5 sm:line-clamp-none sm:text-lg"
+              className="mt-1 line-clamp-1 text-left font-display text-sm font-bold leading-snug text-[var(--color-ink)] transition-colors hover:text-[var(--color-accent)] sm:mt-1.5 sm:line-clamp-none sm:text-lg"
             >
               {product.name}
             </button>
 
-            {product.colors.length > 0 && (
-              <div className="mt-1.5 flex items-center gap-1 sm:mt-2.5 sm:gap-1.5">
-                {product.colors.slice(0, 5).map((c) => (
-                  <span
-                    key={c.name}
-                    title={c.name}
-                    className="inline-block h-3 w-3 rounded-full border border-black/15 dark:border-white/30 sm:h-3.5 sm:w-3.5"
-                    style={{ backgroundColor: c.hex }}
-                  />
-                ))}
-              </div>
-            )}
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 sm:mt-2.5">
+              {product.colors.length > 0 && (
+                <div className="flex items-center gap-1 sm:gap-1.5">
+                  {product.colors.slice(0, 5).map((c) => (
+                    <span
+                      key={c.name}
+                      title={c.name}
+                      className="inline-block h-3 w-3 rounded-full border border-black/15 dark:border-white/30 sm:h-3.5 sm:w-3.5"
+                      style={{ backgroundColor: c.hex }}
+                    />
+                  ))}
+                </div>
+              )}
+              {lowStockText && (
+                <span className="text-[11px] font-semibold text-rose-600 tabular-nums">
+                  {lowStockText}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-[#E4E4E0] pt-2.5 sm:mt-4 sm:gap-3 sm:pt-3.5">
@@ -587,9 +753,9 @@ export function StorefrontApp() {
                 type="button"
                 onClick={() => setQuickViewProduct(product)}
                 aria-label={`Xem nhanh ${product.name}`}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413] md:hidden"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413] md:hidden"
               >
-                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                <Eye className="h-4 w-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -602,7 +768,7 @@ export function StorefrontApp() {
                   )
                 }
                 aria-label={`Thêm nhanh ${product.name} vào giỏ`}
-                className="inline-flex h-8 items-center justify-center rounded-lg bg-[#141413] px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 sm:h-9 sm:px-3.5 sm:text-xs"
+                className="inline-flex h-9 items-center justify-center rounded-lg bg-[#141413] px-3 text-[11px] font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 sm:px-3.5 sm:text-xs"
               >
                 <span className="sm:hidden">+ Giỏ</span>
                 <span className="hidden sm:inline">{t.quickAdd}</span>
@@ -635,7 +801,14 @@ export function StorefrontApp() {
   };
 
   const spotlightProduct = products[0] || null;
-  const featuredList = products.slice(0, 6);
+  const featuredList = useMemo(
+    () => products.filter((p) => matchesStorefrontVibe(p, selectedVibe)).slice(0, 8),
+    [products, selectedVibe],
+  );
+  const topActiveVoucher = useMemo(
+    () => vouchers.find((v) => v.active) || vouchers[0] || null,
+    [vouchers],
+  );
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F7F5] text-[#141413]">
@@ -650,8 +823,35 @@ export function StorefrontApp() {
         }}
       />
 
+      {activeTab === 'home' && !selectedProduct && (
+        <>
+          <div className="soi-marquee-wrap border-b border-[var(--color-hairline)] bg-[var(--color-ink)] py-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--color-acid)]">
+            <div className="soi-marquee-track font-mono">
+              {[0, 1].map((dup) => (
+                <div key={dup} className="flex shrink-0 items-center gap-6 px-4">
+                  <span>NEW DROP · COTTON 280GSM DÀY DẶN</span>
+                  <span aria-hidden="true">◆</span>
+                  <span>COMBO {shopInfo.combo2DiscountPct}%–{shopInfo.combo3DiscountPct}% KHI MUA TỪ 2–3 ÁO</span>
+                  <span aria-hidden="true">◆</span>
+                  <span>ĐỔI SIZE MIỄN PHÍ {shopInfo.returnDays || 7} NGÀY</span>
+                  <span aria-hidden="true">◆</span>
+                  <span>
+                    {shopInfo.freeShipThreshold > 0
+                      ? `FREESHIP TỪ ${formatVND(shopInfo.freeShipThreshold)}`
+                      : 'GIAO NHANH TOÀN QUỐC'}
+                  </span>
+                  <span aria-hidden="true">◆</span>
+                  <span>IN ÁO RIÊNG &amp; ĐỒNG PHỤC STUDIO</span>
+                  <span aria-hidden="true">◆</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
       {ext.cms.announcementEnabled && ext.cms.announcementText && (
-        <div className="bg-[#141413] px-4 py-1.5 text-center text-[11px] font-medium text-white">
+        <div className="bg-[#1D4ED8] px-4 py-1.5 text-center text-[11px] font-semibold text-white">
           {ext.cms.announcementText}
         </div>
       )}
@@ -727,6 +927,11 @@ export function StorefrontApp() {
             onRefreshExtensions={ext.refresh}
             onBack={() => setSelectedProductId(null)}
             onSelectProduct={(id) => openProduct(id)}
+            onOpenGroupOrder={(prod) => {
+              setGroupOrderProduct(prod);
+              setGroupOrderCode('');
+              setGroupOrderOpen(true);
+            }}
             onCheckoutNow={() => {
               setSelectedProductId(null);
               setCartDrawerOpen(false);
@@ -1037,40 +1242,71 @@ export function StorefrontApp() {
               </div>
             )}
 
-            {!authReady && products.length === 0 ? (
-              <div className="mt-7 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3" aria-label="Đang tải sản phẩm">
-                {[0, 1, 2].map((idx) => (
+            {(catalogLoading || !authReady) && products.length === 0 ? (
+              <div className="mt-7 grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3 xl:grid-cols-4" aria-label="Đang tải sản phẩm">
+                {[0, 1, 2, 3].map((idx) => (
                   <div key={idx} className="overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white">
-                    <div className="soi-skeleton aspect-[4/3] w-full" />
-                    <div className="space-y-2.5 p-5">
+                    <div className="soi-skeleton aspect-[3/4] w-full" />
+                    <div className="space-y-2.5 p-4 sm:p-5">
                       <div className="soi-skeleton h-3 w-24 rounded" />
-                      <div className="soi-skeleton h-5 w-44 rounded" />
+                      <div className="soi-skeleton h-5 w-40 rounded" />
                       <div className="soi-skeleton h-4 w-28 rounded" />
                     </div>
                   </div>
                 ))}
               </div>
-            ) : visibleProducts.length === 0 ? (
-              <div className="mt-8 rounded-2xl border border-[#E3DDD2] bg-[#FAF8F4] p-12 text-center">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#E3DDD2] bg-white text-[#1D4ED8] shadow-xs">
-                  <Search className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <p className="mt-3 font-display text-xl font-bold text-[#141413]">
-                  Không tìm thấy sản phẩm phù hợp
+            ) : products.length === 0 ? (
+              <div className="mt-8 rounded-2xl border border-[#E3DDD2] bg-[#FAF8F4] p-10 text-center">
+                <p className="font-display text-lg font-bold text-[#141413]">
+                  Không thể tải danh sách sản phẩm
                 </p>
                 <p className="mt-1 text-xs text-[#52525B]">
-                  Thử tìm từ khóa ngắn hơn hoặc quay lại toàn bộ bộ sưu tập.
+                  Kết nối mạng đang gián đoạn hoặc dữ liệu chưa kịp đồng bộ. Vui lòng thử lại.
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setCategoryFilter('all');
-                    setSearchQuery('');
-                  }}
+                  onClick={() => window.location.reload()}
                   className="mt-4 inline-flex h-10 items-center justify-center rounded-xl bg-[#141413] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8]"
                 >
-                  Xem tất cả sản phẩm
+                  Thử lại
                 </button>
+              </div>
+            ) : visibleProducts.length === 0 ? (
+              <div className="mt-8 space-y-8">
+                <div className="rounded-2xl border border-[#E3DDD2] bg-[#FAF8F4] p-10 text-center">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#E3DDD2] bg-white text-[#1D4ED8] shadow-xs">
+                    <Search className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <p className="mt-3 font-display text-xl font-bold text-[#141413]">
+                    Không tìm thấy sản phẩm phù hợp
+                  </p>
+                  <p className="mt-1 text-xs text-[#52525B]">
+                    Thử tìm từ khóa ngắn hơn hoặc khám phá các mẫu bán chạy nhất bên dưới.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoryFilter('all');
+                      setSearchQuery('');
+                      setFilterFit('');
+                      setFilterSize('');
+                      setFilterMaxPrice(0);
+                      setFilterGsmMin(0);
+                      setFilterOnSale(false);
+                    }}
+                    className="mt-4 inline-flex h-10 items-center justify-center rounded-xl bg-[#141413] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8]"
+                  >
+                    Xem tất cả sản phẩm
+                  </button>
+                </div>
+                {products.length > 0 && (
+                  <div>
+                    <h3 className="mb-4 font-display text-lg font-extrabold text-[#141413]">
+                      Gợi ý mẫu bán chạy tại {shopInfo.brandName || 'SỢI STORE'}
+                    </h3>
+                    {renderAdaptiveProductCollection(rankTopBestSellers(products, 4))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="mt-7">
@@ -1079,139 +1315,85 @@ export function StorefrontApp() {
             )}
           </section>
         ) : (
-          /* HOME: Crisp Modern Basic Apparel Studio */
+          /* HOME: Streetwear Drop + Editorial 3:4 Lookbook + Interactive Bento Grid */
           <div className="pb-24 md:pb-0">
-            {/* Hero Section */}
-            <section className="mx-auto max-w-[1680px] px-4 pb-6 pt-4 sm:px-6 md:pb-10 md:pt-6 lg:px-10 lg:py-12 xl:px-12 2xl:px-16">
-              <div className="grid grid-cols-1 items-center gap-4 md:gap-7 lg:grid-cols-12 lg:gap-x-12 lg:gap-y-8 xl:gap-x-16">
-                {/* Copy & Primary CTAs */}
-                <div className="order-1 flex flex-col justify-end lg:col-span-5 xl:col-span-6 lg:self-end">
-                  <p className="text-xs font-semibold tracking-wide text-[#1D4ED8] xl:text-sm">
-                    {lang === 'vi' ? (ext.cms.heroBadge || shopInfo.heroBadge || t.heroEyebrow) : t.heroEyebrow}
-                  </p>
+            {/* Hero 5-Tile Bento Grid */}
+            <section className="mx-auto max-w-[1680px] px-4 pb-6 pt-4 sm:px-6 md:pb-10 md:pt-6 lg:px-10 lg:py-8 xl:px-12 2xl:px-16">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-5">
+                {/* Tile 1: Main Streetwear Campaign Hero Card */}
+                <div className="soi-bento-card relative flex min-h-[370px] flex-col justify-between overflow-hidden rounded-2xl bg-[#141413] text-white sm:min-h-[460px] lg:col-span-7 lg:min-h-[540px]">
+                  <img
+                    src={(!heroBannerFailed && ext.cms.heroBannerUrl) || heroCampaignImg}
+                    alt={`Bộ sưu tập áo thun heavyweight nam nữ ${shopInfo.brandName || 'SỢI STORE'}`}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => {
+                      if (ext.cms.heroBannerUrl && !heroBannerFailed) setHeroBannerFailed(true);
+                    }}
+                    className="absolute inset-0 h-full w-full object-cover object-top"
+                  />
+                  <div
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-black/20"
+                    aria-hidden="true"
+                  />
 
-                  <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-[1.08] tracking-[-0.03em] text-[#141413] sm:mt-2.5 sm:text-4xl md:text-[44px] lg:mt-3 lg:text-[54px] xl:text-[64px]">
-                    {lang === 'vi' ? (
-                      <>
-                        {ext.cms.heroTitle}{' '}
-                        <span className="text-[#1D4ED8]">{ext.cms.heroHighlight}</span>
-                      </>
-                    ) : (
-                      t.heroTitle
-                    )}
-                  </h1>
-
-                  <p className="mt-2 line-clamp-2 max-w-lg text-[13px] leading-relaxed text-[#52525B] md:mt-5 md:line-clamp-none md:text-[15px]">
-                    {lang === 'vi' ? (ext.cms.heroSubtitle || shopInfo.description || t.heroSub) : t.heroSub}
-                  </p>
-
-                  <div className="mt-3.5 flex flex-wrap items-center gap-2 sm:mt-7 sm:gap-3">
-                    <button
-                      type="button"
-                      onClick={() => handleNavigate('shop', 'all')}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#141413] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 sm:h-12 sm:gap-2.5 sm:px-6 sm:text-sm"
-                    >
-                      {t.heroCta}
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLookupOpen(true)}
-                      className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E4E4E0] bg-white px-3.5 text-xs font-semibold text-[#141413] transition-colors hover:border-[#141413] whitespace-nowrap shrink-0 sm:h-12 sm:gap-2 sm:px-5 sm:text-sm"
-                    >
-                      <PackageSearch className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-                      {t.lookupOrder}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSuiteHubTab('mystery');
-                        setSuiteHubOpen(true);
-                      }}
-                      className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#1D4ED8]/35 bg-[#EFF6FF] px-3.5 text-xs font-bold text-[#1D4ED8] transition-colors hover:border-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white whitespace-nowrap shrink-0 sm:h-12 sm:gap-2 sm:px-5 sm:text-sm"
-                    >
-                      <Gift className="h-4 w-4" aria-hidden="true" />
-                      Khám phá đặc quyền
-                    </button>
+                  <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 p-4 sm:p-6">
+                    <span className="soi-acid-badge inline-flex items-center gap-1.5 rounded border border-[#141413] px-2.5 py-1 font-mono text-[11px] font-extrabold uppercase tracking-wider">
+                      <Zap className="h-3 w-3" aria-hidden="true" />
+                      {lang === 'vi' ? (ext.cms.heroBadge || shopInfo.heroBadge || t.heroEyebrow) : t.heroEyebrow}
+                    </span>
                     <div className="hidden md:inline-flex">
                       <PWAInstallButton />
                     </div>
                   </div>
 
-                  {/* Mobile compact 1-row popup triggers (replaces tall stacked hub + 3-row value strip) */}
-                  <div className="mt-3 grid grid-cols-2 gap-2 md:hidden">
-                    <button
-                      type="button"
-                      onClick={() => setMobileHomeHubOpen(true)}
-                      className="flex min-h-[40px] items-center justify-between gap-2 rounded-xl border border-[#1D4ED8]/30 bg-[#EFF6FF] px-3 text-left text-xs font-semibold text-[#1D4ED8]"
-                    >
-                      <span className="inline-flex items-center gap-1.5 truncate">
-                        <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span className="truncate">Ưu đãi &amp; Tiện ích</span>
-                      </span>
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 -rotate-90" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVisualSearchOpen(true)}
-                      className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#E4E4E0] bg-white px-3 text-xs font-semibold text-[#141413]"
-                    >
-                      <Camera className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                      <span className="truncate">Tìm áo bằng ảnh AI</span>
-                    </button>
-                  </div>
+                  <div className="relative z-10 p-4 sm:p-6 lg:p-8">
+                    <h1 className="max-w-xl font-display text-3xl font-black uppercase leading-[1.04] tracking-tight text-white sm:text-5xl lg:text-[54px]">
+                      {lang === 'vi' ? (
+                        <>
+                          {ext.cms.heroTitle}{' '}
+                          <span className="text-[#D9FF00]">{ext.cms.heroHighlight}</span>
+                        </>
+                      ) : (
+                        t.heroTitle
+                      )}
+                    </h1>
+                    <p className="mt-2.5 line-clamp-2 max-w-lg text-xs leading-relaxed text-white/85 sm:mt-3 sm:line-clamp-none sm:text-sm">
+                      {lang === 'vi' ? (ext.cms.heroSubtitle || shopInfo.description || t.heroSub) : t.heroSub}
+                    </p>
 
-                  {/* Desktop Quick discovery hub (focused 2-button hierarchy) */}
-                  <div className="mt-4 hidden flex-wrap items-center gap-2 text-[11px] font-semibold md:flex">
-                    <button
-                      type="button"
-                      onClick={() => setVisualSearchOpen(true)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E4E4E0] bg-white px-3 text-[#141413] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
-                    >
-                      <Camera className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                      Tìm bằng ảnh AI
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setWheelOpen(true)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1D4ED8]/30 bg-[#EFF6FF] px-3 text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white"
-                    >
-                      <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-                      Quà khách mới
-                    </button>
-                  </div>
-                </div>
-
-                {/* Clean Editorial Campaign Visual */}
-                <div className="order-2 lg:col-span-7 xl:col-span-6 lg:row-span-2">
-                  <div className="relative h-[220px] w-full overflow-hidden rounded-2xl border border-[#E3DDD2] bg-[#F3EFE7] shadow-xs sm:h-[360px] md:h-[420px] lg:h-[540px] xl:h-[600px]">
-                    <img
-                      src={(!heroBannerFailed && ext.cms.heroBannerUrl) || heroCampaignImg}
-                      alt="Bộ sưu tập áo thun heavyweight nam nữ SỢI Studio"
-                      referrerPolicy="no-referrer"
-                      onError={() => {
-                        if (ext.cms.heroBannerUrl && !heroBannerFailed) setHeroBannerFailed(true);
-                      }}
-                      className="h-full w-full object-cover object-top"
-                    />
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
-                    <div className="absolute inset-x-0 bottom-0 flex flex-col items-start gap-2 p-3.5 sm:flex-row sm:items-end sm:justify-between sm:gap-3 sm:p-6">
-                      <div className="min-w-0">
-                        <p className="hidden text-[11px] font-medium uppercase tracking-wider text-white/80 sm:block">
-                          {shopInfo.brandName} Essentials
-                        </p>
-                        <p className="text-xs font-semibold text-white sm:mt-0.5 sm:text-base">
-                          Unisex Heavyweight Collection
-                        </p>
+                    <div className="mt-4 flex flex-wrap items-end justify-between gap-3 sm:mt-6">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleNavigate('shop', 'all')}
+                          className="soi-acid-badge inline-flex h-11 items-center gap-2 rounded-lg border-2 border-[#141413] px-5 text-xs font-extrabold uppercase tracking-wide transition-transform hover:-translate-y-0.5 whitespace-nowrap sm:h-12 sm:px-6 sm:text-sm"
+                        >
+                          {t.heroCta}
+                          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const el = document.getElementById('lookbook-section');
+                            el?.scrollIntoView({ behavior: 'smooth' });
+                          }}
+                          className="inline-flex h-11 items-center gap-1.5 rounded-lg border-2 border-white/60 bg-black/45 px-4 text-xs font-bold text-white backdrop-blur-xs transition-colors hover:border-[#D9FF00] hover:text-[#D9FF00] whitespace-nowrap sm:h-12 sm:text-sm"
+                        >
+                          Xem Lookbook
+                        </button>
                       </div>
+
                       {spotlightProduct && (
                         <button
                           type="button"
                           onClick={() => openProduct(spotlightProduct.id)}
-                          className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg bg-white/95 px-2.5 text-[11px] font-semibold text-[#141413] shadow-sm transition-colors hover:bg-[#1D4ED8] hover:text-white whitespace-nowrap sm:h-9 sm:px-3.5 sm:text-xs"
+                          className="inline-flex h-9 max-w-full items-center gap-2 rounded-lg border border-white/30 bg-black/70 px-3 text-xs font-semibold text-white backdrop-blur-sm transition-colors hover:border-[#D9FF00] hover:text-[#D9FF00] whitespace-nowrap"
                         >
                           <span className="truncate">{spotlightProduct.name}</span>
-                          <span className="shrink-0 font-mono tabular-nums">· {formatVND(spotlightProduct.price)}</span>
+                          <span className="font-mono font-bold text-[#D9FF00] tabular-nums">
+                            {formatVND(spotlightProduct.price)}
+                          </span>
                           <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         </button>
                       )}
@@ -1219,73 +1401,220 @@ export function StorefrontApp() {
                   </div>
                 </div>
 
-                {/* Desktop 3-column Key Value Strip (preserved untouched) */}
-                <div className="order-3 hidden grid-cols-1 gap-4 border-t border-[#E4E4E0] pt-5 sm:grid-cols-3 md:grid lg:col-span-5 xl:col-span-6 lg:self-start lg:pt-6">
-                  <div>
-                    <p className="text-sm font-bold text-[#141413]">
-                      Cotton <span className="font-mono text-[#1D4ED8]">250–280GSM</span>
-                    </p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-[#52525B]">
-                      Cổ bo dệt khít chống giãn bai, giữ phom ổn định.
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-sm font-bold text-[#141413]">
-                      {shopInfo.freeShipThreshold > 0 ? (
-                        <>
-                          Freeship từ <span className="font-mono text-[#1D4ED8] tabular-nums">{formatVND(shopInfo.freeShipThreshold)}</span>
-                        </>
-                      ) : (
-                        'VietQR & COD linh hoạt'
-                      )}
-                    </p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-[#52525B]">
-                      Hỗ trợ{' '}
-                      {[
-                        shopInfo.enableVietQR ? 'VietQR' : null,
-                        shopInfo.enableCard ? 'Thẻ online' : null,
-                        shopInfo.enableCOD ? 'COD' : null,
-                      ]
-                        .filter(Boolean)
-                        .join(', ')}
-                      .
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-sm font-bold text-[#141413]">Ưu đãi mở bán</p>
-                    <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs leading-relaxed text-[#52525B]">
+                {/* Right Column: Interactive Bento Grid Tiles 2, 3, 4 */}
+                <div className="grid grid-cols-1 min-[430px]:grid-cols-2 gap-3.5 sm:gap-4 lg:col-span-5">
+                  {/* Tile 2: Drop Countdown + AI Search + Order Lookup */}
+                  <div className="soi-bento-card col-span-full flex flex-col justify-between rounded-2xl bg-white p-4 sm:p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                          <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                          {flashSale?.enabled && flashRemainingMs > 0 ? 'LIVE FLASH DROP' : 'STUDIO DROP · 280GSM'}
+                        </span>
+                        <h2 className="mt-1 font-display text-lg font-black tracking-tight text-[#141413] sm:text-xl">
+                          {flashSale?.enabled && flashRemainingMs > 0
+                            ? flashSale.title || 'Flash Sale Cuối Tuần'
+                            : 'Tìm đúng phom Boxy trong 5 giây'}
+                        </h2>
+                        <p className="mt-1 text-xs text-[#52525B]">
+                          {flashSale?.enabled && flashRemainingMs > 0
+                            ? `${flashSale.discountLabel || 'Ưu đãi giới hạn'} · Kết thúc sau `
+                            : 'Tải ảnh mẫu bạn thích để AI tìm áo cùng phom, hoặc tra cứu hành trình đơn hàng.'}
+                          {flashSale?.enabled && flashRemainingMs > 0 && (
+                            <span className="font-mono font-extrabold text-[#1D4ED8] tabular-nums">
+                              {formatCountdown(flashRemainingMs)}
+                            </span>
+                          )}
+                        </p>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => handleCopyVoucher('SOI10')}
-                        title="Bấm để sao chép và áp dụng mã SOI10"
-                        className="inline-flex items-center gap-1 rounded-md border border-[#1D4ED8]/25 bg-[#EFF6FF] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#1D4ED8] transition-colors hover:bg-[#1D4ED8] hover:text-white"
+                        onClick={() => handleNavigate('shop', 'unisex')}
+                        aria-label="Khám phá phom Unisex"
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-[#141413] bg-[#F7F7F5] text-[#141413] transition-colors hover:bg-[#D9FF00]"
                       >
-                        {copiedCode === 'SOI10' ? <Check className="h-3 w-3" aria-hidden="true" /> : <Copy className="h-3 w-3" aria-hidden="true" />}
-                        SOI10
+                        <ArrowRight className="h-4 w-4" aria-hidden="true" />
                       </button>
-                      <span>giảm 10%</span>
-                      <span aria-hidden="true">·</span>
+                    </div>
+
+                    {flashSale?.enabled && flashRemainingMs > 0 ? (
+                      <div className="mt-3 flex items-center gap-1.5">
+                        {formatCountdown(flashRemainingMs)
+                          .split(':')
+                          .map((unit, idx) => (
+                            <Fragment key={idx}>
+                              <span className="inline-flex min-w-[2.5rem] items-center justify-center rounded-md border-2 border-[#141413] bg-[#F7F7F5] px-2 py-1 font-mono text-sm font-black text-[#141413] tabular-nums">
+                                {unit}
+                              </span>
+                              {idx < 2 && (
+                                <span className="font-mono text-xs font-black text-[#1D4ED8]">:</span>
+                              )}
+                            </Fragment>
+                          ))}
+                        <span className="ml-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#52525B]">
+                          giờ : phút : giây
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <span className="rounded-md border border-[#141413]/20 bg-[#F7F7F5] px-2 py-1 font-mono text-[10px] font-bold text-[#141413]">
+                          280GSM HEAVY
+                        </span>
+                        <span className="rounded-md border border-[#141413]/20 bg-[#F7F7F5] px-2 py-1 font-mono text-[10px] font-bold text-[#141413]">
+                          BOXY FIT
+                        </span>
+                        <span className="rounded-md border border-[#141413]/20 bg-[#F7F7F5] px-2 py-1 font-mono text-[10px] font-bold text-[#1D4ED8]">
+                          ĐỔI SIZE 7 NGÀY
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="mt-3.5 grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
-                        onClick={() => handleNavigate('vouchers')}
-                        className="font-semibold text-[#1D4ED8] hover:underline"
+                        onClick={() => setVisualSearchOpen(true)}
+                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 border-[#141413] bg-[#EFF6FF] px-3 text-xs font-bold text-[#1D4ED8] transition-colors hover:bg-[#1D4ED8] hover:text-white whitespace-nowrap"
                       >
-                        Kho mã
+                        <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Tìm bằng ảnh AI</span>
                       </button>
-                    </p>
+                      <button
+                        type="button"
+                        onClick={() => setLookupOpen(true)}
+                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 border-[#141413] bg-white px-3 text-xs font-bold text-[#141413] transition-colors hover:bg-[#141413] hover:text-white whitespace-nowrap"
+                      >
+                        <PackageSearch className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+                        <span>{t.lookupOrder}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Tile 3: One-Tap Voucher & Combo Builder */}
+                  <div className="soi-bento-card flex flex-col justify-between rounded-2xl bg-[#EFF6FF] p-4 sm:p-5 dark:bg-[#172136]">
+                    <div>
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                        MÃ ƯU ĐÃI 1 CHẠM
+                      </span>
+                      <p className="mt-1 font-display text-lg font-black text-[#141413] sm:text-xl">
+                        {topActiveVoucher ? topActiveVoucher.code : 'SOI10'}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-[11px] text-[#52525B]">
+                        {topActiveVoucher
+                          ? topActiveVoucher.title
+                          : `Giảm 10% đơn mới · Combo ${shopInfo.combo2DiscountPct}%–${shopInfo.combo3DiscountPct}%`}
+                      </p>
+                    </div>
+                    <div className="mt-3.5 flex flex-col gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyVoucher(topActiveVoucher?.code || 'SOI10')}
+                        className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border-2 border-[#141413] bg-white px-2.5 font-mono text-[11px] font-extrabold text-[#141413] transition-colors hover:bg-[#D9FF00] whitespace-nowrap"
+                      >
+                        {copiedCode === (topActiveVoucher?.code || 'SOI10') ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                            Đã áp mã
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            Áp mã ngay
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBundleOpen(true)}
+                        className="text-left text-[11px] font-bold text-[#1D4ED8] hover:underline"
+                      >
+                        Phối Combo 2–3 áo →
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Tile 4: Member Perks / Mystery Box / Lucky Wheel */}
+                  <div className="soi-bento-card soi-bento-obsidian flex flex-col justify-between rounded-2xl p-4 text-white sm:p-5">
+                    <div>
+                      <span className="soi-acid-badge inline-block rounded px-1.5 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wider">
+                        CLUB PERKS
+                      </span>
+                      <p className="mt-2 font-display text-lg font-black leading-tight text-white sm:text-xl">
+                        Hộp bí ẩn &amp; Vòng quay
+                      </p>
+                      <p className="mt-1 text-[11px] text-white/75">
+                        Săn áo Drop giá sốc &amp; quà tặng thành viên mới.
+                      </p>
+                    </div>
+                    <div className="mt-3.5 flex flex-col gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSuiteHubTab('mystery');
+                          setSuiteHubOpen(true);
+                        }}
+                        className="soi-acid-badge inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#141413] px-2.5 text-[11px] font-extrabold whitespace-nowrap"
+                      >
+                        <Gift className="h-3.5 w-3.5" aria-hidden="true" />
+                        Mở đặc quyền
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWheelOpen(true)}
+                        className="text-left text-[11px] font-semibold text-[#D9FF00] hover:underline"
+                      >
+                        Quay quà khách mới →
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
+
+              {/* Tile 5: 4-Column Compact Bento Value Strip */}
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                <div className="soi-bento-flat rounded-xl bg-white p-3.5">
+                  <p className="font-mono text-[11px] font-bold uppercase text-[#1D4ED8]">01 / CHẤT LIỆU</p>
+                  <p className="mt-0.5 font-display text-sm font-extrabold text-[#141413]">Cotton 250–280GSM</p>
+                  <p className="mt-0.5 text-[11px] text-[#52525B]">Cổ bo dày chống bai giãn phom.</p>
+                </div>
+                <div className="soi-bento-flat rounded-xl bg-white p-3.5">
+                  <p className="font-mono text-[11px] font-bold uppercase text-[#1D4ED8]">02 / VẬN CHUYỂN</p>
+                  <p className="mt-0.5 font-display text-sm font-extrabold text-[#141413] tabular-nums">
+                    {shopInfo.freeShipThreshold > 0
+                      ? `Freeship từ ${formatVND(shopInfo.freeShipThreshold)}`
+                      : 'VietQR & COD'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#52525B]">Hỗ trợ VietQR, Thẻ &amp; COD toàn quốc.</p>
+                </div>
+                <div className="soi-bento-flat rounded-xl bg-white p-3.5">
+                  <p className="font-mono text-[11px] font-bold uppercase text-[#1D4ED8]">03 / BẢO HÀNH</p>
+                  <p className="mt-0.5 font-display text-sm font-extrabold text-[#141413]">
+                    Đổi size {shopInfo.returnDays || 7} ngày
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#52525B]">Kiểm tra áo trước khi thanh toán.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPrintStudioOpen(true)}
+                  className="soi-bento-flat group flex flex-col justify-between rounded-xl bg-[#FAF8F4] p-3.5 text-left transition-colors hover:bg-[#D9FF00] dark:hover:text-[#141413]"
+                >
+                  <p className="font-mono text-[11px] font-bold uppercase text-[#1D4ED8]">04 / CUSTOM STUDIO</p>
+                  <p className="mt-0.5 flex items-center justify-between font-display text-sm font-extrabold text-[#141413]">
+                    <span>Thiết kế áo in riêng</span>
+                    <Paintbrush className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#52525B]">In logo, chữ ký &amp; đặt đồng phục.</p>
+                </button>
+              </div>
             </section>
 
-            {/* Featured Collection */}
-            {!authReady && products.length === 0 ? (
-              <section className="mx-auto max-w-[1680px] border-t border-[#E4E4E0] px-4 py-8 sm:px-6 md:py-14 lg:px-10 xl:px-12 2xl:px-16" aria-label="Đang tải sản phẩm nổi bật">
+            {/* Featured Collection with Concept 3 Vibe / OOTD Filter Strip */}
+            {(catalogLoading || !authReady) && products.length === 0 ? (
+              <section className="mx-auto max-w-[1680px] border-t-2 border-[#141413]/15 px-4 py-8 sm:px-6 md:py-14 lg:px-10 xl:px-12 2xl:px-16" aria-label="Đang tải sản phẩm nổi bật">
                 <div className="soi-skeleton h-7 w-48 rounded" />
-                <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3">
-                  {[0, 1, 2].map((idx) => (
+                <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
+                  {[0, 1, 2, 3].map((idx) => (
                     <div key={idx} className="overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white">
-                      <div className="soi-skeleton aspect-[4/3]" />
+                      <div className="soi-skeleton aspect-[3/4]" />
                       <div className="space-y-3 p-4">
                         <div className="soi-skeleton h-3 w-20 rounded" />
                         <div className="soi-skeleton h-5 w-36 rounded" />
@@ -1295,38 +1624,115 @@ export function StorefrontApp() {
                   ))}
                 </div>
               </section>
-            ) : featuredList.length > 0 && (
+            ) : products.length === 0 ? (
+              <section className="mx-auto max-w-[1680px] border-t-2 border-[#141413]/15 px-4 py-10 text-center sm:px-6 lg:px-10">
+                <p className="font-display text-base font-bold text-[#141413]">
+                  Không thể kết nối dữ liệu sản phẩm lúc này
+                </p>
+                <p className="mt-1 text-xs text-[#52525B]">
+                  Vui lòng kiểm tra kết nối mạng và thử tải lại trang.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="mt-3 inline-flex h-10 items-center justify-center rounded-lg bg-[#141413] px-4 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+                >
+                  Thử lại
+                </button>
+              </section>
+            ) : (
               <section
                 ref={featuredReveal.ref}
                 data-visible={featuredReveal.visible ? 'true' : 'false'}
-                className="soi-reveal mx-auto max-w-[1680px] border-t border-[#E4E4E0] px-4 py-7 sm:px-6 md:py-14 lg:px-10 xl:px-12 2xl:px-16"
+                className="soi-reveal mx-auto max-w-[1680px] border-t-2 border-[#141413]/15 px-4 py-7 sm:px-6 md:py-12 lg:px-10 xl:px-12 2xl:px-16"
               >
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div>
-                    <p className="text-xs font-semibold text-[#1D4ED8]">Ready to wear</p>
-                    <h2 className="mt-1 font-display text-xl font-extrabold tracking-tight text-[#141413] sm:text-3xl">
+                    <p className="font-mono text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
+                      OOTD · Ready to wear
+                    </p>
+                    <h2 className="mt-1 font-display text-2xl font-black uppercase tracking-tight text-[#141413] sm:text-3xl">
                       {t.featuredTitle}
                     </h2>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleNavigate('shop', 'all')}
-                    className="inline-flex items-center gap-1 text-sm font-semibold text-[#1D4ED8] hover:underline whitespace-nowrap shrink-0"
-                  >
-                    {t.viewAll}
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setMobileHomeHubOpen(true)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border-2 border-[#141413] bg-white px-3 text-xs font-bold text-[#141413] md:hidden"
+                    >
+                      <Zap className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                      Tiện ích
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleNavigate('shop', 'all')}
+                      className="inline-flex items-center gap-1 text-sm font-bold text-[#1D4ED8] hover:underline whitespace-nowrap shrink-0"
+                    >
+                      {t.viewAll}
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Concept 3: Vibe / Styling Mood Filter Bar */}
+                <div
+                  role="tablist"
+                  aria-label="Lọc theo Vibe phối đồ"
+                  className="no-scrollbar mt-4 flex items-center gap-2 overflow-x-auto pb-1"
+                >
+                  {STOREFRONT_VIBES.map((vibe) => {
+                    const active = selectedVibe === vibe.id;
+                    return (
+                      <button
+                        key={vibe.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setSelectedVibe(vibe.id)}
+                        className={`inline-flex shrink-0 items-center gap-2 rounded-lg border-2 px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-[#141413] bg-[#141413] text-[#D9FF00] dark:border-[#3b82f6] dark:bg-[#2563eb] dark:text-white'
+                            : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
+                        }`}
+                      >
+                        <span>{vibe.label}</span>
+                        <span className={`hidden font-mono text-[10px] sm:inline ${active ? 'opacity-90' : 'text-[#52525B]'}`}>
+                          · {vibe.caption}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="mt-5 md:mt-7">
-                  {renderAdaptiveProductCollection(featuredList)}
+                  {featuredList.length === 0 ? (
+                    <div className="rounded-2xl border-2 border-[#141413]/15 bg-white p-8 text-center">
+                      <p className="font-display text-base font-bold text-[#141413]">
+                        Chưa có mẫu nào khớp vibe này trong đợt Drop hiện tại.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedVibe('all')}
+                        className="mt-3 inline-flex h-9 items-center justify-center rounded-lg bg-[#141413] px-4 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+                      >
+                        Xem tất cả Drop
+                      </button>
+                    </div>
+                  ) : (
+                    renderAdaptiveProductCollection(featuredList)
+                  )}
                 </div>
               </section>
             )}
 
-            <PreOrderDropSection
-              drops={ext.drops}
-              onReserved={ext.refresh}
-              onOpenLookup={() => setLookupOpen(true)}
+            <TopBestSellersSection
+              products={products}
+              onOpenProduct={openProduct}
+              onQuickAdd={(prod, size) =>
+                addToCart(prod, size, prod.colors[0]?.name || 'Mặc định', 1)
+              }
+              onViewAll={() => handleNavigate('shop', 'all')}
             />
 
             <LookbookSection
@@ -1334,6 +1740,83 @@ export function StorefrontApp() {
               onOpenBundleBuilder={() => setBundleOpen(true)}
               onOpenPrintStudio={() => setPrintStudioOpen(true)}
             />
+
+            {/* Consolidated Studio Utilities Shelf (declutters homepage height while keeping all features 1 click away) */}
+            <section className="mx-auto max-w-[1680px] border-t border-[#E4E4E0] px-4 py-8 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                    {(shopInfo.brandName || 'SỢI STORE').toUpperCase()} HUB
+                  </p>
+                  <h2 className="mt-0.5 font-display text-xl font-black uppercase tracking-tight text-[#141413] sm:text-2xl">
+                    Drop Pre-Order, OOTD &amp; Đặt Nhóm
+                  </h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {([
+                    ['preorder', 'Đợt Drop Sắp Ra'],
+                    ['ootd', 'Cộng đồng OOTD'],
+                    ['fit', 'Chọn Fit & Đặt Nhóm'],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setStudioShelfTab(key)}
+                      className={`h-9 rounded-lg border-2 px-3 text-xs font-bold transition-colors whitespace-nowrap ${
+                        studioShelfTab === key
+                          ? 'border-[#141413] bg-[#141413] text-[#D9FF00]'
+                          : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSuiteHubTab('mystery');
+                      setSuiteHubOpen(true);
+                    }}
+                    className="h-9 rounded-lg border-2 border-[#1D4ED8] bg-[#EFF6FF] px-3 text-xs font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white whitespace-nowrap"
+                  >
+                    Đặc quyền thành viên (12+) →
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-5">
+                {studioShelfTab === 'preorder' && (
+                  <PreOrderDropSection
+                    drops={ext.drops}
+                    onReserved={ext.refresh}
+                    onOpenLookup={() => setLookupOpen(true)}
+                  />
+                )}
+                {studioShelfTab === 'ootd' && (
+                  <CommunityOotdSection products={products} onOpenProduct={openProduct} />
+                )}
+                {studioShelfTab === 'fit' && (
+                  <FitAndGroupOrderSection
+                    wholesale5DiscountPct={shopInfo.wholesale5DiscountPct || 0}
+                    onFilterBySize={(sz) => {
+                      setFilterSize(sz);
+                      setFilterFit('');
+                      handleNavigate('shop', 'all');
+                    }}
+                    onFilterByFit={(fit) => {
+                      setFilterFit(fit);
+                      setFilterSize('');
+                      handleNavigate('shop', 'all');
+                    }}
+                    onOpenUniformOrder={() => {
+                      setGroupOrderProduct(null);
+                      setGroupOrderCode('');
+                      setGroupOrderOpen(true);
+                    }}
+                  />
+                )}
+              </div>
+            </section>
 
             {/* Recently Viewed (Popup on Mobile, Collapsible Accordion on Desktop) */}
             {recentlyViewedProducts.length > 0 && (
@@ -1384,7 +1867,7 @@ export function StorefrontApp() {
                           onClick={() => openProduct(item.id)}
                           className="overflow-hidden rounded-xl border border-[#E4E4E0] bg-white text-left transition-all hover:-translate-y-0.5 hover:border-[#141413] hover:shadow-xs"
                         >
-                          <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#F3EFE7]">
+                          <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#F3EFE7]">
                             <ProductImage src={item.imageUrl} secondarySrc={item.secondaryImageUrl} alt={item.name} className="absolute inset-0 h-full w-full" />
                           </div>
                           <div className="p-3.5">
@@ -1407,8 +1890,8 @@ export function StorefrontApp() {
       <footer className="border-t border-[#E4E4E0] bg-white pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-0">
         <div className="mx-auto w-full max-w-[1680px] px-4 py-4 text-xs text-[#52525B] sm:px-6 md:pr-28 lg:pl-10 lg:pr-28 xl:pl-12 xl:pr-28 2xl:pl-16 2xl:pr-28">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 whitespace-nowrap">
-              <span className="font-display text-sm font-extrabold text-[#141413]">{shopInfo.brandName}</span>
+            <div className="flex items-center gap-2.5 whitespace-nowrap">
+              <BrandLogo brandName={shopInfo.brandName || 'SỢI STORE'} size="default" />
               {shopInfo.returnDays > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -1417,24 +1900,119 @@ export function StorefrontApp() {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={() => setFooterPanel((p) => (p === 'links' ? 'none' : 'links'))}
-                aria-expanded={footerPanel === 'links'}
-                aria-controls="footer-links-panel"
-                className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                  footerPanel === 'links'
-                    ? 'border-[#141413] bg-[#141413] text-white'
-                    : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
-                }`}
-              >
-                <span>Dịch vụ</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform duration-300 ${footerPanel === 'links' ? 'rotate-180' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setThemePopoverOpen(false);
+                    setFooterPanel((p) => (p === 'links' ? 'none' : 'links'));
+                  }}
+                  aria-expanded={footerPanel === 'links'}
+                  aria-controls="footer-links-panel"
+                  className={`inline-flex h-10 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                    footerPanel === 'links'
+                      ? 'border-[#141413] bg-[#141413] text-white'
+                      : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
+                  }`}
+                >
+                  <span>Dịch vụ</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform duration-300 ${footerPanel === 'links' ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {footerPanel === 'links' && (
+                  <div
+                    id="footer-links-panel"
+                    role="menu"
+                    aria-label="Menu dịch vụ cửa hàng"
+                    className="absolute bottom-full left-0 z-50 mb-2 w-60 rounded-xl border border-[#E4E4E0] bg-white p-2 shadow-2xl sm:left-auto sm:right-0 dark:border-zinc-700 dark:bg-zinc-900"
+                  >
+                    <p className="px-2.5 pb-1.5 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-[#71717A]">
+                      Dịch vụ &amp; Tiện ích
+                    </p>
+                    <div className="grid grid-cols-1 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => { setFooterPanel('none'); setBundleOpen(true); }}
+                        className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#141413] hover:bg-[#F4F4F1] hover:text-[#1D4ED8] dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        Phối Combo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setFooterPanel('none'); setPrintStudioOpen(true); }}
+                        className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#141413] hover:bg-[#F4F4F1] hover:text-[#1D4ED8] dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        Thiết kế áo in riêng
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setFooterPanel('none'); setUniformOpen(true); }}
+                        className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#141413] hover:bg-[#F4F4F1] hover:text-[#1D4ED8] dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        Đặt đồng phục / Sỉ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setFooterPanel('none'); setLookupOpen(true); }}
+                        className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#141413] hover:bg-[#F4F4F1] hover:text-[#1D4ED8] dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        {t.lookupOrder}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setFooterPanel('none'); handleNavigate('vouchers'); }}
+                        className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#141413] hover:bg-[#F4F4F1] hover:text-[#1D4ED8] dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        {t.navVouchers}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setFooterPanel('none'); handleNavigate('account'); }}
+                        className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#141413] hover:bg-[#F4F4F1] hover:text-[#1D4ED8] dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        {t.trackOrder}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setFooterPanel('none'); setJournalOpen(true); }}
+                        className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#141413] hover:bg-[#F4F4F1] hover:text-[#1D4ED8] dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        Tạp chí vải
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setFooterPanel('none'); window.dispatchEvent(new CustomEvent('soi:open-support-chat')); }}
+                        className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#141413] hover:bg-[#F4F4F1] hover:text-[#1D4ED8] dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        Chat hỗ trợ 24/7
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFooterPanel('none');
+                          setGroupOrderProduct(null);
+                          setGroupOrderCode('');
+                          setGroupOrderOpen(true);
+                        }}
+                        className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#141413] hover:bg-[#F4F4F1] hover:text-[#1D4ED8] dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                        Mua chung chia size
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setFooterPanel('none'); setSuiteHubTab('mystery'); setSuiteHubOpen(true); }}
+                        className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-[#1D4ED8] hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                      >
+                        Khám phá &amp; Đặc quyền
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {(shopInfo.hotline || shopInfo.email || shopInfo.address || shopInfo.workingHours || shopInfo.zaloPhone || shopInfo.facebookUrl || shopInfo.instagramUrl || shopInfo.tiktokUrl) && (
                 <button
@@ -1442,7 +2020,7 @@ export function StorefrontApp() {
                   onClick={() => setFooterPanel((p) => (p === 'contact' ? 'none' : 'contact'))}
                   aria-expanded={footerPanel === 'contact'}
                   aria-controls="footer-contact-panel"
-                  className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex h-10 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
                     footerPanel === 'contact'
                       ? 'border-[#141413] bg-[#141413] text-white'
                       : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
@@ -1457,11 +2035,78 @@ export function StorefrontApp() {
                 </button>
               )}
 
+              {canCustomerSwitchTheme && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setThemePopoverOpen((o) => !o)}
+                    aria-expanded={themePopoverOpen}
+                    aria-label="Đổi phong cách giao diện"
+                    title="Đổi phong cách giao diện"
+                    className={`inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors ${
+                      themePopoverOpen
+                        ? 'border-[#141413] bg-[#141413] text-white'
+                        : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
+                    }`}
+                  >
+                    <Palette className="h-4 w-4" aria-hidden="true" />
+                    <span className="hidden sm:inline">Giao diện</span>
+                  </button>
+                  {themePopoverOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Chọn phong cách giao diện cửa hàng"
+                      className="absolute bottom-12 right-0 z-50 w-64 rounded-xl border border-[#E4E4E0] bg-white p-2 shadow-xl"
+                    >
+                      <p className="px-2 pb-1.5 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-[#71717A]">
+                        Phong cách giao diện
+                      </p>
+                      <div className="space-y-1">
+                        {GENZ_THEMES.map((theme) => {
+                          const active = theme.id === genzTheme;
+                          return (
+                            <button
+                              key={theme.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              onClick={() => handleSelectGenzTheme(theme.id)}
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                                active
+                                  ? 'bg-[#141413] text-white'
+                                  : 'text-[#141413] hover:bg-[#F7F7F5]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold">{theme.shortLabel}</p>
+                                <p className={`truncate text-[10px] ${active ? 'text-white/75' : 'text-[#71717A]'}`}>
+                                  {theme.label}
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 items-center -space-x-1">
+                                {theme.swatches.map((hex) => (
+                                  <span
+                                    key={hex}
+                                    className="h-3 w-3 rounded-full border border-black/20"
+                                    style={{ backgroundColor: hex }}
+                                    aria-hidden="true"
+                                  />
+                                ))}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => setLang(lang === 'vi' ? 'en' : 'vi')}
                 aria-label="Chuyển đổi ngôn ngữ VI/EN"
-                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[#E4E4E0] px-2.5 text-xs font-medium text-[#141413] hover:border-[#141413]"
+                className="inline-flex h-10 items-center gap-1 whitespace-nowrap rounded-lg border border-[#E4E4E0] px-2.5 text-xs font-medium text-[#141413] hover:border-[#141413]"
               >
                 <Globe className="h-3.5 w-3.5" aria-hidden="true" />
                 {lang === 'vi' ? 'VI' : 'EN'}
@@ -1472,88 +2117,46 @@ export function StorefrontApp() {
                 onClick={toggleDarkMode}
                 aria-label={darkMode ? t.lightMode : t.darkMode}
                 title={darkMode ? t.lightMode : t.darkMode}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E4E4E0] text-[#141413] hover:border-[#141413]"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E4E4E0] text-[#141413] hover:border-[#141413]"
               >
-                {darkMode ? <Sun className="h-3.5 w-3.5" aria-hidden="true" /> : <Moon className="h-3.5 w-3.5" aria-hidden="true" />}
+                {darkMode ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
               </button>
             </div>
           </div>
 
-          {/* Animated Services & Links Dropdown */}
-          <div
-            id="footer-links-panel"
-            className="soi-collapse"
-            data-open={footerPanel === 'links' ? 'true' : 'false'}
-            aria-hidden={footerPanel !== 'links'}
-          >
-            <div className="soi-collapse-inner">
-              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#E4E4E0] pt-3">
-                <button
-                  type="button"
-                  onClick={() => setBundleOpen(true)}
-                  className="whitespace-nowrap font-medium text-[#141413] hover:text-[#1D4ED8]"
-                >
-                  Phối Combo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintStudioOpen(true)}
-                  className="whitespace-nowrap font-medium text-[#141413] hover:text-[#1D4ED8]"
-                >
-                  Thiết kế áo in riêng
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUniformOpen(true)}
-                  className="whitespace-nowrap font-medium text-[#141413] hover:text-[#1D4ED8]"
-                >
-                  Đặt đồng phục / Sỉ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLookupOpen(true)}
-                  className="whitespace-nowrap font-medium text-[#141413] hover:text-[#1D4ED8]"
-                >
-                  {t.lookupOrder}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('vouchers')}
-                  className="whitespace-nowrap font-medium text-[#141413] hover:text-[#1D4ED8]"
-                >
-                  {t.navVouchers}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('account')}
-                  className="whitespace-nowrap font-medium text-[#141413] hover:text-[#1D4ED8]"
-                >
-                  {t.trackOrder}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setJournalOpen(true)}
-                  className="whitespace-nowrap font-medium text-[#141413] hover:text-[#1D4ED8]"
-                >
-                  Tạp chí vải
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.dispatchEvent(new CustomEvent('soi:open-support-chat'))}
-                  className="whitespace-nowrap font-medium text-[#141413] hover:text-[#1D4ED8]"
-                >
-                  Chat hỗ trợ 24/7
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setSuiteHubTab('mystery'); setSuiteHubOpen(true); }}
-                  className="whitespace-nowrap font-medium text-[#1D4ED8] hover:underline"
-                >
-                  Khám phá & Đặc quyền
-                </button>
-              </div>
-            </div>
+          {/* 4 Legal & Policy Quick Links */}
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[#E4E4E0]/70 pt-2.5 text-[11px] text-[#52525B]">
+            <button
+              type="button"
+              onClick={() => { setPolicyTab('privacy'); setPolicyOpen(true); }}
+              className="font-medium hover:text-[#1D4ED8] hover:underline"
+            >
+              Chính sách bảo mật
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPolicyTab('terms'); setPolicyOpen(true); }}
+              className="font-medium hover:text-[#1D4ED8] hover:underline"
+            >
+              Điều khoản sử dụng
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPolicyTab('returns'); setPolicyOpen(true); }}
+              className="font-medium hover:text-[#1D4ED8] hover:underline"
+            >
+              Kiểm hàng &amp; Đổi trả
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPolicyTab('shipping'); setPolicyOpen(true); }}
+              className="font-medium hover:text-[#1D4ED8] hover:underline"
+            >
+              Vận chuyển &amp; Thanh toán
+            </button>
           </div>
+
+          {/* Services dropdown now opens upward above the footer button */}
 
           {/* Animated Contact & Social Dropdown */}
           <div
@@ -1665,7 +2268,7 @@ export function StorefrontApp() {
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           aria-label="Quay về đầu trang"
-          className="soi-toast-in fixed bottom-[122px] right-3.5 z-30 inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E3DDD2] bg-[#FAF8F4]/95 text-[#141413] shadow-sm backdrop-blur-xs transition-colors hover:border-[#141413] hover:text-[#1D4ED8] md:bottom-[64px] md:right-5"
+          className="soi-toast-in fixed bottom-[136px] right-3.5 z-30 inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#E3DDD2] bg-[#FAF8F4]/95 text-[#141413] shadow-sm backdrop-blur-xs transition-colors hover:border-[#141413] hover:text-[#1D4ED8] md:bottom-[76px] md:right-5"
         >
           <ArrowUp className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -1738,7 +2341,7 @@ export function StorefrontApp() {
       <MobileSheet
         open={mobileHomeHubOpen}
         onClose={() => setMobileHomeHubOpen(false)}
-        title="Ưu đãi & Tiện ích SỢI Studio"
+        title="Ưu đãi & Tiện ích SỢI STORE"
         subtitle="Truy cập nhanh mã giảm giá, cam kết và công cụ"
       >
         <div className="space-y-3">
@@ -2033,6 +2636,42 @@ export function StorefrontApp() {
         onSelectProduct={openProduct}
       />
 
+      <SharedWishlistModal
+        code={sharedWishlistCode}
+        onClose={() => {
+          setSharedWishlistCode('');
+          try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('wishlist')) {
+              url.searchParams.delete('wishlist');
+              window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+            }
+          } catch {
+            // ignore URL errors
+          }
+        }}
+        onOpenProduct={openProduct}
+      />
+
+      <GroupOrderModal
+        open={groupOrderOpen}
+        initialProduct={groupOrderProduct}
+        initialCode={groupOrderCode}
+        onClose={() => {
+          setGroupOrderOpen(false);
+          setGroupOrderCode('');
+          try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('group')) {
+              url.searchParams.delete('group');
+              window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+            }
+          } catch {
+            // ignore URL errors
+          }
+        }}
+      />
+
       {suiteMeta.maintenanceMode && (
         <div className="fixed bottom-16 left-4 right-4 z-40 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-center text-xs font-semibold text-amber-900 shadow-lg md:bottom-4 md:left-auto md:max-w-md">
           {suiteMeta.maintenanceMessage || 'Hệ thống đang kiểm kê kho nhanh, bạn vẫn có thể xem mẫu bình thường.'}
@@ -2071,12 +2710,19 @@ export function StorefrontApp() {
       {suiteMeta.socialProofEnabled && !suiteHubOpen && (
         <div className="fixed bottom-20 left-4 z-30 hidden max-w-xs rounded-xl border border-stone-200 bg-white/95 px-3.5 py-2.5 text-xs shadow-md backdrop-blur md:block">
           <p className="font-semibold text-[#141413]">
-            {(suiteMeta.socialProofNames || 'Minh Anh').split(',')[0]?.trim()} vừa đặt đơn tại SỢI Studio
+            {(suiteMeta.socialProofNames || 'Minh Anh').split(',')[0]?.trim()} vừa đặt đơn tại {shopInfo.brandName || 'SỢI STORE'}
           </p>
           <p className="text-[11px] text-stone-500">Vài phút trước · Đã xác thực</p>
         </div>
       )}
 
+      <PolicyModal
+        open={policyOpen}
+        activeTab={policyTab}
+        onChangeTab={setPolicyTab}
+        onClose={() => setPolicyOpen(false)}
+        shopInfo={shopInfo}
+      />
       <SupportChatWidget hasMobileBuyBar={Boolean(selectedProduct)} />
       <MobileBottomNav activeTab={activeTab} onNavigate={handleNavigate} />
       <OfflineBanner />

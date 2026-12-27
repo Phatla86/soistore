@@ -153,7 +153,7 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup }: PreOrde
           return (
             <article
               key={drop.id}
-              className="grid grid-cols-1 overflow-hidden rounded-2xl border border-[#E3DDD2] bg-[#FAF8F4] shadow-xs lg:grid-cols-12"
+              className="soi-bento-card grid grid-cols-1 overflow-hidden rounded-2xl bg-[#FAF8F4] lg:grid-cols-12"
             >
               {/* Visual Column */}
               <div className="relative bg-[#F3EFE7] lg:col-span-5">
@@ -163,13 +163,13 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup }: PreOrde
                     alt={drop.title}
                     className="h-full w-full object-cover"
                   />
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
                   <div className="absolute left-4 top-4 flex flex-wrap gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-white shadow-xs">
+                    <span className="soi-acid-badge inline-flex items-center gap-1 rounded border border-[#141413] px-2.5 py-1 font-mono text-[10px] font-extrabold uppercase tracking-wider shadow-xs">
                       <Sparkles className="h-3 w-3" />
                       PRE-ORDER DROP
                     </span>
-                    <span className="rounded-md bg-white/95 px-2.5 py-1 font-mono text-[10px] font-bold text-[#141413]">
+                    <span className="rounded border border-[#141413] bg-white/95 px-2.5 py-1 font-mono text-[10px] font-bold text-[#141413]">
                       Còn {totalRemaining}/{totalQuota} suất
                     </span>
                   </div>

@@ -299,10 +299,19 @@ test('recomputeAffiliateStatFromOrders counts only delivered non-refunded orders
   assert.equal(refundedRow?.commission, 0);
   assert.equal(refundedRow?.outcome, 'cancelled');
 
-  // Withdrawable commission excludes pending and cancelled/refunded orders
-  const available = computeAffiliateAvailableCommission(recomputed, [], 'KOL-PHATLA');
-  assert.equal(available.earned, 50000);
-  assert.equal(available.available, 40000);
+  // Holding status check: At 2026-12-24 (4 days after 2026-12-20 delivery), commission is still held (< 7 days)
+  const availableWhileHolding = computeAffiliateAvailableCommission(recomputed, [], 'KOL-PHATLA', Date.parse('2026-12-24T01:00:00.000Z'));
+  assert.equal(availableWhileHolding.earned, 50000);
+  assert.equal(availableWhileHolding.holding, 50000);
+  assert.equal(availableWhileHolding.unlocked, 0);
+  assert.equal(availableWhileHolding.available, 0);
+
+  // After 8 days (2026-12-28), 7-day holding period has elapsed -> unlocked for withdrawal (50,000 - 10,000 paid = 40,000 available)
+  const availableAfterHolding = computeAffiliateAvailableCommission(recomputed, [], 'KOL-PHATLA', Date.parse('2026-12-28T01:00:00.000Z'));
+  assert.equal(availableAfterHolding.earned, 50000);
+  assert.equal(availableAfterHolding.holding, 0);
+  assert.equal(availableAfterHolding.unlocked, 50000);
+  assert.equal(availableAfterHolding.available, 40000);
 });
 
 test('computeChecklistProgress calculates done/remaining/percentage cleanly', async () => {
@@ -314,6 +323,312 @@ test('computeChecklistProgress calculates done/remaining/percentage cleanly', as
   }));
   assert.deepEqual(computeChecklistProgress(sample), { total: 4, done: 2, remaining: 2, pct: 50 });
 });
+
+test('computeAffiliateMonthlyTier computes tiered commission % across monthly revenue milestones', async () => {
+  const { computeAffiliateMonthlyTier } = await import('./features');
+  // < 10M: Base 10%
+  const tier1 = computeAffiliateMonthlyTier(5_000_000, 10);
+  assert.equal(tier1.tierName, 'Đồng');
+  assert.equal(tier1.effectiveRatePct, 10);
+  assert.equal(tier1.bonusRatePct, 0);
+  assert.equal(tier1.revenueToNextTier, 5_000_000);
+
+  // 10M - 30M: Base 10% + 2% = 12%
+  const tier2 = computeAffiliateMonthlyTier(15_000_000, 10);
+  assert.equal(tier2.tierName, 'Bạc');
+  assert.equal(tier2.effectiveRatePct, 12);
+  assert.equal(tier2.bonusRatePct, 2);
+
+  // 30M - 50M: Base 10% + 3% = 13%
+  const tier3 = computeAffiliateMonthlyTier(35_000_000, 10);
+  assert.equal(tier3.tierName, 'Vàng');
+  assert.equal(tier3.effectiveRatePct, 13);
+  assert.equal(tier3.bonusRatePct, 3);
+
+  // >= 50M: Base 10% + 5% = 15%
+  const tier4 = computeAffiliateMonthlyTier(60_000_000, 10);
+  assert.equal(tier4.tierName, 'Kim Cương');
+  assert.equal(tier4.effectiveRatePct, 15);
+  assert.equal(tier4.bonusRatePct, 5);
+  assert.equal(tier4.nextTierRevenue, null);
+});
+
+test('isSelfReferralOrder detects matching phone or email and blocks self-referral commission', async () => {
+  const { isSelfReferralOrder } = await import('./features');
+  const aff = { contactPhone: '0901234567', email: 'kol@soistudio.vn' };
+
+  // Matching phone with +84 prefix
+  assert.equal(isSelfReferralOrder(aff, '+84 901 234 567', 'other@gmail.com').isSelfReferral, true);
+
+  // Matching email case-insensitively
+  assert.equal(isSelfReferralOrder(aff, '0988888888', ' KOL@soistudio.vn ').isSelfReferral, true);
+
+  // Different customer contact
+  assert.equal(isSelfReferralOrder(aff, '0977665544', 'customer@gmail.com').isSelfReferral, false);
+});
+
+test('buildKolLeaderboard and buildAffiliateSettlementCsv format rank, milestones, and settlement export', async () => {
+  const { buildKolLeaderboard, buildAffiliateSettlementCsv } = await import('./features');
+  const affList = [
+    {
+      code: 'KOL-B',
+      displayName: 'KOL B',
+      revenueTotal: 15_000_000,
+      orders: 12,
+      commissionTotal: 1_800_000,
+      updatedAt: '2026-12-24T00:00:00Z',
+      clicks: 100,
+    },
+    {
+      code: 'KOL-A',
+      displayName: 'KOL A',
+      revenueTotal: 35_000_000,
+      orders: 35,
+      commissionTotal: 4_550_000,
+      updatedAt: '2026-12-24T00:00:00Z',
+      clicks: 300,
+    },
+  ];
+
+  const board = buildKolLeaderboard(affList);
+  assert.equal(board[0].code, 'KOL-A');
+  assert.equal(board[0].rank, 1);
+  assert.equal(board[0].tierName, 'Vàng');
+  // 35 orders: reached 10 (200k) + 30 (500k) = 700k bonus
+  assert.equal(board[0].unlockedBonuses, 700_000);
+  assert.equal(board[0].nextMilestoneOrders, 15); // to 50
+
+  const csv = buildAffiliateSettlementCsv({
+    ...affList[0],
+    orderLedger: [
+      {
+        orderCode: 'SOI-TEST',
+        orderTotal: 500000,
+        commission: 60000,
+        commissionRatePct: 12,
+        status: 'delivered',
+        outcome: 'earned',
+        deliveredAt: '2026-12-20T00:00:00Z',
+        createdAt: '2026-12-20T00:00:00Z',
+      },
+    ],
+  }, '2026-12', Date.parse('2026-12-24T00:00:00Z'));
+
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('SAO KÊ ĐỐI SOÁT HOA HỒNG'));
+  assert.ok(csv.includes('SOI-TEST'));
+  assert.ok(csv.includes('Đang giữ'));
+});
+
+test('recomputeAffiliateStatFromOrders does not compound tiered commission rate on repeated syncs', async () => {
+  const { recomputeAffiliateStatFromOrders } = await import('./features');
+  const nowIso = '2026-12-24T00:00:00.000Z';
+  const baseStat = {
+    code: 'KOL-NOCOMPOUND',
+    displayName: 'Test KOL',
+    baseCommissionRatePct: 10,
+    commissionRatePct: 10,
+    clicks: 10,
+    orders: 0,
+    commissionTotal: 0,
+    updatedAt: nowIso,
+  };
+  const entries = [
+    {
+      orderCode: 'SOI-BIG1',
+      orderTotal: 15_000_000,
+      status: 'delivered',
+      paymentStatus: 'paid',
+      createdAt: '2026-12-20T00:00:00.000Z',
+    },
+  ];
+  const firstRun = recomputeAffiliateStatFromOrders(baseStat, entries, nowIso);
+  assert.equal(firstRun.baseCommissionRatePct, 10);
+  assert.equal(firstRun.commissionRatePct, 12); // 10% + 2% silver tier
+  assert.equal(firstRun.commissionTotal, 1_800_000);
+
+  const secondRun = recomputeAffiliateStatFromOrders(firstRun, entries, nowIso);
+  assert.equal(secondRun.baseCommissionRatePct, 10);
+  assert.equal(secondRun.commissionRatePct, 12); // Stays 12%, must NOT compound to 14%
+  assert.equal(secondRun.commissionTotal, 1_800_000);
+});
+
+test('KOL verifier hash matches byte-for-byte between Node pbkdf2Sync and WebCrypto subtle', async () => {
+  const cryptoNode = await import('node:crypto');
+  const {
+    KOL_VERIFIER_ITERATIONS,
+    buildKolCodeVerifierSalt,
+    buildKolEmailVerifierSalt,
+  } = await import('./features');
+
+  const computeNode = (salt: string, password: string) => {
+    const derived = cryptoNode.pbkdf2Sync(password, salt, KOL_VERIFIER_ITERATIONS, 32, 'sha256');
+    return cryptoNode.createHash('sha256').update(derived).digest('hex');
+  };
+
+  const computeWeb = async (salt: string, password: string) => {
+    const enc = new TextEncoder();
+    const keyMaterial = await globalThis.crypto.subtle.importKey(
+      'raw',
+      enc.encode(password),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveBits'],
+    );
+    const derivedBits = await globalThis.crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: enc.encode(salt),
+        iterations: KOL_VERIFIER_ITERATIONS,
+        hash: 'SHA-256',
+      },
+      keyMaterial,
+      256,
+    );
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', derivedBits);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  };
+
+  const codeSalt = buildKolCodeVerifierSalt(' kol-minhanh ');
+  const emailSalt = buildKolEmailVerifierSalt(' MinhAnh@Example.com ');
+  const pw = 'MatKhauKol!2026';
+
+  assert.equal(codeSalt, 'soi-kol-code:KOL-MINHANH');
+  assert.equal(emailSalt, 'soi-kol-email:minhanh@example.com');
+
+  const [nodeCodeHash, webCodeHash, nodeEmailHash, webEmailHash] = await Promise.all([
+    Promise.resolve(computeNode(codeSalt, pw)),
+    computeWeb(codeSalt, pw),
+    Promise.resolve(computeNode(emailSalt, pw)),
+    computeWeb(emailSalt, pw),
+  ]);
+
+  assert.match(nodeCodeHash, /^[a-f0-9]{64}$/);
+  assert.equal(webCodeHash, nodeCodeHash);
+  assert.equal(webEmailHash, nodeEmailHash);
+  assert.notEqual(nodeCodeHash, nodeEmailHash);
+});
+
+test('mergeAffiliateRecordsForCloudSync recovers cloud KOLs post-rebuild and suppresses uncustomized demo', async () => {
+  const { mergeAffiliateRecordsForCloudSync } = await import('./features');
+  const demoLocal = {
+    'KOL-LINHCHI': {
+      code: 'KOL-LINHCHI',
+      displayName: 'Linh Chi Minimal',
+      commissionRatePct: 10,
+      clicks: 128,
+      orders: 3,
+      revenueTotal: 1_970_000,
+      commissionTotal: 197_000,
+      commissionPaid: 40_000,
+      hasPassword: false,
+      updatedAt: '2026-12-26T05:00:00.000Z',
+    },
+  };
+  const realCloud = {
+    'KOL-HANNAH': {
+      code: 'KOL-HANNAH',
+      displayName: 'Hannah Studio',
+      email: 'hannah@studio.vn',
+      commissionRatePct: 12,
+      clicks: 240,
+      orders: 10,
+      revenueTotal: 5_000_000,
+      commissionTotal: 600_000,
+      commissionPaid: 100_000,
+      hasPassword: true,
+      updatedAt: '2026-12-25T10:00:00.000Z',
+    },
+    'KOL-DELETED': {
+      code: 'KOL-DELETED',
+      displayName: 'Old KOL',
+      commissionRatePct: 10,
+      clicks: 1,
+      orders: 0,
+      revenueTotal: 0,
+      commissionTotal: 0,
+      commissionPaid: 0,
+      updatedAt: '2026-12-20T00:00:00.000Z',
+    },
+  };
+
+  const merged = mergeAffiliateRecordsForCloudSync(realCloud, demoLocal, ['KOL-DELETED']);
+  assert.ok(merged['KOL-HANNAH']);
+  assert.equal(merged['KOL-HANNAH'].hasPassword, true);
+  assert.equal(merged['KOL-DELETED'], undefined);
+  assert.equal(merged['KOL-LINHCHI'], undefined);
+
+  // When a local record has newer updates / clicks, merge preserves local progress
+  const localUpdated = {
+    'KOL-HANNAH': {
+      ...realCloud['KOL-HANNAH'],
+      clicks: 265,
+      updatedAt: '2026-12-26T06:00:00.000Z',
+    },
+  };
+  const mergedWithNewerLocal = mergeAffiliateRecordsForCloudSync(realCloud, localUpdated, ['KOL-DELETED']);
+  assert.equal(mergedWithNewerLocal['KOL-HANNAH'].clicks, 265);
+});
+
+test('mergeAffiliatePayoutsForCloudSync deduplicates by id and keeps terminal status', async () => {
+  const { mergeAffiliatePayoutsForCloudSync } = await import('./features');
+  const merged = mergeAffiliatePayoutsForCloudSync(
+    [
+      {
+        id: 'pay-1',
+        affiliateCode: 'KOL-A',
+        displayName: 'KOL A',
+        amount: 200_000,
+        bankInfo: 'VCB',
+        note: '',
+        status: 'pending',
+        createdAt: '2026-12-25T00:00:00Z',
+      },
+      {
+        id: 'pay-2',
+        affiliateCode: 'KOL-B',
+        displayName: 'KOL B',
+        amount: 300_000,
+        bankInfo: 'TCB',
+        note: '',
+        status: 'paid',
+        createdAt: '2026-12-24T00:00:00Z',
+        processedAt: '2026-12-24T05:00:00Z',
+      },
+    ],
+    [
+      {
+        id: 'pay-1',
+        affiliateCode: 'KOL-A',
+        displayName: 'KOL A',
+        amount: 200_000,
+        bankInfo: 'VCB',
+        note: '',
+        status: 'paid',
+        createdAt: '2026-12-25T00:00:00Z',
+        processedAt: '2026-12-26T01:00:00Z',
+      },
+      {
+        id: 'pay-2',
+        affiliateCode: 'KOL-B',
+        displayName: 'KOL B',
+        amount: 300_000,
+        bankInfo: 'TCB',
+        note: '',
+        status: 'pending',
+        createdAt: '2026-12-24T00:00:00Z',
+      },
+    ],
+  );
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged.find((p) => p.id === 'pay-1')?.status, 'paid');
+  assert.equal(merged.find((p) => p.id === 'pay-2')?.status, 'paid');
+});
+
+
 
 
 

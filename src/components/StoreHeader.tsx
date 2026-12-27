@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Award, LogOut, Search, ShoppingBag, Ticket, User } from 'lucide-react';
+import { Award, LogOut, Menu, Search, ShoppingBag, Ticket, User, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { I18N } from '../utils/i18n';
+import { BrandLogo } from './BrandLogo';
 
 export type CustomerTab = 'home' | 'shop' | 'vouchers' | 'account' | 'checkout';
 
@@ -22,6 +23,7 @@ export function StoreHeader({
 }: StoreHeaderProps) {
   const { cartCount, setCartDrawerOpen, lang, shopInfo, user, profile, loyaltyStatus, logout } = useApp();
   const t = I18N[lang];
+  const brandName = shopInfo.brandName || 'SỢI STORE';
   const accountLabel = user
     ? profile?.displayName?.trim() ||
       user.displayName?.trim() ||
@@ -32,6 +34,7 @@ export function StoreHeader({
   const avatarPhoto = user ? (profile?.photoURL || user.photoURL || '').trim() : '';
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [popKey, setPopKey] = useState(0);
   const prevCountRef = useRef(cartCount);
@@ -46,14 +49,17 @@ export function StoreHeader({
   }, [user]);
 
   useEffect(() => {
-    if (!accountMenuOpen) return;
+    if (!accountMenuOpen && !mobileMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+      if (accountMenuOpen && accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAccountMenuOpen(false);
+      if (e.key === 'Escape') {
+        setAccountMenuOpen(false);
+        setMobileMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     window.addEventListener('keydown', handleKey);
@@ -61,7 +67,7 @@ export function StoreHeader({
       document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleKey);
     };
-  }, [accountMenuOpen]);
+  }, [accountMenuOpen, mobileMenuOpen]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -132,226 +138,280 @@ export function StoreHeader({
   ];
 
   return (
-    <header
-      className={`sticky top-0 z-30 h-14 sm:h-16 border-b backdrop-blur-md transition-all duration-200 ${
-        scrolled
-          ? 'border-[#E3DDD2] bg-white/95 shadow-sm'
-          : 'border-[#E4E4E0] bg-white/95'
-      }`}
-    >
-      <div className="mx-auto flex h-full max-w-[1680px] items-center justify-between gap-2 pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:gap-3 sm:px-5 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-4 lg:px-10 xl:px-12 2xl:px-16">
-        {/* Zone 1: Studio Wordmark + subtle craft tag */}
-        <div className="flex min-w-0 items-center gap-3 justify-self-start shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('home', 'all')}
-            className="inline-flex items-center gap-1.5 font-display text-lg font-extrabold tracking-tight text-[#141413] whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] sm:gap-2 sm:text-lg lg:text-2xl"
-          >
-            <span>{shopInfo.brandName}</span>
-            <span className="h-1.5 w-1.5 rounded-full bg-[#1D4ED8]" aria-hidden="true" />
-          </button>
-          <span
-            className="hidden xl:inline-block h-4 w-px bg-[#E3DDD2]"
-            aria-hidden="true"
-          />
-          <span className="hidden xl:inline-block text-[11px] font-medium tracking-wide text-[#71717A] whitespace-nowrap">
-            Heavyweight Cotton · 280GSM
-          </span>
-        </div>
-
-        {/* Zone 2: Centered navigation bar (responsive for tablet md & desktop lg+) */}
-        <nav
-          className="hidden md:inline-flex justify-self-center items-center gap-0.5 rounded-full border border-[#E3DDD2] bg-[#F7F5F0] p-1 text-[11px] font-medium shadow-[0_1px_2px_rgba(20,20,19,0.03)] lg:text-[13px]"
-          aria-label="Điều hướng chính"
-        >
-          {navItems.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              onClick={item.onClick}
-              aria-current={item.active ? 'page' : undefined}
-              className={`rounded-full px-2 py-1 text-[11px] lg:px-3.5 lg:py-1.5 lg:text-[13px] whitespace-nowrap shrink-0 transition-all duration-150 ${
-                item.active
-                  ? 'bg-white font-semibold text-[#1D4ED8] shadow-xs ring-1 ring-[#E3DDD2]/80'
-                  : 'text-[#52525B] hover:bg-white/70 hover:text-[#141413]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-
-        {/* Zone 3: Quick Search + Cart pill + circular Account button (with popover when signed in) */}
-        <div className="flex items-center justify-self-end gap-1.5 sm:gap-2 lg:gap-2.5 shrink-0">
-          {onOpenQuickSearch ? (
+    <>
+      <header
+        className={`sticky top-0 z-30 h-14 sm:h-16 border-b-2 backdrop-blur-md transition-all duration-200 ${
+          scrolled
+            ? 'border-[#141413] bg-white/95 shadow-sm dark:border-zinc-700'
+            : 'border-[#141413]/85 bg-white/95 dark:border-zinc-800'
+        }`}
+      >
+        <div className="mx-auto flex h-full max-w-[1680px] items-center justify-between gap-2 pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:gap-3 sm:px-5 lg:gap-4 lg:px-10 xl:px-12 2xl:px-16">
+          {/* Zone 1: Mobile Hamburger + Dynamic Theme Brand Logo */}
+          <div className="flex min-w-0 items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onOpenQuickSearch}
-              aria-label="Tìm kiếm nhanh sản phẩm"
-              title="Tìm nhanh (Ctrl/Cmd + K)"
-              className="inline-flex h-9 w-9 lg:h-10 lg:w-10 shrink-0 items-center justify-center rounded-full border border-[#E3DDD2] bg-white text-[#141413] transition-colors hover:border-[#1D4ED8] hover:text-[#1D4ED8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-label={mobileMenuOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-nav-drawer"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-[#141413] bg-white text-[#141413] transition-colors hover:bg-[#D9FF00] md:hidden dark:border-zinc-600"
             >
-              <Search className="h-4 w-4" aria-hidden="true" />
+              {mobileMenuOpen ? <X className="h-4 w-4" aria-hidden="true" /> : <Menu className="h-4 w-4" aria-hidden="true" />}
             </button>
-          ) : null}
-
-          <button
-            key={popKey}
-            type="button"
-            onClick={() => setCartDrawerOpen(true)}
-            aria-label={`Mở giỏ hàng (${cartCount} sản phẩm)`}
-            className={`inline-flex h-9 lg:h-10 items-center gap-1.5 sm:gap-2 rounded-full bg-[#141413] px-2.5 sm:px-3 lg:px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 tabular-nums ${
-              popKey > 0 ? 'soi-badge-pop' : ''
-            }`}
-          >
-            <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{t.cartLabel} ({cartCount})</span>
-          </button>
-
-          <div ref={accountMenuRef} className="relative">
             <button
               type="button"
               onClick={() => {
-                if (user) {
-                  setAccountMenuOpen((prev) => !prev);
-                } else {
-                  onNavigate('account');
-                }
+                setMobileMenuOpen(false);
+                onNavigate('home', 'all');
               }}
-              aria-label={user ? `${t.navAccount}: ${accountLabel}` : t.navAccount}
-              aria-expanded={user ? accountMenuOpen : undefined}
-              aria-haspopup={user ? 'menu' : undefined}
-              aria-current={activeTab === 'account' ? 'page' : undefined}
-              title={user ? accountLabel : t.navAccount}
-              className="group inline-flex items-center gap-2 rounded-full shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-2"
+              aria-label={`Trang chủ ${brandName}`}
+              className="inline-flex items-center shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
             >
-              <span
-                className={`relative inline-flex h-9 w-9 lg:h-10 lg:w-10 shrink-0 items-center justify-center rounded-full border transition-all ${
-                  activeTab === 'account' || accountMenuOpen
-                    ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] shadow-xs ring-2 ring-[#1D4ED8]/15'
-                    : user
-                      ? 'border-[#1D4ED8]/40 bg-[#EFF6FF] text-[#1D4ED8] group-hover:border-[#1D4ED8] group-hover:bg-[#1D4ED8]/10'
-                      : 'border-[#E3DDD2] bg-white text-[#141413] group-hover:border-[#1D4ED8] group-hover:text-[#1D4ED8]'
+              <BrandLogo brandName={brandName} size="default" />
+            </button>
+          </div>
+
+          {/* Zone 2: Clean flat inline navigation bar (no overlap with logo) */}
+          <nav
+            className="hidden md:flex items-center justify-center gap-1 lg:gap-2 text-[12px] font-semibold lg:text-[13px] min-w-0 overflow-x-auto no-scrollbar"
+            aria-label="Điều hướng chính"
+          >
+            {navItems.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={item.onClick}
+                aria-current={item.active ? 'page' : undefined}
+                className={`relative border-b-2 px-2 py-1.5 lg:px-3 whitespace-nowrap shrink-0 transition-colors duration-150 ${
+                  item.active
+                    ? 'border-[#1D4ED8] font-extrabold text-[#141413] dark:border-[#D9FF00] dark:text-[#D9FF00]'
+                    : 'border-transparent text-[#52525B] hover:border-[#141413]/40 hover:text-[#141413] dark:hover:text-white'
                 }`}
               >
-                {user && avatarPhoto && !avatarFailed ? (
-                  <img
-                    src={avatarPhoto}
-                    alt={accountLabel}
-                    referrerPolicy="no-referrer"
-                    onError={() => setAvatarFailed(true)}
-                    className="h-full w-full rounded-full object-cover"
-                  />
-                ) : user ? (
-                  <span className="text-xs sm:text-sm font-bold leading-none" aria-hidden="true">
-                    {accountInitial}
-                  </span>
-                ) : (
-                  <User className="h-4 w-4" aria-hidden="true" />
-                )}
-                {user ? (
-                  <span
-                    className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
-                    title={user.email || 'Đã đăng nhập'}
-                    aria-hidden="true"
-                  />
-                ) : null}
-              </span>
-              {user ? (
-                <span className="hidden xl:inline-block max-w-[116px] truncate text-xs font-semibold text-[#141413] transition-colors group-hover:text-[#1D4ED8]">
-                  {accountLabel}
-                </span>
-              ) : null}
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          {/* Zone 3: Quick Search + Streetwear Cart CTA + Account */}
+          <div className="flex items-center gap-1.5 sm:gap-2 lg:gap-2.5 shrink-0">
+            {onOpenQuickSearch ? (
+              <button
+                type="button"
+                onClick={onOpenQuickSearch}
+                aria-label="Tìm kiếm nhanh sản phẩm"
+                title="Tìm nhanh (Ctrl/Cmd + K)"
+                className="inline-flex h-9 w-9 lg:h-10 lg:w-10 shrink-0 items-center justify-center rounded-lg border-2 border-[#141413] bg-white text-[#141413] transition-colors hover:bg-[#D9FF00] hover:text-[#141413] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] dark:border-zinc-600"
+              >
+                <Search className="h-4 w-4" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            <button
+              key={popKey}
+              type="button"
+              onClick={() => setCartDrawerOpen(true)}
+              aria-label={`Mở giỏ hàng (${cartCount} sản phẩm)`}
+              className={`inline-flex h-9 lg:h-10 items-center gap-1.5 sm:gap-2 rounded-lg border-2 border-[#141413] bg-[#141413] px-2.5 sm:px-3 lg:px-4 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8] hover:border-[#1D4ED8] whitespace-nowrap shrink-0 tabular-nums dark:border-zinc-600 ${
+                popKey > 0 ? 'soi-badge-pop' : ''
+              }`}
+            >
+              <ShoppingBag className="h-3.5 w-3.5 shrink-0 text-[#D9FF00]" aria-hidden="true" />
+              <span>{t.cartLabel} ({cartCount})</span>
             </button>
 
-            {user && accountMenuOpen ? (
-              <div
-                role="menu"
-                aria-label="Menu tài khoản thành viên"
-                className="soi-drop-in absolute right-0 top-[calc(100%+10px)] z-50 w-72 rounded-2xl border border-[#E3DDD2] bg-white p-3.5 shadow-xl"
+            <div ref={accountMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  if (user) {
+                    setAccountMenuOpen((prev) => !prev);
+                  } else {
+                    onNavigate('account');
+                  }
+                }}
+                aria-label={user ? `${t.navAccount}: ${accountLabel}` : t.navAccount}
+                aria-expanded={user ? accountMenuOpen : undefined}
+                aria-haspopup={user ? 'menu' : undefined}
+                aria-current={activeTab === 'account' ? 'page' : undefined}
+                title={user ? accountLabel : t.navAccount}
+                className="group inline-flex items-center gap-2 rounded-lg shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-2"
               >
-                <div className="flex items-center gap-3 border-b border-[#E4E4E0] pb-3">
-                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#1D4ED8]/30 bg-[#EFF6FF] text-sm font-bold text-[#1D4ED8]">
-                    {avatarPhoto && !avatarFailed ? (
-                      <img
-                        src={avatarPhoto}
-                        alt={accountLabel}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      accountInitial
-                    )}
+                <span
+                  className={`relative inline-flex h-9 w-9 lg:h-10 lg:w-10 shrink-0 items-center justify-center rounded-lg border-2 transition-all ${
+                    activeTab === 'account' || accountMenuOpen
+                      ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                      : user
+                        ? 'border-[#141413] bg-[#EFF6FF] text-[#1D4ED8] group-hover:border-[#1D4ED8] dark:border-zinc-600'
+                        : 'border-[#141413] bg-white text-[#141413] group-hover:bg-[#D9FF00] dark:border-zinc-600'
+                  }`}
+                >
+                  {user && avatarPhoto && !avatarFailed ? (
+                    <img
+                      src={avatarPhoto}
+                      alt={accountLabel}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="h-full w-full rounded-[6px] object-cover"
+                    />
+                  ) : user ? (
+                    <span className="text-xs sm:text-sm font-bold leading-none" aria-hidden="true">
+                      {accountInitial}
+                    </span>
+                  ) : (
+                    <User className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </span>
+                {user ? (
+                  <span className="hidden xl:inline-block max-w-[116px] truncate text-xs font-bold text-[#141413] transition-colors group-hover:text-[#1D4ED8]">
+                    {accountLabel}
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-display text-sm font-bold text-[#141413]">
-                      {accountLabel}
-                    </p>
-                    {user.email ? (
-                      <p className="truncate text-[11px] text-[#52525B]">{user.email}</p>
-                    ) : null}
-                  </div>
-                </div>
+                ) : null}
+              </button>
 
-                <div className="my-2.5 grid grid-cols-2 gap-2 rounded-xl bg-[#FAF8F4] p-2.5 text-xs">
-                  <div>
-                    <p className="text-[10px] font-medium text-[#71717A]">Hạng thành viên</p>
-                    <p className="mt-0.5 inline-flex items-center gap-1 font-bold text-[#1D4ED8]">
-                      <Award className="h-3.5 w-3.5" aria-hidden="true" />
-                      {loyaltyStatus.tier}
-                    </p>
+              {user && accountMenuOpen ? (
+                <div
+                  role="menu"
+                  aria-label="Menu tài khoản thành viên"
+                  className="soi-drop-in absolute right-0 top-[calc(100%+10px)] z-50 w-72 rounded-2xl border border-[#E3DDD2] bg-white p-3.5 shadow-xl"
+                >
+                  <div className="flex items-center gap-3 border-b border-[#E4E4E0] pb-3">
+                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#1D4ED8]/30 bg-[#EFF6FF] text-sm font-bold text-[#1D4ED8]">
+                      {avatarPhoto && !avatarFailed ? (
+                        <img
+                          src={avatarPhoto}
+                          alt={accountLabel}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        accountInitial
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-display text-sm font-bold text-[#141413]">
+                        {accountLabel}
+                      </p>
+                      {user.email ? (
+                        <p className="truncate text-[11px] text-[#52525B]">{user.email}</p>
+                      ) : null}
+                    </div>
                   </div>
-                  <div className="border-l border-[#E3DDD2] pl-2.5">
-                    <p className="text-[10px] font-medium text-[#71717A]">Điểm tích lũy</p>
-                    <p className="mt-0.5 font-mono font-bold text-[#141413] tabular-nums">
-                      {loyaltyStatus.points.toLocaleString('vi-VN')} điểm
-                    </p>
-                  </div>
-                </div>
 
-                <div className="space-y-1 text-xs">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      onNavigate('account');
-                    }}
-                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-[#141413] transition-colors hover:bg-[#FAF8F4] hover:text-[#1D4ED8]"
-                  >
-                    <User className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                    <span>Trang tài khoản &amp; Đơn hàng</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      onNavigate('vouchers');
-                    }}
-                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-[#141413] transition-colors hover:bg-[#FAF8F4] hover:text-[#1D4ED8]"
-                  >
-                    <Ticket className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                    <span>Kho Voucher ưu đãi</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      void logout();
-                    }}
-                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-rose-600 transition-colors hover:bg-rose-50"
-                  >
-                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Đăng xuất</span>
-                  </button>
+                  <div className="my-2.5 grid grid-cols-2 gap-2 rounded-xl bg-[#FAF8F4] p-2.5 text-xs">
+                    <div>
+                      <p className="text-[10px] font-medium text-[#71717A]">Hạng thành viên</p>
+                      <p className="mt-0.5 inline-flex items-center gap-1 font-bold text-[#1D4ED8]">
+                        <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                        {loyaltyStatus.tier}
+                      </p>
+                    </div>
+                    <div className="border-l border-[#E3DDD2] pl-2.5">
+                      <p className="text-[10px] font-medium text-[#71717A]">Điểm tích lũy</p>
+                      <p className="mt-0.5 font-mono font-bold text-[#141413] tabular-nums">
+                        {loyaltyStatus.points.toLocaleString('vi-VN')} điểm
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 text-xs">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        onNavigate('account');
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-[#141413] transition-colors hover:bg-[#FAF8F4] hover:text-[#1D4ED8]"
+                    >
+                      <User className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                      <span>Trang tài khoản &amp; Đơn hàng</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        onNavigate('vouchers');
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-[#141413] transition-colors hover:bg-[#FAF8F4] hover:text-[#1D4ED8]"
+                    >
+                      <Ticket className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                      <span>Kho Voucher ưu đãi</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        void logout();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-rose-600 transition-colors hover:bg-rose-50"
+                    >
+                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Đăng xuất</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div
+          id="mobile-nav-drawer"
+          className="fixed inset-0 z-40 flex md:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu điều hướng di động"
+        >
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="relative z-10 flex h-full w-[82%] max-w-[320px] flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#E4E4E0] px-4 py-3.5">
+              <BrandLogo brandName={brandName} size="default" />
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Đóng menu"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E4E4E0] text-[#141413]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Danh mục di động">
+              {navItems.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    item.onClick();
+                  }}
+                  aria-current={item.active ? 'page' : undefined}
+                  className={`flex h-11 w-full items-center justify-between rounded-xl px-3.5 text-left text-sm font-bold transition-colors ${
+                    item.active
+                      ? 'bg-[#141413] text-[#D9FF00]'
+                      : 'text-[#141413] hover:bg-[#FAF8F4]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </nav>
+            <div className="border-t border-[#E4E4E0] p-3 text-xs text-[#52525B]">
+              <p className="font-semibold text-[#141413]">{brandName}</p>
+              <p className="mt-0.5">{shopInfo.tagline || 'Áo thun cotton 280GSM chính hãng'}</p>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

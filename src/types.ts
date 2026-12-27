@@ -57,6 +57,9 @@ export interface Voucher {
   maxDiscountAmount: number;
   usageLimit: number;
   usedCount: number;
+  perUserLimit?: number;
+  scopeCategory?: '' | 'all' | 'men' | 'women' | 'unisex';
+  scopeProductIds?: string[];
   active: boolean;
   expiresAt: string;
   createdAt?: unknown;
@@ -72,6 +75,8 @@ export interface Review {
   comment: string;
   sizePurchased: SizeOption;
   imageUrl?: string;
+  shopReply?: string;
+  shopRepliedAt?: string;
   visible: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -120,6 +125,9 @@ export interface Order {
   wholesaleDiscount?: number;
   memberTier?: string;
   memberDiscount?: number;
+  pointsUsed?: number;
+  pointsDiscount?: number;
+  codDepositRequired?: number;
   discount: number;
   shippingFee: number;
   giftFee?: number;
@@ -256,6 +264,7 @@ export interface AdminMember {
   email: string;
   displayName: string;
   roleTitle: RoleTitle;
+  allowedSections?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -326,6 +335,10 @@ export interface ShopInfo {
   returnDays: number;
   returnPolicy: string;
   invoiceFooter: string;
+  defaultTheme?: 'y2k' | 'editorial' | 'social' | 'vintage' | 'varsity';
+  allowCustomerThemeSwitch?: boolean;
+  codDepositThreshold?: number;
+  codDepositPct?: number;
   updatedAt?: unknown;
 }
 
@@ -382,6 +395,7 @@ export interface RealtimeEvent {
     | 'chat:message'
     | 'chat:history'
     | 'chat:threads'
+    | 'admin:session_revoked'
     | 'presence';
   payload: Record<string, unknown>;
   timestamp: number;

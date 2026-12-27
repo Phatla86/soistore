@@ -52,7 +52,7 @@ export function PWAInstallButton() {
             <div className="w-full max-w-sm rounded-2xl border border-[#E4E4E0] bg-white p-6 shadow-xl">
               <div className="flex items-start justify-between gap-4">
                 <h3 id="ios-install-title" className="font-display text-lg font-bold text-[#141413]">
-                  Cài SỢI Studio trên iPhone
+                  Cài SỢI STORE trên iPhone
                 </h3>
                 <button
                   type="button"
@@ -66,7 +66,7 @@ export function PWAInstallButton() {
               <ol className="mt-3 space-y-2 text-xs leading-relaxed text-[#52525B]">
                 <li>1. Nhấn biểu tượng Chia sẻ trên thanh công cụ Safari.</li>
                 <li>2. Cuộn xuống và chọn Thêm vào Màn hình chính.</li>
-                <li>3. Nhấn Thêm để mở SỢI Studio như ứng dụng di động.</li>
+                <li>3. Nhấn Thêm để mở SỢI STORE như ứng dụng di động.</li>
               </ol>
               <button
                 type="button"

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, ExternalLink, ImagePlus, PackageSearch, Phone, RotateCcw, Search, Truck, Upload, X } from 'lucide-react';
+import { Ban, Camera, CheckCircle2, Edit3, ExternalLink, ImagePlus, PackageSearch, Phone, RotateCcw, Search, Truck, Upload, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import {
   formatPaymentMethodLabel,
@@ -39,7 +39,7 @@ const RMA_STATUS_LABELS: Record<ReturnRequestStatus, string> = {
 const SIZES: SizeOption[] = ['S', 'M', 'L', 'XL', 'XXL'];
 
 export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
-  const { user, myOrders, isAdmin, adminOrders, shopInfo, lookupPublicOrders, submitGuestReturnRequest, notify } = useApp();
+  const { user, myOrders, isAdmin, adminOrders, shopInfo, lookupPublicOrders, cancelOrder, submitGuestReturnRequest, notify } = useApp();
   const [orderCode, setOrderCode] = useState('');
   const [phone, setPhone] = useState('');
   const [formError, setFormError] = useState('');
@@ -61,6 +61,18 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
   const [rmaSubmitting, setRmaSubmitting] = useState(false);
   const [rmaError, setRmaError] = useState('');
   const rmaFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Self-service edit address / cancel while order is pending
+  const [selfServiceTarget, setSelfServiceTarget] = useState<{
+    order: PublicOrderLookupItem;
+    mode: 'edit' | 'cancel';
+  } | null>(null);
+  const [ssPhone, setSsPhone] = useState('');
+  const [ssAddress, setSsAddress] = useState('');
+  const [ssNote, setSsNote] = useState('');
+  const [ssReason, setSsReason] = useState('');
+  const [ssBusy, setSsBusy] = useState(false);
+  const [ssError, setSsError] = useState('');
 
   useEffect(() => {
     if (!open) return;
@@ -193,16 +205,99 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
     }
   };
 
+  const handleOpenSelfService = (order: PublicOrderLookupItem, mode: 'edit' | 'cancel') => {
+    setRmaTargetOrder(null);
+    setSelfServiceTarget({ order, mode });
+    setSsPhone(normalizePhoneForLookup(phone).length >= 8 ? phone : '');
+    setSsAddress('');
+    setSsNote('');
+    setSsReason('');
+    setSsError('');
+  };
+
+  const handleSubmitSelfService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selfServiceTarget) return;
+    const { order, mode } = selfServiceTarget;
+    const cleanPhone = normalizePhoneForLookup(ssPhone);
+    if (cleanPhone.length < 8) {
+      setSsError('Vui lòng nhập đầy đủ số điện thoại đặt hàng để xác minh.');
+      return;
+    }
+    if (mode === 'edit' && ssAddress.trim().length < 8) {
+      setSsError('Vui lòng nhập địa chỉ giao hàng đầy đủ (ít nhất 8 ký tự).');
+      return;
+    }
+    setSsError('');
+    setSsBusy(true);
+    try {
+      const resp = await fetch('/api/orders/guest-self-service', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderCode: order.orderCode,
+          customerPhone: cleanPhone,
+          action: mode === 'edit' ? 'update_shipping' : 'cancel',
+          ...(mode === 'edit' ? { shippingAddress: ssAddress.trim(), note: ssNote.trim() } : { cancelReason: ssReason.trim() }),
+        }),
+      });
+      const json = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        status?: OrderStatus;
+        trackingNote?: string;
+        notInGuestStore?: boolean;
+        error?: string;
+      };
+      if (resp.status === 404 && json.notInGuestStore && mode === 'cancel' && user && order.userId === user.uid) {
+        await cancelOrder(order.orderId);
+        setMatchedOrders((prev) =>
+          prev.map((o) =>
+            o.orderId === order.orderId
+              ? { ...o, status: 'cancelled', trackingNote: 'Khách tự hủy đơn khi đang chờ xác nhận' }
+              : o,
+          ),
+        );
+        setSelfServiceTarget(null);
+        return;
+      }
+      if (!resp.ok || !json.ok) {
+        throw new Error(json.error || 'Chưa thể cập nhật đơn hàng.');
+      }
+      setMatchedOrders((prev) =>
+        prev.map((o) =>
+          o.orderId === order.orderId
+            ? {
+                ...o,
+                ...(json.status ? { status: json.status } : {}),
+                ...(json.trackingNote ? { trackingNote: json.trackingNote } : {}),
+              }
+            : o,
+        ),
+      );
+      notify(
+        mode === 'edit'
+          ? `Đã cập nhật địa chỉ giao hàng cho đơn ${order.orderCode}.`
+          : `Đã hủy đơn hàng ${order.orderCode}.`,
+        'success',
+      );
+      setSelfServiceTarget(null);
+    } catch (err) {
+      setSsError(err instanceof Error ? err.message : 'Lỗi cập nhật đơn hàng.');
+    } finally {
+      setSsBusy(false);
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="order-lookup-title"
       onClick={onClose}
     >
       <div
-        className="soi-modal-in max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E4E4E0] bg-white p-6 text-[#141413] shadow-2xl"
+        className="soi-modal-in max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E4E4E0] !bg-white p-6 text-[#141413] shadow-2xl dark:border-zinc-700 dark:!bg-zinc-900 dark:text-zinc-100"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 border-b border-[#E4E4E0] pb-4">
@@ -421,7 +516,7 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
                                 Kho đã chụp đối chiếu đúng mẫu &amp; size trước khi bàn giao shipper.
                               </p>
                               <p className="mt-0.5 text-[11px] text-[#52525B]">
-                                {order.packedBy ? `Người soạn: ${order.packedBy}` : 'Kho SỢI Studio'}
+                                {order.packedBy ? `Người soạn: ${order.packedBy}` : 'Kho SỢI STORE'}
                                 {order.packingProofAt
                                   ? ` · ${new Date(order.packingProofAt).toLocaleString('vi-VN')}`
                                   : ''}
@@ -596,15 +691,132 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
                                 {rmaSubmitting ? 'Đang gửi yêu cầu...' : 'Gửi yêu cầu đổi / trả'}
                               </button>
                             </form>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenRmaForm(order)}
-                              className="inline-flex items-center gap-1.5 font-semibold text-[#1D4ED8] hover:underline"
+                          ) : selfServiceTarget?.order.orderId === order.orderId ? (
+                            <form
+                              onSubmit={handleSubmitSelfService}
+                              className="space-y-2.5 rounded-lg border border-[#E4E4E0] bg-white p-3"
                             >
-                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                              Đổi size / Trả hàng nhanh ({shopInfo.returnDays} ngày)
-                            </button>
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold text-[#141413]">
+                                  {selfServiceTarget.mode === 'edit'
+                                    ? `Đổi địa chỉ nhận (${order.orderCode})`
+                                    : `Xác nhận hủy đơn (${order.orderCode})`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelfServiceTarget(null)}
+                                  className="text-[11px] font-medium text-[#52525B] hover:text-[#141413]"
+                                >
+                                  Đóng
+                                </button>
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-[#52525B]">
+                                  Xác minh SĐT đặt hàng *
+                                </label>
+                                <input
+                                  type="tel"
+                                  required
+                                  value={ssPhone}
+                                  onChange={(e) => setSsPhone(e.target.value)}
+                                  placeholder="Nhập lại SĐT đã đặt đơn"
+                                  className="mt-1 h-8 w-full rounded border border-[#E4E4E0] bg-[#F7F7F5] px-2 font-mono text-[11px]"
+                                />
+                              </div>
+                              {selfServiceTarget.mode === 'edit' ? (
+                                <>
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-[#52525B]">
+                                      Địa chỉ giao hàng mới *
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required
+                                      value={ssAddress}
+                                      onChange={(e) => setSsAddress(e.target.value)}
+                                      placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh..."
+                                      className="mt-1 h-8 w-full rounded border border-[#E4E4E0] bg-[#F7F7F5] px-2 text-[11px]"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-[#52525B]">
+                                      Ghi chú cho shipper (tùy chọn)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={ssNote}
+                                      onChange={(e) => setSsNote(e.target.value)}
+                                      placeholder="VD: Giao sau 17h, gọi trước khi tới..."
+                                      className="mt-1 h-8 w-full rounded border border-[#E4E4E0] bg-[#F7F7F5] px-2 text-[11px]"
+                                    />
+                                  </div>
+                                </>
+                              ) : (
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-[#52525B]">
+                                    Lý do hủy đơn (tùy chọn)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={ssReason}
+                                    onChange={(e) => setSsReason(e.target.value)}
+                                    placeholder="VD: Đổi size / đặt lại đơn khác..."
+                                    className="mt-1 h-8 w-full rounded border border-[#E4E4E0] bg-[#F7F7F5] px-2 text-[11px]"
+                                  />
+                                </div>
+                              )}
+                              {ssError && (
+                                <p className="text-[11px] font-medium text-red-600">{ssError}</p>
+                              )}
+                              <button
+                                type="submit"
+                                disabled={ssBusy}
+                                className={`h-9 w-full rounded-lg text-[11px] font-bold text-white disabled:opacity-50 ${
+                                  selfServiceTarget.mode === 'cancel'
+                                    ? 'bg-red-600 hover:bg-red-700'
+                                    : 'bg-[#1D4ED8] hover:bg-[#1E40AF]'
+                                }`}
+                              >
+                                {ssBusy
+                                  ? 'Đang xử lý...'
+                                  : selfServiceTarget.mode === 'edit'
+                                    ? 'Lưu địa chỉ mới'
+                                    : 'Xác nhận hủy đơn hàng'}
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenRmaForm(order)}
+                                className="inline-flex items-center gap-1.5 font-semibold text-[#1D4ED8] hover:underline"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                Đổi size / Trả hàng nhanh ({shopInfo.returnDays} ngày)
+                              </button>
+                              {order.status === 'pending' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenSelfService(order, 'edit')}
+                                    className="inline-flex items-center gap-1 font-semibold text-[#141413] hover:text-[#1D4ED8] hover:underline"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Đổi địa chỉ
+                                  </button>
+                                  {order.paymentStatus !== 'paid' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenSelfService(order, 'cancel')}
+                                      className="inline-flex items-center gap-1 font-semibold text-red-600 hover:underline"
+                                    >
+                                      <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                                      Hủy đơn
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
                           )}
                         </div>
                       )}

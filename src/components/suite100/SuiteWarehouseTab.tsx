@@ -65,8 +65,15 @@ export function SuiteWarehouseTab({ state, onAddRecord, onPatchRecord, onDeleteR
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (!f) return;
-                setCodCsv(await f.text());
-                notify('Đã nạp bảng kê COD để đối soát.', 'info');
+                try {
+                  const text = await f.text();
+                  setCodCsv(text);
+                  notify('Đã nạp bảng kê COD để đối soát.', 'info');
+                } catch {
+                  notify('Không thể đọc tệp CSV COD.', 'error');
+                } finally {
+                  e.target.value = '';
+                }
               }}
             />
           </label>

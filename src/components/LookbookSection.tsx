@@ -107,10 +107,10 @@ export function LookbookSection({
     return (
       <article
         key={look.id}
-        className="flex flex-col overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white shadow-xs"
+        className="soi-bento-card flex flex-col overflow-hidden rounded-xl bg-white"
       >
-        {/* Lookbook Photo + Interactive Hotspot Pins */}
-        <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#F3EFE7]">
+        {/* Lookbook Photo + Interactive Hotspot Pins (3:4 Editorial Portrait) */}
+        <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#F3EFE7]">
           <img
             src={LOOKBOOK_IMAGES[look.imageKey]}
             alt={`${look.title} — ${look.subtitle}`}
@@ -118,7 +118,7 @@ export function LookbookSection({
             className="h-full w-full object-cover object-center transition-transform duration-500 hover:scale-[1.02]"
           />
           <div
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/80 via-black/35 to-transparent"
             aria-hidden="true"
           />
 

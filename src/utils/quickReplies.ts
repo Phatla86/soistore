@@ -56,6 +56,7 @@ export function sanitizeQuickReplies(items: unknown): QuickReplyTemplate[] {
 }
 
 export function buildDefaultQuickReplies(shopInfo: ShopInfo): QuickReplyTemplate[] {
+  const brand = shopInfo.brandName || 'SỢI STORE';
   const shipLine =
     shopInfo.freeShipThreshold > 0
       ? `đồng giá ship ${formatVND(shopInfo.shippingFee)} toàn quốc và miễn phí vận chuyển cho đơn từ ${formatVND(shopInfo.freeShipThreshold)}`
@@ -70,14 +71,14 @@ export function buildDefaultQuickReplies(shopInfo: ShopInfo): QuickReplyTemplate
       label: 'Tư vấn size',
       shortcut: '/size',
       category: 'Tư vấn',
-      text: `Dạ chào bạn! Bạn cho ${shopInfo.brandName} xin chiều cao và cân nặng để mình tư vấn size áo chuẩn dáng nhất nhé.`,
+      text: `Dạ chào bạn! Bạn cho ${brand} xin chiều cao và cân nặng để mình tư vấn size áo chuẩn dáng nhất nhé.`,
     },
     {
       id: 'qr_ship',
       label: 'Phí ship & Freeship',
       shortcut: '/ship',
       category: 'Giao hàng',
-      text: `Dạ ${shopInfo.brandName} ${shipLine} ạ.`,
+      text: `Dạ ${brand} ${shipLine} ạ.`,
     },
     {
       id: 'qr_return',
@@ -104,4 +105,17 @@ export function buildDefaultQuickReplies(shopInfo: ShopInfo): QuickReplyTemplate
       text: `Dạ bạn có thể thanh toán qua ${shopInfo.bankName} (STK: ${shopInfo.accountNumber} - ${shopInfo.accountName}) hoặc chọn COD kiểm tra hàng trước khi trả tiền ạ.`,
     },
   ];
+}
+
+export function resolveQuickReplyText(item: QuickReplyTemplate, shopInfo: ShopInfo): string {
+  const brand = shopInfo.brandName || 'SỢI STORE';
+  let text = item.text.replace(/SỢI Studio|Sợi Studio|SOI STUDIO/g, brand);
+  if (item.shortcut === '/ship' && shopInfo.freeShipThreshold > 0) {
+    const thresholdStr = formatVND(shopInfo.freeShipThreshold);
+    const feeStr = formatVND(shopInfo.shippingFee);
+    if (/\d{2,3}[.,]\d{3}\s*₫/.test(text) && /miễn phí|freeship/i.test(text)) {
+      text = `Dạ ${brand} đồng giá ship ${feeStr} toàn quốc và miễn phí vận chuyển cho đơn từ ${thresholdStr} ạ.`;
+    }
+  }
+  return text;
 }

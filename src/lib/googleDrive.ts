@@ -2,7 +2,7 @@ import { GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup, type User
 import { auth } from './firebase';
 
 export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
-export const DEFAULT_DRIVE_FOLDER_NAME = 'SỢI Studio - Ảnh Áo';
+export const DEFAULT_DRIVE_FOLDER_NAME = 'SỢI STORE - Ảnh Áo';
 export const DRIVE_PREFS_STORAGE_KEY = 'soi_studio_drive_prefs_v1';
 
 export interface DriveFolderInfo {

@@ -4,6 +4,7 @@ import {
   BellRing,
   Camera,
   Check,
+  Download,
   HelpCircle,
   Heart,
   ImagePlus,
@@ -16,6 +17,7 @@ import {
   Sparkles,
   Star,
   ThumbsUp,
+  Users,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -29,9 +31,12 @@ import {
   getWholesaleTiers,
 } from '../utils/commerce';
 import { computeReviewQuickSummary, type ProductMediaEntry, type ProductQuestion, type ReviewMetaMap } from '../utils/features';
+import { computeProductOrderOptimizer } from '../utils/essentialOps';
 import { estimateDeliveryWindow } from '../utils/suite100';
 import { trackStorePixelEvent } from '../utils/attribution';
 import { prepareImageDataUrlForUpload, uploadImageDataUrl } from '../utils/mediaUpload';
+import { downloadStoryCardPng } from '../utils/storyCard';
+import { suggestAlternativeSizes } from '../utils/upgradeFeatures';
 import type { Product, SizeOption } from '../types';
 import { ProductImage } from './ProductImage';
 import { MobileSheet } from './MobileSheet';
@@ -48,6 +53,7 @@ interface ProductDetailViewProps {
   onBack: () => void;
   onCheckoutNow: () => void;
   onSelectProduct?: (productId: string) => void;
+  onOpenGroupOrder?: (product: Product) => void;
 }
 
 export function ProductDetailView({
@@ -59,6 +65,7 @@ export function ProductDetailView({
   onBack,
   onCheckoutNow,
   onSelectProduct,
+  onOpenGroupOrder,
 }: ProductDetailViewProps) {
   const {
     products,
@@ -171,6 +178,10 @@ export function ProductDetailView({
   }, [activeColor?.imageUrl, colorSpecificGallery, product.imageUrl, product.secondaryImageUrl, productMedia?.gallery]);
   const activeImageUrl = galleryList[selectedGalleryIdx] || activeColor?.imageUrl || product.imageUrl;
   const variantStock = getVariantStock(product, selectedColor, selectedSize);
+  const altSuggestions = useMemo(
+    () => suggestAlternativeSizes(product, selectedColor, selectedSize),
+    [product, selectedColor, selectedSize],
+  );
   const maxBuyQty = Math.max(1, Math.min(200, variantStock));
   const isWishlisted = wishlistIds.includes(product.id);
   const wholesaleTiers = getWholesaleTiers(shopInfo);
@@ -184,6 +195,18 @@ export function ProductDetailView({
       wholesale20DiscountPct: shopInfo.wholesale20DiscountPct,
     },
   );
+  const orderOptimizer = computeProductOrderOptimizer({
+    unitPrice: product.price,
+    qty,
+    maxQty: maxBuyQty,
+    freeShipThreshold: shopInfo.freeShipThreshold,
+    shippingFee: shopInfo.shippingFee,
+    combo2DiscountPct: shopInfo.combo2DiscountPct,
+    combo3DiscountPct: shopInfo.combo3DiscountPct,
+    wholesale5DiscountPct: shopInfo.wholesale5DiscountPct,
+    wholesale10DiscountPct: shopInfo.wholesale10DiscountPct,
+    wholesale20DiscountPct: shopInfo.wholesale20DiscountPct,
+  });
   const currentVariantKey = `${product.id}__${selectedColor}__${selectedSize}`;
   const isVariantRestockSaved =
     restockSavedKey === currentVariantKey || restockSubscribedKeys.includes(currentVariantKey);
@@ -195,6 +218,49 @@ export function ProductDetailView({
 
   const productReviews = reviews.filter((r) => r.productId === product.id && r.visible);
   const summary = computeRatingSummary(productReviews);
+
+  // Inject Schema.org Product JSON-LD for SEO rich snippets
+  useEffect(() => {
+    const scriptId = 'soi-product-jsonld';
+    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement('script');
+      script.id = scriptId;
+      script.type = 'application/ld+json';
+      document.head.appendChild(script);
+    }
+    const brandName = shopInfo.brandName || 'SỢI STORE';
+    const jsonLd: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: product.name,
+      sku: product.sku,
+      image: [product.imageUrl, ...(product.secondaryImageUrl ? [product.secondaryImageUrl] : [])].filter(Boolean),
+      description: product.description,
+      brand: { '@type': 'Brand', name: brandName },
+      offers: {
+        '@type': 'Offer',
+        url: typeof window !== 'undefined' ? window.location.href : '/',
+        priceCurrency: 'VND',
+        price: product.price,
+        availability: product.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+        seller: { '@type': 'Organization', name: brandName },
+      },
+      ...(summary.count > 0
+        ? {
+            aggregateRating: {
+              '@type': 'AggregateRating',
+              ratingValue: summary.avg,
+              reviewCount: summary.count,
+            },
+          }
+        : {}),
+    };
+    script.textContent = JSON.stringify(jsonLd);
+    return () => {
+      document.getElementById(scriptId)?.remove();
+    };
+  }, [product, shopInfo.brandName, summary.avg, summary.count]);
 
   const handleAddToCart = async (buyNow = false) => {
     if (variantStock <= 0) return;
@@ -774,10 +840,12 @@ export function ProductDetailView({
                         Hữu ích {helpful > 0 ? `(${helpful})` : ''}
                       </button>
                     </div>
-                    {reply && (
+                    {(rev.shopReply || reply) && (
                       <div className="mt-3 rounded-lg border border-[#E3DDD2] bg-[#FAF8F4] px-3 py-2 text-xs">
-                        <p className="font-semibold text-[#1D4ED8]">Phản hồi từ {reply.repliedBy}:</p>
-                        <p className="mt-0.5 text-[#3F3F3C]">{reply.text}</p>
+                        <p className="font-semibold text-[#1D4ED8]">
+                          Phản hồi từ {reply?.repliedBy || shopInfo.brandName || 'SỢI STORE'}:
+                        </p>
+                        <p className="mt-0.5 text-[#3F3F3C]">{rev.shopReply || reply?.text}</p>
                       </div>
                     )}
                   </article>
@@ -1012,9 +1080,23 @@ export function ProductDetailView({
 
         <div className="lg:col-span-5">
           <div className="flex items-start justify-between gap-3">
-            <p className="text-xs text-[#5C5C58]">
-              {CATEGORY_LABELS[product.category]} · {product.sku} · {product.fit}
-            </p>
+            <div>
+              <p className="text-xs text-[#5C5C58]">
+                {CATEGORY_LABELS[product.category]} · {product.sku} · {product.fit}
+              </p>
+              <a
+                href={`/care/${encodeURIComponent(product.sku)}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.history.pushState({}, '', `/care/${encodeURIComponent(product.sku)}`);
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                }}
+                className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:underline"
+              >
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                Hướng dẫn giặt &amp; Đổi size ({product.sku})
+              </a>
+            </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -1164,6 +1246,39 @@ export function ProductDetailView({
                   );
                 })()}
               </div>
+              {variantStock <= 2 &&
+                (altSuggestions.sameColorSizes.length > 0 ||
+                  altSuggestions.otherColorsWithSelectedSize.length > 0) && (
+                  <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs">
+                    <p className="font-bold text-amber-900">
+                      {variantStock === 0
+                        ? `Màu ${selectedColor} · Size ${selectedSize} tạm hết — Chọn nhanh phiên bản còn hàng:`
+                        : `Chỉ còn ${variantStock} áo — Các size/màu khác còn sẵn nhiều:`}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {altSuggestions.sameColorSizes.map((item) => (
+                        <button
+                          key={`alt-sz-${item.size}`}
+                          type="button"
+                          onClick={() => setSelectedSize(item.size)}
+                          className="inline-flex h-7 items-center rounded-md border border-amber-300 bg-white px-2.5 font-mono text-[11px] font-bold text-[#141413] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                        >
+                          Size {item.size} (còn {item.stock})
+                        </button>
+                      ))}
+                      {altSuggestions.otherColorsWithSelectedSize.map((item) => (
+                        <button
+                          key={`alt-col-${item.color}`}
+                          type="button"
+                          onClick={() => setSelectedColor(item.color)}
+                          className="inline-flex h-7 items-center rounded-md border border-blue-200 bg-white px-2.5 text-[11px] font-semibold text-[#1D4ED8] hover:border-[#1D4ED8] hover:bg-[#EFF6FF]"
+                        >
+                          Màu {item.color} · {selectedSize} (còn {item.stock})
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
             </div>
 
             {/* Quantity + Wholesale */}
@@ -1227,6 +1342,34 @@ export function ProductDetailView({
                     ))}
                 </div>
               )}
+              {variantStock > 0 && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#1D4ED8]/20 bg-[#EFF6FF]/60 px-3.5 py-2.5 text-xs">
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-[#141413]">
+                      Tạm tính: <span className="font-mono text-[#1D4ED8]">{formatVND(orderOptimizer.subtotalAfterCombo)}</span>
+                      {orderOptimizer.comboDiscount > 0 && (
+                        <span className="ml-1.5 text-emerald-700">
+                          (Đã giảm {formatVND(orderOptimizer.comboDiscount)})
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[11px] text-[#52525B]">
+                      {orderOptimizer.qualifiesFreeShip
+                        ? 'Đã đạt điều kiện Freeship toàn quốc.'
+                        : `Còn thiếu ${formatVND(orderOptimizer.freeshipGap)} để đạt Freeship.`}
+                    </p>
+                  </div>
+                  {orderOptimizer.nextTargetQty !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setQty(orderOptimizer.nextTargetQty!)}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#1D4ED8] px-3 text-[11px] font-semibold text-white hover:bg-[#1E40AF]"
+                    >
+                      Chọn {orderOptimizer.nextTargetQty} áo ({orderOptimizer.nextTargetLabel})
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {variantStock > 0 ? (
@@ -1247,6 +1390,81 @@ export function ProductDetailView({
                     Mua ngay
                   </button>
                 </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await downloadStoryCardPng({
+                        product,
+                        brandName: shopInfo.brandName,
+                        selectedColor,
+                        referralCode: profile?.referralCode || '',
+                      });
+                      notify(
+                        ok ? 'Đã tải ảnh Story 9:16 sẵn sàng đăng IG / TikTok!' : 'Không tạo được ảnh Story, thử lại sau.',
+                        ok ? 'success' : 'error',
+                      );
+                    }}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E4E4E0] bg-white px-2.5 text-[11px] font-semibold text-[#141413] hover:border-[#141413]"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Tải ảnh Story 9:16
+                  </button>
+                  {onOpenGroupOrder && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenGroupOrder(product)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1D4ED8]/30 bg-blue-50 px-2.5 text-[11px] font-semibold text-[#1D4ED8] hover:bg-blue-100"
+                    >
+                      <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                      Mua chung chia size
+                    </button>
+                  )}
+                </div>
+
+                {crossSell[0] && (
+                  <div className="mt-2 rounded-xl border border-[#1D4ED8]/20 bg-[#F8FAFC] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-bold text-[#141413]">
+                        Chốt kèm để giảm Combo {shopInfo.combo2DiscountPct || 5}%
+                        {shopInfo.freeShipThreshold > 0 && product.price < shopInfo.freeShipThreshold
+                          ? ' & Freeship'
+                          : ''}
+                      </p>
+                      <span className="font-mono text-[10px] font-bold text-[#1D4ED8]">+1 áo</span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2.5">
+                      <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[#E4E4E0] bg-[#ECECE8]">
+                        <ProductImage src={crossSell[0].imageUrl} alt={crossSell[0].name} className="h-full w-full" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-[#141413]">{crossSell[0].name}</p>
+                        <p className="font-mono text-[11px] text-[#52525B] tabular-nums">
+                          {formatVND(crossSell[0].price)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const companion = crossSell[0];
+                          void (async () => {
+                            await addToCart(product, selectedSize, selectedColor, 1);
+                            await addToCart(
+                              companion,
+                              companion.sizes[1] || companion.sizes[0] || 'M',
+                              companion.colors[0]?.name || 'Mặc định',
+                              1,
+                            );
+                          })();
+                        }}
+                        className="inline-flex h-8 shrink-0 items-center rounded-lg bg-[#141413] px-2.5 text-[11px] font-bold text-white hover:bg-[#1D4ED8]"
+                      >
+                        Thêm cả cặp
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setShowOptionalRestock((s) => !s)}
@@ -1428,7 +1646,7 @@ export function ProductDetailView({
                 Phối đồ &amp; mua kèm
               </h2>
               <p className="mt-1 text-sm text-[#5C5C58]">
-                Gợi ý mẫu áo hợp tone để đạt mức freeship từ 499.000₫.
+                Gợi ý mẫu áo hợp tone để đạt mức freeship từ {formatVND(shopInfo.freeShipThreshold || 499000)}.
               </p>
             </div>
           </div>
@@ -1477,14 +1695,14 @@ export function ProductDetailView({
         open={mobileSection === 'qa'}
         onClose={() => setMobileSection('none')}
         title="Hỏi đáp & Phối đồ mua kèm"
-        subtitle={`Đặt câu hỏi cho SỢI Studio (${questions.length})`}
+        subtitle={`Đặt câu hỏi cho ${shopInfo.brandName || 'SỢI STORE'} (${questions.length})`}
       >
         <div className="space-y-4">
           {renderQaBlock()}
           {crossSell.length > 0 && (
             <div>
               <h3 className="mb-2.5 font-display text-sm font-bold text-[#141413]">
-                Phối đồ &amp; mua kèm (Freeship từ 499k)
+                Phối đồ &amp; mua kèm (Freeship từ {formatVND(shopInfo.freeShipThreshold || 499000)})
               </h3>
               {renderCrossSellGrid(true)}
             </div>
@@ -1493,12 +1711,20 @@ export function ProductDetailView({
       </MobileSheet>
 
       {/* Mobile Sticky Buy Bar */}
-      <div className="fixed bottom-[60px] left-0 right-0 z-20 flex gap-3 border-t border-[#E3DDD2] bg-[#FAF8F4]/95 px-4 py-2.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur-md sm:hidden">
+      <div className="fixed bottom-[60px] left-0 right-0 z-20 flex items-center gap-2.5 border-t border-[#E3DDD2] bg-[#FAF8F4]/95 px-4 py-2.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur-md md:hidden">
+        <div className="min-w-0 shrink">
+          <p className="truncate text-[11px] font-semibold text-[#5C5C58]">
+            {selectedColor} · Size {selectedSize}
+          </p>
+          <p className="font-mono text-sm font-bold text-[#141413] tabular-nums">
+            {formatVND(product.price * qty)}
+          </p>
+        </div>
         <button
           type="button"
           onClick={() => handleAddToCart(false)}
           disabled={variantStock <= 0}
-          className="h-11 flex-1 rounded-lg border border-[#141413] text-xs font-semibold text-[#141413] disabled:opacity-40"
+          className="h-11 flex-1 rounded-lg border border-[#141413] bg-white px-3 text-xs font-semibold text-[#141413] disabled:opacity-40 whitespace-nowrap"
         >
           Thêm vào giỏ
         </button>
@@ -1506,9 +1732,9 @@ export function ProductDetailView({
           type="button"
           onClick={() => handleAddToCart(true)}
           disabled={variantStock <= 0}
-          className="h-11 flex-1 rounded-lg bg-[#1D4ED8] text-xs font-semibold text-white disabled:opacity-40"
+          className="h-11 flex-1 rounded-lg bg-[#1D4ED8] px-3 text-xs font-semibold text-white disabled:opacity-40 whitespace-nowrap"
         >
-          Mua ngay · {formatVND(product.price * qty)}
+          Mua ngay
         </button>
       </div>
 

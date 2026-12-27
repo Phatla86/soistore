@@ -4,7 +4,10 @@ import type { Order, Product } from '../types';
 import {
   buildDailyDigestText,
   computeExpenseTotals,
+  computeDuplicatePhoneOrdersMap,
+  computeInventoryVelocityAnalytics,
   computePerSizeLowStock,
+  computeSizeRestockForecast,
   computeStaffPerformance,
   computeTrueNetProfit,
   findOrderByScan,
@@ -140,3 +143,135 @@ test('sanitizeCustomerTags deduplicates and caps tags and buildDailyDigestText i
   assert.ok(text.includes('1.500.000đ'));
   assert.ok(text.includes('Biến thể màu/size sắp hết hàng: 4'));
 });
+
+test('computeInventoryVelocityAnalytics separates fast movers from slow dead-stock capital', () => {
+  const now = Date.UTC(2026, 11, 25);
+  const mkProd = (id: string, stock: number, costPrice: number): Product => ({
+    id,
+    sku: `SKU-${id}`,
+    name: `Áo ${id}`,
+    category: 'unisex',
+    price: 300000,
+    costPrice,
+    description: '',
+    material: '280GSM',
+    fit: 'Boxy',
+    imageUrl: '',
+    colors: [{ name: 'Đen', hex: '#111' }],
+    sizes: ['M'],
+    stock,
+    ratingAvg: 5,
+    ratingCount: 1,
+    featured: true,
+    active: true,
+  });
+  const orders = [
+    sampleOrder({
+      id: 'o-fast',
+      status: 'delivered',
+      createdAt: new Date(now - 2 * 86_400_000).toISOString(),
+      items: [{ productId: 'fast', name: 'Áo fast', price: 300000, imageUrl: '', size: 'M', color: 'Đen', quantity: 30 }],
+    }),
+    sampleOrder({
+      id: 'o-cancel',
+      status: 'cancelled',
+      createdAt: new Date(now - 1 * 86_400_000).toISOString(),
+      items: [{ productId: 'slow', name: 'Áo slow', price: 300000, imageUrl: '', size: 'M', color: 'Đen', quantity: 20 }],
+    }),
+  ];
+  const report = computeInventoryVelocityAnalytics(
+    [mkProd('fast', 8, 120000), mkProd('slow', 25, 100000)],
+    orders,
+    now,
+  );
+  assert.equal(report.fastCount, 1);
+  assert.equal(report.slowCount, 1);
+  assert.equal(report.slowStockCapital, 2_500_000);
+  assert.equal(report.totalCapitalTied, 8 * 120000 + 25 * 100000);
+  const fastItem = report.items.find((i) => i.productId === 'fast');
+  const slowItem = report.items.find((i) => i.productId === 'slow');
+  assert.equal(fastItem?.tier, 'fast');
+  assert.equal(slowItem?.tier, 'slow');
+  assert.equal(slowItem?.sold30d, 0);
+});
+
+test('computeSizeRestockForecast ranks urgent sizes, ignores cancelled orders, and suggests reorder quantity', () => {
+  const now = Date.UTC(2026, 11, 25);
+  const prod: Product = {
+    id: 'p-tee',
+    sku: 'TEE-BOX',
+    name: 'Heavy Boxy Tee',
+    category: 'unisex',
+    price: 290000,
+    description: '',
+    material: '280GSM',
+    fit: 'Boxy',
+    imageUrl: '',
+    colors: [{ name: 'Đen', hex: '#111' }],
+    sizes: ['S', 'M', 'L'],
+    stock: 23,
+    variantStock: { 'Đen__S': 1, 'Đen__M': 2, 'Đen__L': 20 },
+    ratingAvg: 5,
+    ratingCount: 1,
+    featured: true,
+    active: true,
+  };
+  const orders = [
+    sampleOrder({
+      id: 'o-1',
+      status: 'delivered',
+      createdAt: new Date(now - 3 * 86_400_000).toISOString(),
+      items: [
+        { productId: 'p-tee', name: 'Heavy Boxy Tee', price: 290000, imageUrl: '', size: 'M', color: 'Đen', quantity: 14 },
+        { productId: 'p-tee', name: 'Heavy Boxy Tee', price: 290000, imageUrl: '', size: 'L', color: 'Đen', quantity: 7 },
+      ],
+    }),
+    sampleOrder({
+      id: 'o-cancelled',
+      status: 'cancelled',
+      createdAt: new Date(now - 1 * 86_400_000).toISOString(),
+      items: [
+        { productId: 'p-tee', name: 'Heavy Boxy Tee', price: 290000, imageUrl: '', size: 'S', color: 'Đen', quantity: 30 },
+      ],
+    }),
+    sampleOrder({
+      id: 'o-old',
+      status: 'delivered',
+      createdAt: new Date(now - 40 * 86_400_000).toISOString(),
+      items: [
+        { productId: 'p-tee', name: 'Heavy Boxy Tee', price: 290000, imageUrl: '', size: 'S', color: 'Đen', quantity: 20 },
+      ],
+    }),
+  ];
+  const forecast = computeSizeRestockForecast([prod], orders, now, 14, 21);
+  const sizeM = forecast.find((f) => f.size === 'M');
+  const sizeL = forecast.find((f) => f.size === 'L');
+  const sizeS = forecast.find((f) => f.size === 'S');
+  assert.ok(sizeM);
+  assert.equal(sizeM.urgency, 'critical');
+  assert.equal(sizeM.soldWindow, 14);
+  assert.equal(sizeM.dailyVelocity, 1);
+  assert.equal(sizeM.daysLeft, 2);
+  assert.equal(sizeM.suggestedReorderQty, 19); // ceil(1 * 21) - 2
+  assert.equal(sizeL?.urgency, 'ok');
+  assert.equal(sizeL?.soldWindow, 7);
+  assert.equal(sizeS, undefined); // cancelled + older than 14d ignored, stock > 0
+});
+
+test('computeDuplicatePhoneOrdersMap normalizes +84/0 and flags >=2 open COD or >=2 cancelled', () => {
+  const map = computeDuplicatePhoneOrdersMap([
+    { customerPhone: '+84 901 234 567', paymentMethod: 'cod', status: 'pending' },
+    { customerPhone: '0901234567', paymentMethod: 'cod', status: 'confirmed' },
+    { customerPhone: '0988777666', paymentMethod: 'cod', status: 'cancelled' },
+    { customerPhone: '84988777666', paymentMethod: 'vietqr', status: 'cancelled' },
+    { customerPhone: '0911222333', paymentMethod: 'cod', status: 'delivered' },
+    { customerPhone: '0911222333', paymentMethod: 'cod', status: 'pending' },
+  ]);
+  assert.equal(map['0901234567']?.openCodCount, 2);
+  assert.equal(map['0901234567']?.isDuplicateRisk, true);
+  assert.equal(map['0988777666']?.cancelledCount, 2);
+  assert.equal(map['0988777666']?.isDuplicateRisk, true);
+  assert.equal(map['0911222333']?.openCodCount, 1);
+  assert.equal(map['0911222333']?.isDuplicateRisk, false);
+});
+

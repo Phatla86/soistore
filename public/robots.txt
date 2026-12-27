@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /staff
+Disallow: /cham-cong
+Disallow: /attendance
+Disallow: /api/
+
+Sitemap: /sitemap.xml

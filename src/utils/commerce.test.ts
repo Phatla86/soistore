@@ -12,6 +12,7 @@ import {
   filterAndSortProducts,
   FREE_SHIPPING_THRESHOLD,
   generateReferralCode,
+  getAllowedAdminSectionIds,
   slugifyCartItemId,
   STANDARD_SHIPPING_FEE,
   validateCheckoutForm,
@@ -281,14 +282,135 @@ test('canAccessAdminSection enforces owner, manager, and staff permissions', () 
   assert.equal(canAccessAdminSection('owner', false, 'roles'), true);
   assert.equal(canAccessAdminSection('staff', true, 'roles'), true);
   assert.equal(canAccessAdminSection('manager', false, 'products'), true);
+  assert.equal(canAccessAdminSection('manager', false, 'kol'), true);
+  assert.equal(canAccessAdminSection('manager', false, 'pos'), true);
   assert.equal(canAccessAdminSection('manager', false, 'roles'), false);
+  assert.equal(canAccessAdminSection('manager', false, 'audit'), false);
+  assert.equal(canAccessAdminSection('manager', false, 'shop'), false);
+  assert.equal(canAccessAdminSection('manager', false, 'extensions'), false);
+  assert.equal(canAccessAdminSection('manager', false, 'suite100'), false);
   assert.equal(canAccessAdminSection('staff', false, 'orders'), true);
+  assert.equal(canAccessAdminSection('staff', false, 'pos'), true);
   assert.equal(canAccessAdminSection('staff', false, 'returns'), true);
   assert.equal(canAccessAdminSection('staff', false, 'support'), true);
   assert.equal(canAccessAdminSection('staff', false, 'quick_replies'), true);
   assert.equal(canAccessAdminSection('staff', false, 'checklist'), true);
+  assert.equal(canAccessAdminSection('staff', false, 'hr'), true);
+  assert.equal(canAccessAdminSection('staff', false, 'kol'), false);
   assert.equal(canAccessAdminSection('staff', false, 'products'), false);
   assert.equal(canAccessAdminSection('staff', false, 'audit'), false);
+  assert.equal(canAccessAdminSection('staff', false, 'extensions'), false);
+  // Custom granular per-employee permissions
+  assert.equal(canAccessAdminSection('staff', false, 'products', ['products', 'orders']), true);
+  assert.equal(canAccessAdminSection('staff', false, 'inventory', ['products', 'orders']), true);
+  assert.equal(canAccessAdminSection('staff', false, 'pos', ['products', 'orders']), false);
+  assert.equal(canAccessAdminSection('staff', false, 'hr', ['products', 'orders']), true);
+  assert.equal(canAccessAdminSection('staff', false, 'roles', ['products', 'roles']), false);
+});
+
+test('getAllowedAdminSectionIds returns exact granted sections for /staff portal', () => {
+  // Custom granted employee (e.g. products, vouchers, analytics, kol, audit) with pos & returns revoked
+  const granted = getAllowedAdminSectionIds('staff', false, [
+    'analytics',
+    'orders',
+    'products',
+    'vouchers',
+    'kol',
+    'audit',
+  ]);
+  assert.ok(granted.includes('analytics'));
+  assert.ok(granted.includes('orders'));
+  assert.ok(granted.includes('products'));
+  assert.ok(granted.includes('vouchers'));
+  assert.ok(granted.includes('kol'));
+  assert.ok(granted.includes('audit'));
+  assert.ok(granted.includes('hr')); // self-service always available
+  assert.equal(granted.includes('pos'), false);
+  assert.equal(granted.includes('returns'), false);
+  assert.equal(granted.includes('shop'), false);
+  assert.equal(granted.includes('roles'), false);
+
+  // Legacy aliases map cleanly without losing access
+  const aliased = getAllowedAdminSectionIds('staff', false, ['inventory', 'quick_replies', 'suite100']);
+  assert.ok(aliased.includes('products'));
+  assert.ok(aliased.includes('support'));
+  assert.ok(aliased.includes('extensions'));
+  assert.ok(aliased.includes('hr'));
+  assert.equal(aliased.includes('orders'), false);
+
+  // Default staff when no custom allowedSections are set
+  const defaults = getAllowedAdminSectionIds('staff', false, null);
+  assert.ok(defaults.includes('orders'));
+  assert.ok(defaults.includes('pos'));
+  assert.ok(defaults.includes('returns'));
+  assert.ok(defaults.includes('support'));
+  assert.ok(defaults.includes('checklist'));
+  assert.equal(defaults.includes('products'), false);
+  assert.equal(defaults.includes('analytics'), false);
+});
+
+test('computeOrderInventoryTransition handles deduct, paid, restore, and idempotent no-ops', async () => {
+  const { computeOrderInventoryTransition } = await import('./commerce');
+  const products: Product[] = [
+    {
+      id: 'p1',
+      sku: 'TEE-01',
+      name: 'Áo Boxy',
+      category: 'unisex',
+      price: 300000,
+      description: '',
+      material: 'Cotton',
+      fit: 'Boxy',
+      stock: 10,
+      variantStock: { 'Đen__L': 4, 'Trắng__M': 6 },
+      sizes: ['M', 'L'],
+      colors: [{ name: 'Đen', hex: '#111111' }, { name: 'Trắng', hex: '#ffffff' }],
+      imageUrl: 'https://example.com/a.jpg',
+      ratingAvg: 5,
+      ratingCount: 0,
+      featured: false,
+      active: true,
+    },
+  ];
+  const baseOrder = {
+    inventoryApplied: false,
+    items: [
+      { productId: 'p1', name: 'Áo Boxy', price: 300000, imageUrl: '', size: 'L' as const, color: 'Đen', quantity: 2 },
+    ],
+  };
+
+  // Pending -> confirmed (deducts once)
+  const t1 = computeOrderInventoryTransition(baseOrder, 'confirmed', 'unpaid', products);
+  assert.equal(t1.action, 'deduct');
+  assert.equal(t1.nextInventoryApplied, true);
+  assert.equal(t1.totalUnits, 2);
+  assert.equal(t1.updates[0].delta, -2);
+  assert.equal(t1.updates[0].newStock, 8);
+  assert.equal(t1.updates[0].nextVariantStock?.['Đen__L'], 2);
+
+  // Pending -> paid online (also deducts immediately)
+  const tPaid = computeOrderInventoryTransition(baseOrder, 'pending', 'paid', products);
+  assert.equal(tPaid.action, 'deduct');
+  assert.equal(tPaid.nextInventoryApplied, true);
+
+  // Confirmed -> shipping (already applied -> no double deduct)
+  const tNoop = computeOrderInventoryTransition({ ...baseOrder, inventoryApplied: true }, 'shipping', 'paid', products);
+  assert.equal(tNoop.action, 'none');
+  assert.equal(tNoop.updates.length, 0);
+
+  // Pending -> cancelled (never deducted -> zero phantom stock)
+  const tCancelPending = computeOrderInventoryTransition(baseOrder, 'cancelled', 'unpaid', products);
+  assert.equal(tCancelPending.action, 'none');
+  assert.equal(tCancelPending.nextInventoryApplied, false);
+
+  // Delivered/confirmed -> cancelled (restores stock exactly once)
+  const tRestore = computeOrderInventoryTransition({ ...baseOrder, inventoryApplied: true }, 'cancelled', 'refunded', products);
+  assert.equal(tRestore.action, 'restore');
+  assert.equal(tRestore.nextInventoryApplied, false);
+  assert.equal(tRestore.totalUnits, 2);
+  assert.equal(tRestore.updates[0].delta, 2);
+  assert.equal(tRestore.updates[0].newStock, 12);
+  assert.equal(tRestore.updates[0].nextVariantStock?.['Đen__L'], 6);
 });
 
 test('computeOrderRestockUpdates restores stock & variants only when inventoryApplied is true', async () => {
@@ -585,4 +707,39 @@ test('getTierBenefits and isBirthdayWindow enforce tier perks and birth-month el
   assert.equal(memberTotals.memberDiscount, 24000);
   assert.equal(memberTotals.shippingFee, 0);
   assert.equal(memberTotals.total, 276000);
+});
+
+test('evaluateVoucher enforces perUserLimit, scopeCategory, and scopeProductIds', () => {
+  const scopedVoucher: Voucher = {
+    ...percentVoucher,
+    code: 'WOMEN10',
+    perUserLimit: 1,
+    scopeCategory: 'women',
+    scopeProductIds: ['p-women-1'],
+  };
+
+  const overUserLimit = evaluateVoucher(scopedVoucher, 400000, Date.parse('2026-06-01'), 30000, {
+    userUsageCount: 1,
+    cartItems: [{ productId: 'p-women-1', category: 'women' }],
+  });
+  assert.equal(overUserLimit.valid, false);
+
+  const wrongCat = evaluateVoucher(scopedVoucher, 400000, Date.parse('2026-06-01'), 30000, {
+    userUsageCount: 0,
+    cartItems: [{ productId: 'p-women-1', category: 'men' }],
+  });
+  assert.equal(wrongCat.valid, false);
+
+  const wrongProd = evaluateVoucher(scopedVoucher, 400000, Date.parse('2026-06-01'), 30000, {
+    userUsageCount: 0,
+    cartItems: [{ productId: 'p-other', category: 'women' }],
+  });
+  assert.equal(wrongProd.valid, false);
+
+  const ok = evaluateVoucher(scopedVoucher, 400000, Date.parse('2026-06-01'), 30000, {
+    userUsageCount: 0,
+    cartItems: [{ productId: 'p-women-1', category: 'women' }],
+  });
+  assert.equal(ok.valid, true);
+  assert.equal(ok.discount, 40000);
 });

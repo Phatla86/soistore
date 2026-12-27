@@ -14,6 +14,7 @@ import {
   syncAffiliateOrderStatusInDisk,
 } from './serverExtensions';
 import { registerSuite100 } from './serverSuite100';
+import { registerHrWorkforce, type AdminCheckResult } from './serverHrWorkforce';
 import {
   calculateOrderTotals,
   computeComboDiscount,
@@ -310,18 +311,99 @@ async function verifyOwnerFirebaseToken(authHeader: unknown): Promise<{ ok: bool
   }
 }
 
+let isDeviceSessionRevokedFn: (deviceId: string) => boolean = () => false;
+let isEmployeeEmailLockedFn: (email: string) => boolean = () => false;
+let upsertHydratedEmployeeFn: (emp: Record<string, unknown>, uid?: string) => void = () => {};
+let lookupActiveEmployeeByEmailFn: (
+  email: string,
+  uid?: string,
+) => { roleTitle: 'owner' | 'manager' | 'staff'; allowedSections: string[] } | null = () => null;
+
+function parseFirestoreHrEmployeeDoc(docJson: { fields?: Record<string, Record<string, unknown>> }): {
+  id: string;
+  email: string;
+  fullName: string;
+  kpiRole: 'warehouse' | 'cskh' | 'manager';
+  position: 'cashier' | 'packer' | 'support' | 'manager';
+  roleTitle: 'owner' | 'manager' | 'staff';
+  allowedSections: string[];
+  uid?: string;
+  lastLinkedAt?: string;
+  baseMonthlySalary: number;
+  hourlyRate: number;
+  mealAllowancePerDay: number;
+  overtimeMultiplier: number;
+  latePenaltyPerMinute: number;
+  salesCommissionPct: number;
+  gradeLevel: number;
+  active: boolean;
+} | null {
+  const f = docJson.fields;
+  if (!f) return null;
+  const getStr = (k: string) => (typeof f[k]?.stringValue === 'string' ? (f[k].stringValue as string) : '');
+  const getNum = (k: string, fallback: number) => {
+    const v = f[k]?.integerValue ?? f[k]?.doubleValue;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const email = getStr('email').trim().toLowerCase();
+  const id = getStr('id').trim();
+  if (!email || !id) return null;
+  const roleRaw = getStr('roleTitle');
+  const roleTitle: 'owner' | 'manager' | 'staff' =
+    roleRaw === 'owner' || roleRaw === 'manager' || roleRaw === 'staff' ? roleRaw : 'staff';
+  const posRaw = getStr('position');
+  const position: 'cashier' | 'packer' | 'support' | 'manager' =
+    posRaw === 'cashier' || posRaw === 'packer' || posRaw === 'support' || posRaw === 'manager'
+      ? posRaw
+      : 'cashier';
+  const kpiRaw = getStr('kpiRole');
+  const kpiRole: 'warehouse' | 'cskh' | 'manager' =
+    kpiRaw === 'warehouse' || kpiRaw === 'cskh' || kpiRaw === 'manager' ? kpiRaw : 'warehouse';
+  const arr = (f.allowedSections?.arrayValue as { values?: Array<{ stringValue?: string }> } | undefined)?.values;
+  const allowedSections = Array.isArray(arr)
+    ? arr.map((v) => (typeof v?.stringValue === 'string' ? v.stringValue : '')).filter(Boolean)
+    : ['hr'];
+  const activeVal = typeof f.active?.booleanValue === 'boolean' ? f.active.booleanValue : true;
+  return {
+    id,
+    email,
+    fullName: getStr('fullName') || email.split('@')[0],
+    kpiRole,
+    position,
+    roleTitle,
+    allowedSections,
+    uid: getStr('uid') || undefined,
+    lastLinkedAt: getStr('lastLinkedAt') || undefined,
+    baseMonthlySalary: getNum('baseMonthlySalary', 8_000_000),
+    hourlyRate: getNum('hourlyRate', 40_000),
+    mealAllowancePerDay: getNum('mealAllowancePerDay', 35_000),
+    overtimeMultiplier: getNum('overtimeMultiplier', 1.5),
+    latePenaltyPerMinute: getNum('latePenaltyPerMinute', 2_000),
+    salesCommissionPct: getNum('salesCommissionPct', 1),
+    gradeLevel: getNum('gradeLevel', 1),
+    active: activeVal,
+  };
+}
+
 async function verifyAdminRequest(
   authHeader: unknown,
   adminGateHeader: unknown,
-): Promise<{ ok: boolean; email?: string; error?: string }> {
-  const gateConfigured = getPasscodeSource() !== 'none';
-  if (gateConfigured && verifyAdminGateToken(adminGateHeader)) {
-    return { ok: true, email: 'admin-gate' };
+  deviceIdHeader?: unknown,
+): Promise<AdminCheckResult> {
+  if (typeof deviceIdHeader === 'string' && deviceIdHeader.trim() && isDeviceSessionRevokedFn(deviceIdHeader.trim())) {
+    return { ok: false, revoked: true, error: 'Phiên thiết bị này đã bị đăng xuất từ xa.' };
   }
-  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+  // Always verify signed-in user's Bearer ID token FIRST so staff/manager roles are never elevated by the shared passcode gate token.
+  const hasBearer = typeof authHeader === 'string' && authHeader.startsWith('Bearer ');
+  const gateConfigured = getPasscodeSource() !== 'none';
+  if (!hasBearer) {
+    if (gateConfigured && verifyAdminGateToken(adminGateHeader)) {
+      return { ok: true, email: 'admin-gate', roleTitle: 'owner' };
+    }
     return { ok: false, error: 'Yêu cầu xác thực quản trị viên.' };
   }
-  const idToken = authHeader.slice(7).trim();
+  const idToken = (authHeader as string).slice(7).trim();
   const cfg = readFirebaseConfig();
   const apiKey = typeof cfg.apiKey === 'string' ? cfg.apiKey : '';
   if (!idToken || !apiKey) {
@@ -341,19 +423,93 @@ async function verifyAdminRequest(
     if (!u?.email || !u.emailVerified || !u.localId) {
       return { ok: false, error: 'Tài khoản chưa được xác minh.' };
     }
-    if (u.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL) {
-      return { ok: true, email: u.email.toLowerCase() };
+    const emailLower = u.email.toLowerCase();
+    if (emailLower === BOOTSTRAP_ADMIN_EMAIL) {
+      return { ok: true, email: emailLower, uid: u.localId, roleTitle: 'owner' };
     }
     const projectId = typeof cfg.projectId === 'string' ? cfg.projectId.trim() : '';
     const dbId = typeof cfg.firestoreDatabaseId === 'string' && cfg.firestoreDatabaseId.trim()
       ? cfg.firestoreDatabaseId.trim()
       : 'ai-studio-e96c9445-480e-40aa-a2d9-a490ff3bbde7';
+
+    // Check cloud-persisted /hrEmployees/{sha256(email)} FIRST so accounts & locks survive every publish
+    if (projectId) {
+      try {
+        const emailHash = crypto.createHash('sha256').update(emailLower).digest('hex');
+        const hrDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/hrEmployees/${emailHash}`;
+        const hrDocResp = await fetch(hrDocUrl, { headers: { Authorization: `Bearer ${idToken}` } });
+        if (hrDocResp.ok) {
+          const hrJson = (await hrDocResp.json().catch(() => ({}))) as { fields?: Record<string, Record<string, unknown>> };
+          const parsedHr = parseFirestoreHrEmployeeDoc(hrJson);
+          if (parsedHr && parsedHr.email === emailLower) {
+            upsertHydratedEmployeeFn(parsedHr, u.localId);
+            if (parsedHr.active === false) {
+              return {
+                ok: false,
+                revoked: true,
+                error: 'Tài khoản nhân viên đã bị tạm khóa đăng nhập cổng quản trị.',
+              };
+            }
+            return {
+              ok: true,
+              email: emailLower,
+              uid: u.localId,
+              roleTitle: parsedHr.roleTitle,
+              allowedSections: parsedHr.roleTitle === 'owner' ? null : parsedHr.allowedSections,
+            };
+          }
+        }
+      } catch {
+        // non-fatal: fall through to local HR state and /admins/{uid}
+      }
+    }
+
+    if (isEmployeeEmailLockedFn(emailLower)) {
+      return {
+        ok: false,
+        revoked: true,
+        error: 'Tài khoản nhân viên đã bị tạm khóa đăng nhập cổng quản trị.',
+      };
+    }
     if (projectId) {
       const adminUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/admins/${encodeURIComponent(u.localId)}`;
       const adminResp = await fetch(adminUrl, { headers: { Authorization: `Bearer ${idToken}` } });
       if (adminResp.ok) {
-        return { ok: true, email: u.email.toLowerCase() };
+        const docJson = (await adminResp.json().catch(() => ({}))) as {
+          fields?: {
+            roleTitle?: { stringValue?: string };
+            allowedSections?: { arrayValue?: { values?: Array<{ stringValue?: string }> } };
+          };
+        };
+        const r = docJson.fields?.roleTitle?.stringValue;
+        const roleTitle: 'owner' | 'manager' | 'staff' =
+          r === 'owner' || r === 'manager' || r === 'staff' ? r : 'staff';
+        const rawSections = docJson.fields?.allowedSections?.arrayValue?.values;
+        const allowedSections =
+          roleTitle === 'owner'
+            ? null
+            : Array.isArray(rawSections)
+              ? rawSections.map((v) => v?.stringValue || '').filter(Boolean)
+              : null;
+        return {
+          ok: true,
+          email: emailLower,
+          uid: u.localId,
+          roleTitle,
+          allowedSections: allowedSections && allowedSections.length > 0 ? allowedSections : null,
+        };
       }
+    }
+    // Also recognize active staff/managers configured by email in HR & Permissions
+    const hrMatch = lookupActiveEmployeeByEmailFn(emailLower, u.localId);
+    if (hrMatch) {
+      return {
+        ok: true,
+        email: emailLower,
+        uid: u.localId,
+        roleTitle: hrMatch.roleTitle,
+        allowedSections: hrMatch.roleTitle === 'owner' ? null : hrMatch.allowedSections,
+      };
     }
     return { ok: false, error: 'Tài khoản không có quyền quản trị.' };
   } catch {
@@ -896,7 +1052,16 @@ function detectImageExtension(buffer: Buffer): 'jpg' | 'png' | 'webp' | null {
 async function startServer() {
   fs.mkdirSync(uploadsDir, { recursive: true });
   const app = express();
-  app.use('/uploads', express.static(uploadsDir, { fallthrough: true, maxAge: '7d' }));
+  app.use(
+    '/uploads',
+    express.static(uploadsDir, {
+      fallthrough: true,
+      maxAge: '7d',
+      setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      },
+    }),
+  );
   app.use('/uploads', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.status(404).end();
@@ -904,6 +1069,50 @@ async function startServer() {
   app.use('/api/uploads', express.json({ limit: '6mb' }));
   app.use('/api/ai/visual-search', express.json({ limit: '6mb' }));
   app.use(express.json({ limit: '256kb' }));
+
+  // Lightweight sliding-window IP rate limiter for sensitive & costly API routes
+  const createRateLimiter = (windowMs: number, maxRequests: number, label: string) => {
+    const hits = new Map<string, number[]>();
+    return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const forwarded = req.headers['x-forwarded-for'];
+      const rawIp =
+        (typeof forwarded === 'string' ? forwarded.split(',')[0]?.trim() : '') ||
+        req.socket.remoteAddress ||
+        'unknown';
+      const now = Date.now();
+      const windowStart = now - windowMs;
+      const recent = (hits.get(rawIp) || []).filter((ts) => ts > windowStart);
+      if (recent.length >= maxRequests) {
+        res.setHeader('Retry-After', String(Math.ceil(windowMs / 1000)));
+        res.status(429).json({
+          error: `Quá nhiều yêu cầu (${label}). Vui lòng thử lại sau ít phút.`,
+        });
+        return;
+      }
+      recent.push(now);
+      hits.set(rawIp, recent);
+      if (hits.size > 2000) {
+        for (const [k, v] of hits.entries()) {
+          if (v.every((ts) => ts <= windowStart)) hits.delete(k);
+        }
+      }
+      next();
+    };
+  };
+
+  const orderRateLimiter = createRateLimiter(60_000, 20, 'tạo đơn / thanh toán');
+  const notifyRateLimiter = createRateLimiter(60_000, 15, 'gửi thông báo / email');
+  const aiRateLimiter = createRateLimiter(60_000, 15, 'trợ lý AI');
+  const passcodeRateLimiter = createRateLimiter(5 * 60_000, 10, 'xác thực quản trị');
+
+  app.use('/api/orders/guest', orderRateLimiter);
+  app.use('/api/payments/create-session', orderRateLimiter);
+  app.use('/api/payments/confirm', orderRateLimiter);
+  app.use('/api/uniform-requests', orderRateLimiter);
+  app.use('/api/return-requests', orderRateLimiter);
+  app.use('/api/notifications', notifyRateLimiter);
+  app.use('/api/ai', aiRateLimiter);
+  app.use('/api/admin/passcode/verify', passcodeRateLimiter);
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
@@ -1089,6 +1298,15 @@ async function startServer() {
     });
   });
 
+  app.use('/api', (req, res, next) => {
+    const devId = typeof req.headers['x-admin-device-id'] === 'string' ? req.headers['x-admin-device-id'].trim() : '';
+    if (devId && isDeviceSessionRevokedFn(devId)) {
+      res.status(401).json({ error: 'Phiên thiết bị đã bị đăng xuất từ xa.', revoked: true });
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, activeClients: clients.size, timestamp: Date.now() });
   });
@@ -1161,9 +1379,57 @@ async function startServer() {
         return;
       }
     }
-    writeStoredPasscode(newPasscode, ownerCheck.email);
+    const rec = writeStoredPasscode(newPasscode, ownerCheck.email);
     const { token, expiresAt } = signAdminGateToken();
-    res.json({ ok: true, gateToken: token, expiresAt });
+    res.json({
+      ok: true,
+      gateToken: token,
+      expiresAt,
+      backup: {
+        salt: rec.salt,
+        hash: rec.hash,
+        updatedAtMs: rec.updatedAt,
+        updatedByEmail: rec.updatedByEmail,
+      },
+    });
+  });
+
+  app.post('/api/admin/passcode/restore', async (req, res) => {
+    const ownerCheck = await verifyOwnerFirebaseToken(req.headers.authorization);
+    if (!ownerCheck.ok || !ownerCheck.email) {
+      res.status(403).json({ error: ownerCheck.error || 'Không có quyền thực hiện.' });
+      return;
+    }
+    const source = getPasscodeSource();
+    if (source !== 'none') {
+      res.json({ ok: true, restored: false, source });
+      return;
+    }
+    const body = req.body as {
+      salt?: unknown;
+      hash?: unknown;
+      updatedAtMs?: unknown;
+      updatedByEmail?: unknown;
+    };
+    const salt = typeof body.salt === 'string' ? body.salt.trim() : '';
+    const hash = typeof body.hash === 'string' ? body.hash.trim() : '';
+    const updatedAtMs = Number(body.updatedAtMs);
+    const updatedByEmail = typeof body.updatedByEmail === 'string' ? body.updatedByEmail.trim() : ownerCheck.email;
+    if (!/^[a-fA-F0-9]{16,64}$/.test(salt) || !/^[a-fA-F0-9]{64,200}$/.test(hash)) {
+      res.status(400).json({ error: 'Dữ liệu khôi phục mật khẩu cổng quản trị không hợp lệ.' });
+      return;
+    }
+    fs.mkdirSync(passcodeDir, { recursive: true });
+    const record: StoredPasscodeRecord = {
+      salt,
+      hash,
+      updatedAt: Number.isFinite(updatedAtMs) && updatedAtMs > 0 ? updatedAtMs : Date.now(),
+      updatedByEmail: updatedByEmail || ownerCheck.email,
+    };
+    fs.writeFileSync(passcodeFilePath, JSON.stringify(record, null, 2), { mode: 0o600 });
+    passcodeRevokedBefore = record.updatedAt;
+    const { token, expiresAt } = signAdminGateToken();
+    res.json({ ok: true, restored: true, gateToken: token, expiresAt });
   });
 
   app.get('/api/media/config', (_req, res) => {
@@ -1197,11 +1463,13 @@ async function startServer() {
           redirect: 'follow',
           headers: { Accept: 'image/*' },
         });
-        const contentType = upstream.headers.get('content-type') || '';
-        if (upstream.ok && contentType.toLowerCase().startsWith('image/')) {
+        const rawCt = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        const allowedRasterTypes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
+        if (upstream.ok && allowedRasterTypes.has(rawCt)) {
           const buf = Buffer.from(await upstream.arrayBuffer());
           if (buf.length > 0 && buf.length <= 10 * 1024 * 1024) {
-            res.setHeader('Content-Type', contentType);
+            res.setHeader('Content-Type', rawCt === 'image/jpg' ? 'image/jpeg' : rawCt);
+            res.setHeader('X-Content-Type-Options', 'nosniff');
             res.setHeader('Cache-Control', 'public, max-age=86400');
             res.send(buf);
             return;
@@ -1216,7 +1484,29 @@ async function startServer() {
     res.status(404).json({ error: 'Không thể tải ảnh từ Google Drive.' });
   });
 
+  const uploadRateMap = new Map<string, number[]>();
+  const UPLOAD_RATE_WINDOW_MS = 10 * 60 * 1000;
+  const UPLOAD_RATE_MAX = 25;
+
   app.post('/api/uploads', (req, res) => {
+    const clientIp =
+      (typeof req.headers['x-forwarded-for'] === 'string'
+        ? req.headers['x-forwarded-for'].split(',')[0].trim()
+        : req.socket.remoteAddress) || 'unknown';
+    const nowMs = Date.now();
+    const recent = (uploadRateMap.get(clientIp) || []).filter((ts) => nowMs - ts < UPLOAD_RATE_WINDOW_MS);
+    if (recent.length >= UPLOAD_RATE_MAX) {
+      res.status(429).json({ error: 'Bạn tải ảnh quá nhanh. Vui lòng thử lại sau vài phút.' });
+      return;
+    }
+    recent.push(nowMs);
+    uploadRateMap.set(clientIp, recent);
+    if (uploadRateMap.size > 2000) {
+      for (const [k, list] of uploadRateMap) {
+        if (list.every((ts) => nowMs - ts >= UPLOAD_RATE_WINDOW_MS)) uploadRateMap.delete(k);
+      }
+    }
+
     const body = req.body as { dataUrl?: unknown };
     if (typeof body.dataUrl !== 'string') {
       res.status(400).json({ error: 'Thiếu dữ liệu ảnh tải lên.' });
@@ -1771,6 +2061,7 @@ async function startServer() {
       comboDiscount: totals.comboDiscount,
       wholesaleDiscount: totals.wholesaleDiscount,
       discount: totals.discount,
+      giftFee: totals.giftFee,
       shippingFee: totals.shippingFee,
       total: totals.total,
       qrPayload,
@@ -2197,17 +2488,22 @@ async function startServer() {
 
     let verifiedPaymentRef = '';
     if (paymentMethod !== 'cod') {
-      const refCandidate = typeof body.paymentRef === 'string' ? body.paymentRef.trim() : '';
       const sessionCandidate = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
       const sessionVerified = sessionCandidate ? verifyPaymentSession(sessionCandidate) : null;
-      if (sessionVerified && sessionVerified.paymentRef) {
-        verifiedPaymentRef = sessionVerified.paymentRef;
-      } else if (/^SOI-PAY-[A-Z0-9]+$/.test(refCandidate)) {
-        verifiedPaymentRef = refCandidate;
-      } else {
+      if (!sessionVerified || !sessionVerified.paymentRef) {
         res.status(402).json({ error: 'Thiếu xác thực thanh toán trực tuyến cho đơn khách vãng lai.' });
         return;
       }
+      const payRecord = paymentRecords.get(sessionVerified.paymentRef);
+      if (
+        payRecord &&
+        (payRecord.provider === 'payos' || payRecord.provider === 'sepay' || payRecord.provider === 'casso') &&
+        payRecord.status !== 'paid'
+      ) {
+        res.status(402).json({ error: 'Hệ thống chưa ghi nhận tiền chuyển khoản cho phiên thanh toán này.' });
+        return;
+      }
+      verifiedPaymentRef = sessionVerified.paymentRef;
     }
 
     const orderCode =
@@ -2283,6 +2579,8 @@ async function startServer() {
         orderTotal: order.total,
         status: order.status,
         paymentStatus: order.paymentStatus,
+        customerPhone: order.customerPhone,
+        customerEmail: order.customerEmail,
         createdAt: typeof order.createdAt === 'string' ? order.createdAt : undefined,
       });
     }
@@ -3029,6 +3327,103 @@ async function startServer() {
     res.json({ items });
   });
 
+  app.post('/api/orders/guest-self-service', (req, res) => {
+    const body = req.body as {
+      orderCode?: unknown;
+      customerPhone?: unknown;
+      action?: unknown;
+      shippingAddress?: unknown;
+      note?: unknown;
+      cancelReason?: unknown;
+    };
+    const orderCode = typeof body.orderCode === 'string' ? body.orderCode.trim().toUpperCase() : '';
+    const phoneNorm = typeof body.customerPhone === 'string' ? normalizePhoneForLookup(body.customerPhone) : '';
+    const action = body.action === 'cancel' || body.action === 'update_shipping' ? body.action : '';
+
+    if (!orderCode || phoneNorm.length < 8 || !action) {
+      res.status(400).json({ error: 'Vui lòng nhập đầy đủ mã đơn và số điện thoại đặt hàng (tối thiểu 8 số).' });
+      return;
+    }
+
+    const record = guestOrdersStore.find(
+      ({ order }) => order.orderCode.trim().toUpperCase() === orderCode,
+    );
+    if (!record) {
+      res.status(404).json({
+        notInGuestStore: true,
+        error: 'Không tìm thấy đơn khách vãng lai khớp với mã đơn này.',
+      });
+      return;
+    }
+
+    if (normalizePhoneForLookup(record.order.customerPhone) !== phoneNorm) {
+      res.status(403).json({ error: 'Số điện thoại xác minh không khớp với đơn hàng.' });
+      return;
+    }
+
+    if (record.order.status !== 'pending') {
+      res.status(400).json({
+        error: 'Đơn hàng đã được xác nhận hoặc đang vận chuyển nên không thể tự chỉnh sửa. Vui lòng nhắn chat hỗ trợ.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (action === 'update_shipping') {
+      const nextAddress = typeof body.shippingAddress === 'string' ? body.shippingAddress.trim().slice(0, 260) : '';
+      if (nextAddress.length < 8) {
+        res.status(400).json({ error: 'Vui lòng nhập địa chỉ nhận hàng đầy đủ (ít nhất 8 ký tự).' });
+        return;
+      }
+      record.order.shippingAddress = nextAddress;
+      if (typeof body.note === 'string') {
+        record.order.note = body.note.trim().slice(0, 240);
+      }
+      record.order.trackingNote = 'Khách đã cập nhật địa chỉ giao hàng trước khi xác nhận';
+      record.order.updatedAt = nowIso;
+      writeGuestOrders(guestOrdersStore);
+      broadcast({
+        type: 'order:status_changed',
+        payload: { orderCode: record.order.orderCode, status: record.order.status },
+        timestamp: Date.now(),
+      });
+      res.json({ ok: true, status: record.order.status, trackingNote: record.order.trackingNote });
+      return;
+    }
+
+    if (record.order.paymentStatus === 'paid') {
+      res.status(400).json({
+        error: 'Đơn đã thanh toán trước không thể tự hủy online. Vui lòng liên hệ shop để hủy và hoàn tiền ngay.',
+      });
+      return;
+    }
+
+    const reason = typeof body.cancelReason === 'string' ? body.cancelReason.trim().slice(0, 140) : '';
+    record.order.status = 'cancelled';
+    record.order.trackingNote = reason
+      ? `Khách tự hủy đơn (${reason})`
+      : 'Khách tự hủy đơn khi đang chờ xác nhận';
+    record.order.updatedAt = nowIso;
+    writeGuestOrders(guestOrdersStore);
+    syncAffiliateOrderStatusInDisk(passcodeDir, (event) => broadcast(event as RealtimeEvent), {
+      orderCode: record.order.orderCode,
+      referralCode: record.order.referralCode,
+      orderTotal: record.order.total,
+      status: 'cancelled',
+      paymentStatus: record.order.paymentStatus,
+      customerPhone: record.order.customerPhone,
+      customerEmail: record.order.customerEmail,
+      createdAt: typeof record.order.createdAt === 'string' ? record.order.createdAt : undefined,
+    });
+    broadcast({
+      type: 'order:status_changed',
+      payload: { orderCode: record.order.orderCode, status: 'cancelled' },
+      timestamp: Date.now(),
+    });
+    res.json({ ok: true, status: 'cancelled', trackingNote: record.order.trackingNote });
+  });
+
   app.get('/api/admin/guest-orders', async (req, res) => {
     const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
     if (!adminCheck.ok) {
@@ -3058,6 +3453,7 @@ async function startServer() {
       packingProofUrl?: unknown;
       packingProofAt?: unknown;
       packedBy?: unknown;
+      inventoryApplied?: unknown;
     };
     const target = guestOrdersStore[idx].order;
     if (
@@ -3071,6 +3467,9 @@ async function startServer() {
     }
     if (body.paymentStatus === 'unpaid' || body.paymentStatus === 'paid' || body.paymentStatus === 'refunded') {
       target.paymentStatus = body.paymentStatus;
+    }
+    if (typeof body.inventoryApplied === 'boolean') {
+      target.inventoryApplied = body.inventoryApplied;
     }
     if (typeof body.trackingNote === 'string') {
       target.trackingNote = body.trackingNote.slice(0, 200);
@@ -3091,7 +3490,8 @@ async function startServer() {
         target.packedBy = body.packedBy.trim().slice(0, 80);
       }
     }
-    target.updatedAt = new Date().toISOString();
+    const updatedIso = new Date().toISOString();
+    target.updatedAt = updatedIso;
     writeGuestOrders(guestOrdersStore);
     syncAffiliateOrderStatusInDisk(passcodeDir, (event) => broadcast(event as RealtimeEvent), {
       orderCode: target.orderCode,
@@ -3099,6 +3499,9 @@ async function startServer() {
       orderTotal: target.total,
       status: target.status,
       paymentStatus: target.paymentStatus,
+      customerPhone: target.customerPhone,
+      customerEmail: target.customerEmail,
+      deliveredAt: target.status === 'delivered' ? updatedIso : undefined,
       createdAt: typeof target.createdAt === 'string' ? target.createdAt : undefined,
     });
     broadcast({
@@ -3421,6 +3824,10 @@ async function startServer() {
         orderTotal: g.order.total,
         status: g.order.status,
         paymentStatus: g.order.paymentStatus,
+        customerPhone: g.order.customerPhone,
+        customerEmail: g.order.customerEmail,
+        deliveredAt:
+          g.order.status === 'delivered' && typeof g.order.updatedAt === 'string' ? g.order.updatedAt : undefined,
         createdAt: typeof g.order.createdAt === 'string' ? g.order.createdAt : undefined,
       })),
   });
@@ -3431,6 +3838,18 @@ async function startServer() {
     broadcast: (event) => broadcast(event as RealtimeEvent),
     verifyAdminRequest,
   });
+
+  const hrReg = registerHrWorkforce({
+    app,
+    dataDir: path.resolve(process.cwd(), 'data'),
+    broadcast: (event) => broadcast(event as RealtimeEvent),
+    verifyAdminRequest,
+    bootstrapAdminEmail: BOOTSTRAP_ADMIN_EMAIL,
+  });
+  isDeviceSessionRevokedFn = hrReg.isDeviceSessionRevoked;
+  isEmployeeEmailLockedFn = hrReg.isEmployeeEmailLocked;
+  upsertHydratedEmployeeFn = hrReg.upsertHydratedEmployee;
+  lookupActiveEmployeeByEmailFn = hrReg.lookupActiveEmployeeByEmail;
 
   if (IS_PROD) {
     const distDir = path.resolve(__dirname);

@@ -52,7 +52,7 @@ export function CompareModal({
               So sánh chi tiết
             </p>
             <h2 className="font-display text-xl font-bold text-[#141413]">
-              Đối chiếu {products.length} mẫu áo SỢI Studio
+              Đối chiếu {products.length} mẫu áo SỢI STORE
             </h2>
           </div>
           <button

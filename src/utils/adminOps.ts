@@ -241,3 +241,247 @@ export function buildDailyDigestText(input: DailyDigestInput): string {
     `• Biến thể màu/size sắp hết hàng: ${input.lowStockVariantCount}`,
   ].join('\n');
 }
+
+export interface InventoryVelocityItem {
+  productId: string;
+  sku: string;
+  name: string;
+  stock: number;
+  unitCost: number;
+  capitalTied: number;
+  sold30d: number;
+  daysCover: number;
+  tier: 'fast' | 'steady' | 'slow';
+}
+
+export interface InventoryVelocityReport {
+  items: InventoryVelocityItem[];
+  totalStockUnits: number;
+  totalCapitalTied: number;
+  slowStockCapital: number;
+  fastCount: number;
+  slowCount: number;
+}
+
+function getOrderMsForVelocity(order: Order): number {
+  const raw = order.createdAt as unknown;
+  if (!raw) return 0;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string') {
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (typeof raw === 'object' && raw !== null) {
+    const rec = raw as { toMillis?: () => number; seconds?: number };
+    if (typeof rec.toMillis === 'function') return rec.toMillis();
+    if (typeof rec.seconds === 'number') return rec.seconds * 1000;
+  }
+  return 0;
+}
+
+export function computeInventoryVelocityAnalytics(
+  products: Product[],
+  orders: Order[],
+  nowMs = Date.now(),
+): InventoryVelocityReport {
+  const cutoffMs = nowMs - 30 * 86_400_000;
+  const soldByProduct = new Map<string, number>();
+
+  for (const order of orders) {
+    if (order.status === 'cancelled') continue;
+    const ms = getOrderMsForVelocity(order);
+    if (ms > 0 && ms < cutoffMs) continue;
+    for (const item of order.items || []) {
+      const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+      if (!item.productId || qty <= 0) continue;
+      soldByProduct.set(item.productId, (soldByProduct.get(item.productId) || 0) + qty);
+    }
+  }
+
+  let totalStockUnits = 0;
+  let totalCapitalTied = 0;
+  let slowStockCapital = 0;
+  let fastCount = 0;
+  let slowCount = 0;
+
+  const items: InventoryVelocityItem[] = products
+    .filter((p) => p.active)
+    .map((p) => {
+      const stock = Math.max(0, Math.round(Number(p.stock) || 0));
+      const unitCost =
+        Number(p.costPrice) > 0
+          ? Math.round(Number(p.costPrice))
+          : Math.round(Math.max(0, Number(p.price) || 0) * 0.45);
+      const capitalTied = stock * unitCost;
+      const sold30d = soldByProduct.get(p.id) || 0;
+      const dailyRate = sold30d / 30;
+      const daysCover =
+        sold30d > 0 ? Math.max(1, Math.round(stock / dailyRate)) : stock > 0 ? 999 : 0;
+
+      let tier: 'fast' | 'steady' | 'slow' = 'steady';
+      if (sold30d > 0 && daysCover <= 14) {
+        tier = 'fast';
+        fastCount += 1;
+      } else if (stock >= 5 && (sold30d === 0 || daysCover >= 45)) {
+        tier = 'slow';
+        slowCount += 1;
+        slowStockCapital += capitalTied;
+      }
+
+      totalStockUnits += stock;
+      totalCapitalTied += capitalTied;
+
+      return {
+        productId: p.id,
+        sku: p.sku,
+        name: p.name,
+        stock,
+        unitCost,
+        capitalTied,
+        sold30d,
+        daysCover,
+        tier,
+      };
+    })
+    .sort((a, b) => {
+      const rank = { slow: 0, fast: 1, steady: 2 };
+      if (rank[a.tier] !== rank[b.tier]) return rank[a.tier] - rank[b.tier];
+      return b.capitalTied - a.capitalTied;
+    });
+
+  return {
+    items,
+    totalStockUnits,
+    totalCapitalTied,
+    slowStockCapital,
+    fastCount,
+    slowCount,
+  };
+}
+
+export interface SizeRestockForecastItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  size: SizeOption;
+  stock: number;
+  soldWindow: number;
+  dailyVelocity: number;
+  daysLeft: number;
+  urgency: 'critical' | 'soon' | 'ok';
+  suggestedReorderQty: number;
+}
+
+export function computeSizeRestockForecast(
+  products: Product[],
+  orders: Order[],
+  nowMs = Date.now(),
+  windowDays = 14,
+  targetCoverDays = 21,
+): SizeRestockForecastItem[] {
+  const safeWindow = Math.max(1, Math.min(90, Math.floor(windowDays)));
+  const safeCover = Math.max(safeWindow, Math.min(120, Math.floor(targetCoverDays)));
+  const cutoffMs = nowMs - safeWindow * 86_400_000;
+  const soldByProdSize = new Map<string, number>();
+
+  for (const order of orders) {
+    if (order.status === 'cancelled') continue;
+    const ms = getOrderMsForVelocity(order);
+    if (ms > 0 && ms < cutoffMs) continue;
+    for (const item of order.items || []) {
+      const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+      if (!item.productId || !item.size || qty <= 0) continue;
+      const key = `${item.productId}::${item.size}`;
+      soldByProdSize.set(key, (soldByProdSize.get(key) || 0) + qty);
+    }
+  }
+
+  const out: SizeRestockForecastItem[] = [];
+  for (const p of products) {
+    if (!p.active) continue;
+    for (const sz of p.sizes) {
+      let stock = 0;
+      for (const c of p.colors) {
+        stock += getVariantStock(p, c.name, sz);
+      }
+      const soldWindow = soldByProdSize.get(`${p.id}::${sz}`) || 0;
+      const dailyVelocity = Math.round((soldWindow / safeWindow) * 100) / 100;
+      const daysLeft =
+        soldWindow > 0 ? Math.round(stock / (soldWindow / safeWindow)) : stock > 0 ? 999 : 0;
+      const targetUnits = soldWindow > 0 ? Math.ceil((soldWindow / safeWindow) * safeCover) : 0;
+      const suggestedReorderQty = Math.max(0, targetUnits - stock);
+
+      let urgency: 'critical' | 'soon' | 'ok' = 'ok';
+      if ((soldWindow > 0 && daysLeft <= 5) || (stock === 0 && soldWindow > 0)) {
+        urgency = 'critical';
+      } else if (soldWindow > 0 && daysLeft <= 12) {
+        urgency = 'soon';
+      } else if (stock === 0) {
+        urgency = 'soon';
+      }
+
+      if (urgency !== 'ok' || soldWindow > 0) {
+        out.push({
+          productId: p.id,
+          sku: p.sku,
+          productName: p.name,
+          size: sz,
+          stock,
+          soldWindow,
+          dailyVelocity,
+          daysLeft,
+          urgency,
+          suggestedReorderQty,
+        });
+      }
+    }
+  }
+
+  const rank = { critical: 0, soon: 1, ok: 2 };
+  return out.sort(
+    (a, b) =>
+      rank[a.urgency] - rank[b.urgency] ||
+      a.daysLeft - b.daysLeft ||
+      b.soldWindow - a.soldWindow,
+  );
+}
+
+export interface DuplicatePhoneStats {
+  totalCount: number;
+  openCodCount: number;
+  cancelledCount: number;
+  isDuplicateRisk: boolean;
+}
+
+export function computeDuplicatePhoneOrdersMap(
+  orders: Pick<Order, 'customerPhone' | 'paymentMethod' | 'status'>[],
+): Record<string, DuplicatePhoneStats> {
+  const map: Record<string, DuplicatePhoneStats> = {};
+  for (const o of orders) {
+    const cleanPhone = (o.customerPhone || '').replace(/\D+/g, '');
+    const normalized = cleanPhone.startsWith('84') && cleanPhone.length >= 10
+      ? `0${cleanPhone.slice(2)}`
+      : cleanPhone;
+    if (normalized.length < 8) continue;
+    const entry = map[normalized] || {
+      totalCount: 0,
+      openCodCount: 0,
+      cancelledCount: 0,
+      isDuplicateRisk: false,
+    };
+    entry.totalCount += 1;
+    if (
+      o.paymentMethod === 'cod' &&
+      (o.status === 'pending' || o.status === 'confirmed' || o.status === 'shipping')
+    ) {
+      entry.openCodCount += 1;
+    }
+    if (o.status === 'cancelled') {
+      entry.cancelledCount += 1;
+    }
+    entry.isDuplicateRisk = entry.openCodCount >= 2 || entry.cancelledCount >= 2;
+    map[normalized] = entry;
+  }
+  return map;
+}
+

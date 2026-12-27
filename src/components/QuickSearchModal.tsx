@@ -74,7 +74,7 @@ export function QuickSearchModal({
         >
           <Search className="h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
           <label htmlFor="quick-search-input" className="sr-only">
-            Tìm nhanh áo thun SỢI Studio
+            Tìm nhanh áo thun SỢI STORE
           </label>
           <input
             ref={inputRef}

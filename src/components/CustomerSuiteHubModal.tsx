@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -84,21 +84,34 @@ export function CustomerSuiteHubModal({
   const [quizBudget, setQuizBudget] = useState('450000');
   const [quizStyle, setQuizStyle] = useState('boxy');
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
 
   useEffect(() => {
-    if (!open) return;
-    if (user?.displayName && !name) setName(user.displayName);
-    if (user?.email && !contact) setContact(user.email);
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      if (user?.displayName && !name) setName(user.displayName);
+      if (user?.email && !contact) setContact(user.email);
+    }
+    let active = true;
     void fetch('/api/suite/public')
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
-        if (json) setData(json as PublicSuiteData);
+        if (active && json) setData(json as PublicSuiteData);
       })
       .catch(() => {});
-  }, [open, user, name, contact]);
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user]);
 
   useEffect(() => {
     if (!open) return;
@@ -126,7 +139,7 @@ export function CustomerSuiteHubModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Khám phá và đặc quyền SỢI Studio"
+      aria-label="Khám phá và đặc quyền SỢI STORE"
       onClick={onClose}
     >
       <div
@@ -136,7 +149,7 @@ export function CustomerSuiteHubModal({
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
           <div>
             <h2 className="font-display text-lg font-bold text-[#141413]">
-              Khám phá & Đặc quyền SỢI Studio
+              Khám phá & Đặc quyền SỢI STORE
             </h2>
             <p className="text-xs text-stone-500">
               Túi mù, bình chọn mẫu mới, tìm quà nhanh, mua nhóm, thu cũ đổi mới & xác thực chính hãng.
@@ -175,52 +188,94 @@ export function CustomerSuiteHubModal({
         <div className="flex-1 overflow-y-auto p-5 text-sm">
           {tab === 'mystery' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {(data?.mysteryBoxes || []).map((box) => (
-                  <div key={box.id} className="rounded-xl border border-stone-200 p-4 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-display font-bold text-[#141413]">{box.title}</h3>
-                      <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                        Còn {box.remaining}
-                      </span>
+              {!data ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {[0, 1].map((idx) => (
+                    <div key={idx} className="rounded-xl border border-stone-200 p-4 space-y-3">
+                      <div className="soi-skeleton h-5 w-2/3 rounded" />
+                      <div className="soi-skeleton h-4 w-full rounded" />
+                      <div className="soi-skeleton h-9 w-full rounded-lg" />
                     </div>
-                    <p className="text-xs text-stone-600">{box.description}</p>
-                    <p className="font-mono text-sm font-bold text-[#1D4ED8]">
-                      {formatVND(box.price)}{' '}
-                      <span className="text-xs font-normal text-stone-400 line-through">
-                        {formatVND(box.retailValue)}
-                      </span>
-                    </p>
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ tên" className="h-9 rounded-lg border border-stone-200 px-2.5 text-xs" />
-                      <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT nhận hàng" className="h-9 rounded-lg border border-stone-200 px-2.5 text-xs" />
-                    </div>
-                    <div className="flex gap-2">
-                      <select value={size} onChange={(e) => setSize(e.target.value as SizeOption)} className="h-9 rounded-lg border border-stone-200 bg-white px-2 text-xs">
-                        {box.sizes.map((s) => <option key={s} value={s}>Size {s}</option>)}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={box.remaining <= 0}
-                        onClick={async () => {
-                          const r = await fetch('/api/suite/mystery-box/order', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ boxId: box.id, size, customerName: name, contact }),
-                          });
-                          const j = (await r.json().catch(() => ({}))) as { error?: string };
-                          if (!r.ok) { notify(j.error || 'Chưa thể giữ suất.', 'error'); return; }
-                          notify('Đã giữ suất Túi Mù thành công! Shop sẽ liên hệ xác nhận.', 'success');
-                          await reload();
-                        }}
-                        className="h-9 flex-1 rounded-lg bg-[#141413] text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40"
-                      >
-                        {box.remaining > 0 ? 'Giữ suất Túi Mù' : 'Đã hết suất'}
-                      </button>
-                    </div>
+                  ))}
+                </div>
+              ) : (data.mysteryBoxes || []).length === 0 ? (
+                <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-6 text-center space-y-3">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                    <Gift className="h-6 w-6" aria-hidden="true" />
                   </div>
-                ))}
-              </div>
+                  <div>
+                    <h3 className="font-display text-base font-bold text-[#141413]">
+                      Đợt Túi Mù hiện tại đang chuẩn bị mở bán
+                    </h3>
+                    <p className="mt-1 text-xs text-stone-600 max-w-md mx-auto">
+                      Các suất Túi Mù Cotton 280GSM phiên bản giới hạn sẽ sớm lên kệ. Trong lúc chờ đợi, bạn có thể khám phá ngay bộ sưu tập đang bán chạy hoặc bình chọn mẫu mới!
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="inline-flex h-9 items-center justify-center rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                    >
+                      Khám phá bộ sưu tập
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab('polls')}
+                      className="inline-flex h-9 items-center justify-center rounded-lg border border-stone-300 bg-white px-4 text-xs font-semibold text-[#141413] hover:border-[#141413]"
+                    >
+                      Bình chọn mẫu Drop mới
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {(data.mysteryBoxes || []).map((box) => (
+                    <div key={box.id} className="rounded-xl border border-stone-200 p-4 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-display font-bold text-[#141413]">{box.title}</h3>
+                        <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          Còn {box.remaining}
+                        </span>
+                      </div>
+                      <p className="text-xs text-stone-600">{box.description}</p>
+                      <p className="font-mono text-sm font-bold text-[#1D4ED8]">
+                        {formatVND(box.price)}{' '}
+                        <span className="text-xs font-normal text-stone-400 line-through">
+                          {formatVND(box.retailValue)}
+                        </span>
+                      </p>
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ tên" className="h-9 rounded-lg border border-stone-200 px-2.5 text-xs" />
+                        <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT nhận hàng" className="h-9 rounded-lg border border-stone-200 px-2.5 text-xs" />
+                      </div>
+                      <div className="flex gap-2">
+                        <select value={size} onChange={(e) => setSize(e.target.value as SizeOption)} className="h-9 rounded-lg border border-stone-200 bg-white px-2 text-xs">
+                          {box.sizes.map((s) => <option key={s} value={s}>Size {s}</option>)}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={box.remaining <= 0}
+                          onClick={async () => {
+                            const r = await fetch('/api/suite/mystery-box/order', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ boxId: box.id, size, customerName: name, contact }),
+                            });
+                            const j = (await r.json().catch(() => ({}))) as { error?: string };
+                            if (!r.ok) { notify(j.error || 'Chưa thể giữ suất.', 'error'); return; }
+                            notify('Đã giữ suất Túi Mù thành công! Shop sẽ liên hệ xác nhận.', 'success');
+                            await reload();
+                          }}
+                          className="h-9 flex-1 rounded-lg bg-[#141413] text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40"
+                        >
+                          {box.remaining > 0 ? 'Giữ suất Túi Mù' : 'Đã hết suất'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -239,14 +294,21 @@ export function CustomerSuiteHubModal({
                             key={opt.id}
                             type="button"
                             onClick={async () => {
-                              const r = await fetch(`/api/suite/polls/${poll.id}/vote`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ optionId: opt.id }),
-                              });
-                              if (r.ok) {
-                                notify(`Đã bình chọn "${opt.label}".`, 'success');
-                                await reload();
+                              try {
+                                const r = await fetch(`/api/suite/polls/${poll.id}/vote`, {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ optionId: opt.id }),
+                                });
+                                if (r.ok) {
+                                  notify(`Đã bình chọn "${opt.label}".`, 'success');
+                                  await reload();
+                                } else {
+                                  const j = (await r.json().catch(() => ({}))) as { error?: string };
+                                  notify(j.error || 'Chưa thể ghi nhận bình chọn.', 'error');
+                                }
+                              } catch {
+                                notify('Không thể kết nối máy chủ để bình chọn.', 'error');
                               }
                             }}
                             className="relative w-full overflow-hidden rounded-lg border border-stone-200 px-3 py-2.5 text-left text-xs hover:border-[#1D4ED8]"
@@ -370,14 +432,21 @@ export function CustomerSuiteHubModal({
                   <button
                     type="button"
                     onClick={async () => {
-                      const r = await fetch('/api/suite/group-buy/join', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ id: g.id }),
-                      });
-                      if (r.ok) {
-                        notify('Đã tham gia nhóm mua chung!', 'success');
-                        await reload();
+                      try {
+                        const r = await fetch('/api/suite/group-buy/join', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ id: g.id }),
+                        });
+                        if (r.ok) {
+                          notify('Đã tham gia nhóm mua chung!', 'success');
+                          await reload();
+                        } else {
+                          const j = (await r.json().catch(() => ({}))) as { error?: string };
+                          notify(j.error || 'Chưa thể tham gia nhóm.', 'error');
+                        }
+                      } catch {
+                        notify('Không thể kết nối máy chủ.', 'error');
                       }
                     }}
                     className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8]"

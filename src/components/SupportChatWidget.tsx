@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Headphones, MessageCircle, Send, X } from 'lucide-react';
+import { Bot, Headphones, MessageCircle, RefreshCw, Send, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 
 const GUEST_CHAT_KEY = 'soi_studio_chat_guest_id_v1';
@@ -29,19 +29,22 @@ export function SupportChatWidget({ hasMobileBuyBar = false }: { hasMobileBuyBar
     profile,
     products,
     vouchers,
+    shopInfo,
     wsConnected,
     chatMessages,
     joinChatRoom,
     sendChatMessage,
   } = useApp();
+  const brandName = shopInfo.brandName || 'SỢI STORE';
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'bot' | 'staff'>('bot');
   const [draft, setDraft] = useState('');
+  const [reconnecting, setReconnecting] = useState(false);
   const [botMessages, setBotMessages] = useState<BotMessage[]>([
     {
       id: 'welcome',
       role: 'bot',
-      text: 'Chào bạn! Mình là trợ lý AI 24/7 của SỢI Studio. Bạn cần tư vấn chọn size, kiểm tra ưu đãi combo hay hỏi về giao hàng?',
+      text: `Chào bạn! Mình là trợ lý AI 24/7 của ${brandName}. Bạn cần tư vấn chọn size, kiểm tra ưu đãi combo hay hỏi về giao hàng?`,
     },
   ]);
   const [botLoading, setBotLoading] = useState(false);
@@ -85,7 +88,16 @@ export function SupportChatWidget({ hasMobileBuyBar = false }: { hasMobileBuyBar
     if (open && mode === 'staff') {
       joinChatRoom(roomId, 'customer', senderName);
     }
-  }, [open, mode, roomId, senderName, joinChatRoom]);
+  }, [open, mode, roomId, senderName, joinChatRoom, wsConnected]);
+
+  const handleManualReconnect = () => {
+    setReconnecting(true);
+    window.dispatchEvent(new CustomEvent('soi:ws-reconnect'));
+    window.setTimeout(() => {
+      joinChatRoom(roomId, 'customer', senderName);
+      setReconnecting(false);
+    }, 1200);
+  };
 
   useEffect(() => {
     if (open) {
@@ -175,20 +187,33 @@ export function SupportChatWidget({ hasMobileBuyBar = false }: { hasMobileBuyBar
     >
       {open ? (
         <section
-          aria-label="Hỗ trợ trực tuyến SỢI Studio"
+          aria-label={`Hỗ trợ trực tuyến ${brandName}`}
           className="soi-modal-in flex h-[460px] w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white shadow-2xl"
         >
           <header className="bg-[#141413] px-4 py-3 text-white">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="font-display text-base font-bold leading-tight">Hỗ trợ SỢI Studio</p>
-                <p className="mt-0.5 text-[11px] text-white/75">
-                  {mode === 'bot'
-                    ? 'Trợ lý AI 24/7'
-                    : wsConnected
-                      ? 'Nhân viên trực tuyến'
-                      : 'Đang kết nối lại...'}
-                </p>
+                <p className="font-display text-base font-bold leading-tight">Hỗ trợ {brandName}</p>
+                <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/75">
+                  <span>
+                    {mode === 'bot'
+                      ? 'Trợ lý AI 24/7'
+                      : wsConnected
+                        ? 'Nhân viên trực tuyến'
+                        : 'Mất kết nối'}
+                  </span>
+                  {mode === 'staff' && !wsConnected && (
+                    <button
+                      type="button"
+                      onClick={handleManualReconnect}
+                      disabled={reconnecting}
+                      className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-0.5 text-[10px] font-bold text-[#D9FF00] hover:bg-white/25 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-2.5 w-2.5 ${reconnecting ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      Thử kết nối lại
+                    </button>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
@@ -257,7 +282,7 @@ export function SupportChatWidget({ hasMobileBuyBar = false }: { hasMobileBuyBar
               </>
             ) : roomMessages.length === 0 ? (
               <div className="rounded-xl border border-[#E4E4E0] bg-white p-3.5 leading-relaxed text-[#52525B]">
-                Chào {senderName}! Tin nhắn của bạn sẽ được gửi trực tiếp tới đội ngũ CSKH SỢI Studio
+                Chào {senderName}! Tin nhắn của bạn sẽ được gửi trực tiếp tới đội ngũ CSKH {brandName}
                 {user ? ' và lưu lại lịch sử trong tài khoản.' : '.'}
               </div>
             ) : (

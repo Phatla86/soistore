@@ -4,8 +4,12 @@ import path from 'path';
 import type { Express, Request, Response } from 'express';
 import {
   SUITE_100_FEATURES,
-  createDefaultSuite100State,
+  SUITE100_ARRAY_SECTION_KEYS,
   recommendSizeFromFitProfile,
+  sanitizeSuite100RbacMatrix,
+  sanitizeSuite100Settings,
+  sanitizeSuite100State,
+  stripUnsafeObjectKeys,
   type Suite100State,
   type SuiteGenericRecord,
 } from './src/utils/suite100';
@@ -33,55 +37,7 @@ function isSafeMediaUrl(url: string): boolean {
   }
 }
 
-const ARRAY_SECTION_KEYS = new Set<keyof Suite100State>([
-  'giftProgressTiers',
-  'buyXGetYRules',
-  'mysteryBoxes',
-  'videos',
-  'campaigns',
-  'shortLinks',
-  'polls',
-  'ugcGallery',
-  'surveys',
-  'wallets',
-  'fitProfiles',
-  'sharedWishlists',
-  'backorders',
-  'tradeIns',
-  'ambassadors',
-  'coaSerials',
-  'subscriptions',
-  'groupBuys',
-  'btsPosts',
-  'moodboards',
-  'abandonedCarts',
-  'productionBatches',
-  'stocktakes',
-  'supplierDebts',
-  'fraudRules',
-  'binLocations',
-  'packagingItems',
-  'warehouses',
-  'bgradeItems',
-  'rtvRecords',
-  'courierRoutes',
-  'bomEntries',
-  'qcLogs',
-  'eodCashCloses',
-  'fixedCosts',
-  'refundApprovals',
-  'contracts',
-  'assets',
-  'disputes',
-  'attendanceLogs',
-  'tasks',
-  'sops',
-  'leaveRequests',
-  'kpiBonuses',
-  'adCampaigns',
-  'marketingCalendar',
-  'loginLogs',
-]);
+const ARRAY_SECTION_KEYS = new Set<keyof Suite100State>(SUITE100_ARRAY_SECTION_KEYS);
 
 export function registerSuite100(params: {
   app: Express;
@@ -97,19 +53,12 @@ export function registerSuite100(params: {
   const filePath = path.resolve(dataDir, 'suite-100.json');
 
   function loadState(): Suite100State {
-    const base = createDefaultSuite100State();
     try {
-      if (!fs.existsSync(filePath)) return base;
-      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<Suite100State>;
-      return {
-        ...base,
-        ...parsed,
-        enabledFeatures: { ...base.enabledFeatures, ...(parsed.enabledFeatures || {}) },
-        settings: { ...base.settings, ...(parsed.settings || {}) },
-        rbacMatrix: { ...base.rbacMatrix, ...(parsed.rbacMatrix || {}) },
-      };
+      if (!fs.existsSync(filePath)) return sanitizeSuite100State({});
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      return sanitizeSuite100State(parsed);
     } catch {
-      return base;
+      return sanitizeSuite100State({});
     }
   }
 
@@ -196,9 +145,9 @@ export function registerSuite100(params: {
     const pollId = clampStr(req.params.id, 60);
     const optionId = clampStr((req.body as Record<string, unknown>).optionId, 60);
     const st = loadState();
-    const poll = st.polls.find((p) => p.id === pollId);
+    const poll = st.polls.find((p) => p.id === pollId && p.active !== false);
     if (!poll) {
-      res.status(404).json({ error: 'Không tìm thấy khảo sát bình chọn.' });
+      res.status(404).json({ error: 'Không tìm thấy khảo sát bình chọn đang mở.' });
       return;
     }
     const opt = poll.options.find((o) => o.id === optionId);
@@ -546,9 +495,8 @@ export function registerSuite100(params: {
   // Admin: update settings
   app.put('/api/suite/admin/settings', async (req: Request, res: Response) => {
     if (!(await requireAdmin(req, res))) return;
-    const b = req.body as Partial<Suite100State['settings']>;
     const st = loadState();
-    st.settings = { ...st.settings, ...b };
+    st.settings = sanitizeSuite100Settings(st.settings, req.body);
     saveState(st, 'settings');
     res.json({ settings: st.settings });
   });
@@ -573,12 +521,12 @@ export function registerSuite100(params: {
   app.put('/api/suite/admin/rbac', async (req: Request, res: Response) => {
     if (!(await requireAdmin(req, res))) return;
     const matrix = (req.body as Record<string, unknown>).rbacMatrix;
-    if (!matrix || typeof matrix !== 'object') {
+    if (!matrix || typeof matrix !== 'object' || Array.isArray(matrix)) {
       res.status(400).json({ error: 'Dữ liệu ma trận phân quyền không hợp lệ.' });
       return;
     }
     const st = loadState();
-    st.rbacMatrix = matrix as Suite100State['rbacMatrix'];
+    st.rbacMatrix = sanitizeSuite100RbacMatrix(st.rbacMatrix, matrix);
     saveState(st, 'rbacMatrix');
     res.json({ rbacMatrix: st.rbacMatrix });
   });
@@ -625,7 +573,7 @@ export function registerSuite100(params: {
       return;
     }
     const st = loadState();
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const body = stripUnsafeObjectKeys(req.body);
     const record: SuiteGenericRecord = {
       ...body,
       id: clampStr(body.id, 60) || `${key.slice(0, 3)}-${crypto.randomBytes(4).toString('hex')}`,
@@ -653,7 +601,7 @@ export function registerSuite100(params: {
       res.status(404).json({ error: 'Không tìm thấy bản ghi.' });
       return;
     }
-    arr[idx] = { ...arr[idx], ...(req.body as Record<string, unknown>), id };
+    arr[idx] = { ...arr[idx], ...stripUnsafeObjectKeys(req.body), id };
     (st as unknown as Record<string, unknown>)[key] = arr;
     saveState(st, String(key));
     res.json({ record: arr[idx] });
@@ -687,20 +635,13 @@ export function registerSuite100(params: {
 
   app.post('/api/suite/admin/restore', async (req: Request, res: Response) => {
     if (!(await requireAdmin(req, res))) return;
-    const incoming = (req.body as { state?: Partial<Suite100State> }).state;
-    if (!incoming || typeof incoming !== 'object') {
+    const incoming = (req.body as { state?: unknown }).state;
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
       res.status(400).json({ error: 'File sao lưu không hợp lệ.' });
       return;
     }
-    const base = createDefaultSuite100State();
-    const merged: Suite100State = {
-      ...base,
-      ...incoming,
-      enabledFeatures: { ...base.enabledFeatures, ...(incoming.enabledFeatures || {}) },
-      settings: { ...base.settings, ...(incoming.settings || {}) },
-      rbacMatrix: { ...base.rbacMatrix, ...(incoming.rbacMatrix || {}) },
-      updatedAt: new Date().toISOString(),
-    };
+    const merged = sanitizeSuite100State(incoming);
+    merged.updatedAt = new Date().toISOString();
     saveState(merged, 'restore');
     res.json({ restored: true, updatedAt: merged.updatedAt });
   });

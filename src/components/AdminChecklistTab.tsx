@@ -82,8 +82,19 @@ export function AdminChecklistTab() {
     const pendingOrders = adminOrders.filter((o) => o.status === 'pending').length;
     const shippingOrders = adminOrders.filter((o) => o.status === 'shipping').length;
     const pendingReturns = returnRequests.filter((r) => r.status === 'pending').length;
-    const lowStock = adminProducts.filter((p) => p.active && p.stock <= 5).length;
-    return { pendingOrders, shippingOrders, pendingReturns, lowStock };
+    let lowStockVariants = 0;
+    for (const p of adminProducts) {
+      if (!p.active) continue;
+      const entries = Object.entries(p.variantStock || {});
+      if (entries.length > 0) {
+        for (const [, qty] of entries) {
+          if (Number(qty) <= 5) lowStockVariants += 1;
+        }
+      } else if (Number(p.stock) <= 5) {
+        lowStockVariants += 1;
+      }
+    }
+    return { pendingOrders, shippingOrders, pendingReturns, lowStock: lowStockVariants };
   }, [adminOrders, adminProducts, returnRequests]);
 
   const filteredItems = useMemo(() => {

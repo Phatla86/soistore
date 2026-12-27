@@ -559,7 +559,7 @@ export function createDefaultSuite100State(): Suite100State {
         productName: 'Obsidian Heavyweight Drop 01',
         edition: 'Limited 1/100',
         issuedAt: nowIso,
-        ownerName: 'SỢI Studio Vault',
+        ownerName: 'SỢI STORE Vault',
         verifiedCount: 1,
       },
     ],
@@ -997,7 +997,7 @@ export function buildFacebookCatalogCsv(products: Product[], origin = 'https://s
       `${Math.round(p.price)} VND`,
       esc(`${origin}/?product=${encodeURIComponent(p.id)}`),
       esc(p.imageUrl || ''),
-      esc('SỢI Studio'),
+      esc('SỢI STORE'),
     ].join(',');
   });
   return [header, ...rows].join('\n');
@@ -1048,3 +1048,170 @@ export function checkFraudRiskScore(input: {
   if (score >= 30) return { score, level: 'medium', action: 'Gọi xác nhận trước khi đóng' };
   return { score, level: 'low', action: 'Duyệt tự động' };
 }
+
+export const SUITE100_ARRAY_SECTION_KEYS: ReadonlyArray<keyof Suite100State> = [
+  'giftProgressTiers',
+  'buyXGetYRules',
+  'mysteryBoxes',
+  'videos',
+  'campaigns',
+  'shortLinks',
+  'polls',
+  'ugcGallery',
+  'surveys',
+  'wallets',
+  'fitProfiles',
+  'sharedWishlists',
+  'backorders',
+  'tradeIns',
+  'ambassadors',
+  'coaSerials',
+  'subscriptions',
+  'groupBuys',
+  'btsPosts',
+  'moodboards',
+  'abandonedCarts',
+  'productionBatches',
+  'stocktakes',
+  'supplierDebts',
+  'fraudRules',
+  'binLocations',
+  'packagingItems',
+  'warehouses',
+  'bgradeItems',
+  'rtvRecords',
+  'courierRoutes',
+  'bomEntries',
+  'qcLogs',
+  'eodCashCloses',
+  'fixedCosts',
+  'refundApprovals',
+  'contracts',
+  'assets',
+  'disputes',
+  'attendanceLogs',
+  'tasks',
+  'sops',
+  'leaveRequests',
+  'kpiBonuses',
+  'adCampaigns',
+  'marketingCalendar',
+  'loginLogs',
+];
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function stripUnsafeObjectKeys(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (UNSAFE_OBJECT_KEYS.has(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function clampSafeNum(v: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function clampSafeStr(v: unknown, fallback: string, max: number): string {
+  if (typeof v !== 'string') return fallback;
+  return v.slice(0, max);
+}
+
+export function sanitizeSuite100Settings(
+  base: Suite100State['settings'],
+  raw: unknown,
+): Suite100State['settings'] {
+  const s = stripUnsafeObjectKeys(raw);
+  const currency =
+    s.defaultCurrency === 'USD' ||
+    s.defaultCurrency === 'JPY' ||
+    s.defaultCurrency === 'KRW' ||
+    s.defaultCurrency === 'VND'
+      ? s.defaultCurrency
+      : base.defaultCurrency;
+  return {
+    maintenanceMode: typeof s.maintenanceMode === 'boolean' ? s.maintenanceMode : base.maintenanceMode,
+    maintenanceMessage: clampSafeStr(s.maintenanceMessage, base.maintenanceMessage, 320),
+    goalMonthlyRevenue: Math.round(clampSafeNum(s.goalMonthlyRevenue, base.goalMonthlyRevenue, 1_000_000, 100_000_000_000)),
+    socialProofEnabled: typeof s.socialProofEnabled === 'boolean' ? s.socialProofEnabled : base.socialProofEnabled,
+    socialProofNames: clampSafeStr(s.socialProofNames, base.socialProofNames, 600),
+    popupEnabled: typeof s.popupEnabled === 'boolean' ? s.popupEnabled : base.popupEnabled,
+    popupTitle: clampSafeStr(s.popupTitle, base.popupTitle, 140),
+    popupSubtitle: clampSafeStr(s.popupSubtitle, base.popupSubtitle, 320),
+    popupCode: clampSafeStr(s.popupCode, base.popupCode, 40).trim().toUpperCase(),
+    happyHourEnabled: typeof s.happyHourEnabled === 'boolean' ? s.happyHourEnabled : base.happyHourEnabled,
+    happyHourStart: clampSafeStr(s.happyHourStart, base.happyHourStart, 10),
+    happyHourEnd: clampSafeStr(s.happyHourEnd, base.happyHourEnd, 10),
+    happyHourCode: clampSafeStr(s.happyHourCode, base.happyHourCode, 40).trim().toUpperCase(),
+    paymentIncentivePct: clampSafeNum(s.paymentIncentivePct, base.paymentIncentivePct, 0, 50),
+    bnplEnabled: typeof s.bnplEnabled === 'boolean' ? s.bnplEnabled : base.bnplEnabled,
+    giftWrapEnabled: typeof s.giftWrapEnabled === 'boolean' ? s.giftWrapEnabled : base.giftWrapEnabled,
+    giftWrapFee: Math.round(clampSafeNum(s.giftWrapFee, base.giftWrapFee, 0, 500_000)),
+    prepayBadgeText: clampSafeStr(s.prepayBadgeText, base.prepayBadgeText, 160),
+    allowIpList: clampSafeStr(s.allowIpList, base.allowIpList, 1000),
+    defaultCurrency: currency,
+    usdRate: clampSafeNum(s.usdRate, base.usdRate, 1000, 1_000_000),
+    jpyRate: clampSafeNum(s.jpyRate, base.jpyRate, 1, 100_000),
+    krwRate: clampSafeNum(s.krwRate, base.krwRate, 0.1, 100_000),
+    abVariantA: clampSafeStr(s.abVariantA, base.abVariantA, 240),
+    abVariantB: clampSafeStr(s.abVariantB, base.abVariantB, 240),
+    abViewsA: Math.max(0, Math.round(clampSafeNum(s.abViewsA, base.abViewsA, 0, 100_000_000))),
+    abViewsB: Math.max(0, Math.round(clampSafeNum(s.abViewsB, base.abViewsB, 0, 100_000_000))),
+    abConvA: Math.max(0, Math.round(clampSafeNum(s.abConvA, base.abConvA, 0, 100_000_000))),
+    abConvB: Math.max(0, Math.round(clampSafeNum(s.abConvB, base.abConvB, 0, 100_000_000))),
+  };
+}
+
+export function sanitizeSuite100RbacMatrix(
+  base: Suite100State['rbacMatrix'],
+  raw: unknown,
+): Suite100State['rbacMatrix'] {
+  const clean = stripUnsafeObjectKeys(raw);
+  const next: Suite100State['rbacMatrix'] = { ...base };
+  for (const [k, v] of Object.entries(clean)) {
+    const cleanKey = k.trim().slice(0, 40);
+    if (!cleanKey || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const entry = v as Record<string, unknown>;
+    const fallback = base[cleanKey] || { manager: false, staff: false };
+    next[cleanKey] = {
+      manager: typeof entry.manager === 'boolean' ? entry.manager : fallback.manager,
+      staff: typeof entry.staff === 'boolean' ? entry.staff : fallback.staff,
+    };
+  }
+  return next;
+}
+
+export function sanitizeSuite100State(raw: unknown): Suite100State {
+  const base = createDefaultSuite100State();
+  const parsed = stripUnsafeObjectKeys(raw) as Partial<Suite100State>;
+  const rawEnabled = stripUnsafeObjectKeys(parsed.enabledFeatures);
+  const enabledFeatures: Record<string, boolean> = { ...base.enabledFeatures };
+  for (const [k, v] of Object.entries(rawEnabled)) {
+    if (typeof v === 'boolean') enabledFeatures[k] = v;
+  }
+
+  const next: Suite100State = {
+    ...base,
+    enabledFeatures,
+    settings: sanitizeSuite100Settings(base.settings, parsed.settings),
+    rbacMatrix: sanitizeSuite100RbacMatrix(base.rbacMatrix, parsed.rbacMatrix),
+    updatedAt: typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim() ? parsed.updatedAt : base.updatedAt,
+  };
+
+  const nextRec = next as unknown as Record<string, unknown>;
+  const parsedRec = parsed as unknown as Record<string, unknown>;
+  const baseRec = base as unknown as Record<string, unknown>;
+  for (const key of SUITE100_ARRAY_SECTION_KEYS) {
+    const keyStr = String(key);
+    const val = parsedRec[keyStr];
+    nextRec[keyStr] = Array.isArray(val) ? val : baseRec[keyStr];
+  }
+
+  return next;
+}
+

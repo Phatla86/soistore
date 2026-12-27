@@ -1,4 +1,7 @@
 import type { Order, Product, Review, SizeOption } from '../types';
+import type { GroupOrderRoom } from './operationsPro';
+import type { GenZThemeId } from './genzThemes';
+import type { KolMediaKitAsset } from './upgradeFeatures';
 
 export interface StoreCmsSettings {
   announcementEnabled: boolean;
@@ -20,6 +23,8 @@ export interface StoreCmsSettings {
     hours: string;
     phone: string;
   }>;
+  defaultGenzTheme?: GenZThemeId;
+  showThemeSwitcher?: boolean;
   updatedAt?: string;
 }
 
@@ -102,6 +107,14 @@ export interface PosReceiptRecord {
   createdAt: string;
 }
 
+export interface GiftCardHistoryEntry {
+  id: string;
+  amount: number;
+  balanceAfter: number;
+  note: string;
+  createdAt: string;
+}
+
 export interface GiftCardRecord {
   id: string;
   code: string;
@@ -112,6 +125,9 @@ export interface GiftCardRecord {
   senderName: string;
   message: string;
   active: boolean;
+  locked?: boolean;
+  expiresAt?: string;
+  history?: GiftCardHistoryEntry[];
   createdAt: string;
   usedAt?: string;
 }
@@ -160,6 +176,13 @@ export interface AffiliateConversionItem {
   status?: string;
   paymentStatus?: string;
   outcome?: AffiliateOrderOutcome;
+  holdingStatus?: 'holding' | 'unlocked' | 'cancelled';
+  holdingDaysRemaining?: number;
+  customerPhone?: string;
+  customerEmail?: string;
+  isSelfReferral?: boolean;
+  selfReferralBlocked?: boolean;
+  deliveredAt?: string;
   createdAt: string;
   updatedAt?: string;
 }
@@ -171,8 +194,20 @@ export interface AffiliateOrderSnapshot {
   commissionRatePct?: number;
   status?: string;
   paymentStatus?: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  deliveredAt?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface AffiliateNotification {
+  id: string;
+  title: string;
+  body: string;
+  type: 'order' | 'payout' | 'tier' | 'self_referral';
+  createdAt: string;
+  read?: boolean;
 }
 
 export interface AffiliateStat {
@@ -182,7 +217,9 @@ export interface AffiliateStat {
   email?: string;
   bankInfo?: string;
   hasPassword?: boolean;
+  baseCommissionRatePct?: number;
   commissionRatePct?: number;
+  tierName?: string;
   clicks: number;
   orders: number;
   pendingOrders?: number;
@@ -193,9 +230,12 @@ export interface AffiliateStat {
   commissionTotal: number;
   pendingCommissionTotal?: number;
   commissionPaid?: number;
+  holdingCommissionTotal?: number;
+  unlockedCommissionTotal?: number;
   active?: boolean;
   recentOrders?: AffiliateConversionItem[];
   orderLedger?: AffiliateConversionItem[];
+  notifications?: AffiliateNotification[];
   createdAt?: string;
   updatedAt: string;
 }
@@ -303,6 +343,8 @@ export interface StoreExtensionsPayload {
   reviewMeta: ReviewMetaMap;
   pushSubscribers: Array<{ endpointHint: string; userId?: string; createdAt: string }>;
   adminChecklist?: AdminChecklistItem[];
+  groupOrders?: GroupOrderRoom[];
+  kolMediaKit?: KolMediaKitAsset[];
 }
 
 export const LOYALTY_REWARD_OPTIONS: RewardOption[] = [
@@ -357,19 +399,21 @@ export const DEFAULT_CMS_SETTINGS: StoreCmsSettings = {
   pickupStores: [
     {
       id: 'pickup-hcm-1',
-      name: 'SỢI Studio — Quận 1',
+      name: 'SỢI STORE — Quận 1',
       address: '142 Nguyễn Trãi, P. Bến Thành, Q.1, TP. Hồ Chí Minh',
       hours: '09:00 – 21:30 (T2 – CN)',
       phone: '0901 234 567',
     },
     {
       id: 'pickup-hn-1',
-      name: 'SỢI Studio — Hoàn Kiếm',
+      name: 'SỢI STORE — Hoàn Kiếm',
       address: '56 Hàng Bông, Q. Hoàn Kiếm, Hà Nội',
       hours: '09:30 – 21:00 (T2 – CN)',
       phone: '0902 345 678',
     },
   ],
+  defaultGenzTheme: 'y2k',
+  showThemeSwitcher: true,
 };
 
 export const DEFAULT_JOURNAL_ARTICLES: JournalArticle[] = [
@@ -382,7 +426,7 @@ export const DEFAULT_JOURNAL_ARTICLES: JournalArticle[] = [
     coverImageUrl: '',
     excerpt: 'Định lượng GSM quyết định độ đứng phom, độ thoáng và khả năng chống lộ của một chiếc áo thun trơn tối giản.',
     content:
-      'GSM (Grams per Square Meter) là trọng lượng vải tính trên 1 mét vuông. Với áo thun hằng ngày tại khí hậu nóng ẩm Việt Nam:\n\n• 220–250GSM: Nhẹ, thoáng khí nhanh, phù hợp mặc trong sơ mi/blazer hoặc đi làm cả ngày.\n• 260–280GSM (Heavyweight): Bề mặt dệt chặt, tay áo và vai đứng dáng rõ rệt, ít nhăn, không lộ nội y khi mặc màu sáng.\n\nTại SỢI Studio, các dòng Boxy Unisex ưu tiên cotton chải kỹ 280GSM đã xử lý co rút để cổ bo dệt khít giữ dáng qua nhiều lần giặt.',
+      'GSM (Grams per Square Meter) là trọng lượng vải tính trên 1 mét vuông. Với áo thun hằng ngày tại khí hậu nóng ẩm Việt Nam:\n\n• 220–250GSM: Nhẹ, thoáng khí nhanh, phù hợp mặc trong sơ mi/blazer hoặc đi làm cả ngày.\n• 260–280GSM (Heavyweight): Bề mặt dệt chặt, tay áo và vai đứng dáng rõ rệt, ít nhăn, không lộ nội y khi mặc màu sáng.\n\nTại SỢI STORE, các dòng Boxy Unisex ưu tiên cotton chải kỹ 280GSM đã xử lý co rút để cổ bo dệt khít giữ dáng qua nhiều lần giặt.',
     publishedAt: '2026-12-01',
   },
   {
@@ -736,7 +780,7 @@ export function parseProductsCsv(rawCsv: string): Array<Partial<Product>> {
       sizes: (sizesRaw.length > 0 ? sizesRaw : ['S', 'M', 'L', 'XL']) as SizeOption[],
       colors: colorsRaw.length > 0 ? colorsRaw : [{ name: 'Đen', hex: '#141413' }],
       imageUrl: get('imageUrl'),
-      description: get('description') || 'Áo thun cotton chất lượng cao từ SỢI Studio.',
+      description: get('description') || 'Áo thun cotton chất lượng cao từ SỢI STORE.',
     };
   }).filter((p) => Boolean(p.name));
 }
@@ -765,15 +809,20 @@ export function buildPrintableOrderHtml(
     )
     .join('');
 
-  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Phiếu ${escapeHtml(order.orderCode)}</title><style>
-  body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:${isK80 ? '10px' : '18px'};color:#141413;width:${isK80 ? '280px' : '380px'}}
-  h2{margin:0 0 4px;font-size:${isK80 ? '16px' : '20px'}}
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Phiếu ${escapeHtml(order.orderCode)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+  body{font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;margin:0;padding:${isK80 ? '10px' : '18px'};color:#141413;width:${isK80 ? '280px' : '380px'}}
+  h2{margin:0 0 4px;font-size:${isK80 ? '16px' : '20px'};font-weight:800;line-height:1.15}
   .meta{font-size:11px;color:#52525b;margin-bottom:10px}
   .box{border:1px dashed #141413;padding:8px;margin:8px 0;font-size:12px}
   table{width:100%;border-collapse:collapse;font-size:11px;margin:8px 0}
   th,td{border-bottom:1px solid #e4e4e0;padding:5px 2px;vertical-align:top}
-  .total{font-size:14px;font-weight:700;text-align:right;margin-top:8px}
-  .cod{font-size:15px;font-weight:800;border:2px solid #141413;padding:6px;text-align:center;margin-top:8px}
+  .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+  .total{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:14px;font-weight:700;text-align:right;margin-top:8px}
+  .cod{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:14px;font-weight:700;border:2px solid #141413;padding:6px;text-align:center;margin-top:8px}
   @media print{@page{margin:4mm}}
   </style></head><body>
   <h2>${escapeHtml(brandName)}</h2>
@@ -855,22 +904,81 @@ export function computePreOrderDeposit(retailPrice: number, depositAmount: numbe
   };
 }
 
+export const AFFILIATE_HOLDING_DAYS = 7;
+export const AFFILIATE_HOLDING_MS = AFFILIATE_HOLDING_DAYS * 24 * 60 * 60 * 1000;
+
+export interface AffiliateHoldingStatus {
+  isHolding: boolean;
+  holdingDaysRemaining: number;
+  eligibleAt: string;
+}
+
+export function computeAffiliateOrderHoldingStatus(
+  deliveredAtIso?: string,
+  nowMs: number = Date.now(),
+): AffiliateHoldingStatus {
+  if (!deliveredAtIso) {
+    return { isHolding: true, holdingDaysRemaining: AFFILIATE_HOLDING_DAYS, eligibleAt: '' };
+  }
+  const deliveredMs = Date.parse(deliveredAtIso) || 0;
+  if (!deliveredMs) {
+    return { isHolding: true, holdingDaysRemaining: AFFILIATE_HOLDING_DAYS, eligibleAt: '' };
+  }
+  const eligibleMs = deliveredMs + AFFILIATE_HOLDING_MS;
+  const diffMs = eligibleMs - nowMs;
+  if (diffMs <= 0) {
+    return { isHolding: false, holdingDaysRemaining: 0, eligibleAt: new Date(eligibleMs).toISOString() };
+  }
+  const remainingDays = Math.max(1, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+  return { isHolding: true, holdingDaysRemaining: remainingDays, eligibleAt: new Date(eligibleMs).toISOString() };
+}
+
 export function computeAffiliateAvailableCommission(
-  stat: Pick<AffiliateStat, 'commissionTotal' | 'commissionPaid'>,
+  stat: Pick<AffiliateStat, 'commissionTotal' | 'commissionPaid' | 'unlockedCommissionTotal' | 'holdingCommissionTotal'> & {
+    orderLedger?: AffiliateConversionItem[];
+  },
   payouts: AffiliatePayoutRequest[] = [],
   code?: string,
-): { earned: number; paid: number; pending: number; available: number } {
+  nowMs: number = Date.now(),
+): { earned: number; paid: number; pending: number; holding: number; unlocked: number; available: number } {
   const earned = Math.max(0, Math.round(Number(stat.commissionTotal) || 0));
   const paid = Math.max(0, Math.round(Number(stat.commissionPaid) || 0));
   const targetCode = (code || '').trim().toUpperCase();
   const pending = payouts
     .filter((p) => p.status === 'pending' && (!targetCode || p.affiliateCode.toUpperCase() === targetCode))
     .reduce((sum, p) => sum + Math.max(0, Math.round(Number(p.amount) || 0)), 0);
+
+  let unlocked = typeof stat.unlockedCommissionTotal === 'number' ? Math.max(0, stat.unlockedCommissionTotal) : 0;
+  let holding = typeof stat.holdingCommissionTotal === 'number' ? Math.max(0, stat.holdingCommissionTotal) : 0;
+
+  // If orderLedger exists, recalculate holding and unlocked precisely against nowMs
+  if (Array.isArray(stat.orderLedger) && stat.orderLedger.length > 0) {
+    unlocked = 0;
+    holding = 0;
+    for (const item of stat.orderLedger) {
+      if (item.outcome === 'earned') {
+        const isDelivered = (item.status || '').toLowerCase() === 'delivered';
+        const deliveredTime = item.deliveredAt || (isDelivered ? item.createdAt : undefined);
+        const holdStatus = computeAffiliateOrderHoldingStatus(deliveredTime, nowMs);
+        if (holdStatus.isHolding) {
+          holding += Math.max(0, item.commission);
+        } else {
+          unlocked += Math.max(0, item.commission);
+        }
+      }
+    }
+  } else if (typeof stat.unlockedCommissionTotal !== 'number') {
+    // Fallback if no ledger and no explicit split: treat all earned as unlocked
+    unlocked = earned;
+  }
+
   return {
     earned,
     paid,
     pending,
-    available: Math.max(0, earned - paid - pending),
+    holding,
+    unlocked,
+    available: Math.max(0, unlocked - paid - pending),
   };
 }
 
@@ -880,6 +988,254 @@ export function normalizeAffiliateCode(raw: string): string {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '')
     .slice(0, 32);
+}
+
+export function normalizePhoneForComparison(phone?: string): string {
+  if (!phone) return '';
+  let clean = phone.replace(/\D/g, '');
+  if (clean.startsWith('84') && clean.length === 11) {
+    clean = '0' + clean.slice(2);
+  }
+  return clean;
+}
+
+export function isSelfReferralOrder(
+  affiliate: { contactPhone?: string; email?: string } | null | undefined,
+  customerPhone?: string,
+  customerEmail?: string,
+): { isSelfReferral: boolean; reason?: string } {
+  if (!affiliate) return { isSelfReferral: false };
+  const affPhone = normalizePhoneForComparison(affiliate.contactPhone);
+  const custPhone = normalizePhoneForComparison(customerPhone);
+  if (affPhone && custPhone && affPhone === custPhone) {
+    return {
+      isSelfReferral: true,
+      reason: `Trùng số điện thoại CTV (${affPhone}) - Chặn tự đặt đơn bằng mã của mình`,
+    };
+  }
+  const affEmail = String(affiliate.email || '').trim().toLowerCase();
+  const custEmail = String(customerEmail || '').trim().toLowerCase();
+  if (affEmail && custEmail && affEmail === custEmail) {
+    return {
+      isSelfReferral: true,
+      reason: `Trùng email CTV (${affEmail}) - Chặn tự đặt đơn bằng mã của mình`,
+    };
+  }
+  return { isSelfReferral: false };
+}
+
+export interface KolMonthlyTier {
+  tierName: string;
+  tierBadge: string;
+  baseRatePct: number;
+  bonusRatePct: number;
+  effectiveRatePct: number;
+  minRevenue: number;
+  nextTierRevenue: number | null;
+  revenueToNextTier: number;
+  progressPct: number;
+}
+
+export function computeAffiliateMonthlyTier(
+  monthlyDeliveredRevenue: number,
+  baseRatePct: number = 10,
+): KolMonthlyTier {
+  const rev = Math.max(0, Math.round(monthlyDeliveredRevenue));
+  const base = Math.min(35, Math.max(1, baseRatePct));
+
+  if (rev >= 50_000_000) {
+    return {
+      tierName: 'Kim Cương',
+      tierBadge: '💎 Kim Cương (+5%)',
+      baseRatePct: base,
+      bonusRatePct: 5,
+      effectiveRatePct: Math.min(35, base + 5),
+      minRevenue: 50_000_000,
+      nextTierRevenue: null,
+      revenueToNextTier: 0,
+      progressPct: 100,
+    };
+  }
+  if (rev >= 30_000_000) {
+    return {
+      tierName: 'Vàng',
+      tierBadge: '🥇 Vàng (+3%)',
+      baseRatePct: base,
+      bonusRatePct: 3,
+      effectiveRatePct: Math.min(35, base + 3),
+      minRevenue: 30_000_000,
+      nextTierRevenue: 50_000_000,
+      revenueToNextTier: 50_000_000 - rev,
+      progressPct: Math.min(100, Math.round(((rev - 30_000_000) / 20_000_000) * 100)),
+    };
+  }
+  if (rev >= 10_000_000) {
+    return {
+      tierName: 'Bạc',
+      tierBadge: '🥈 Bạc (+2%)',
+      baseRatePct: base,
+      bonusRatePct: 2,
+      effectiveRatePct: Math.min(35, base + 2),
+      minRevenue: 10_000_000,
+      nextTierRevenue: 30_000_000,
+      revenueToNextTier: 30_000_000 - rev,
+      progressPct: Math.min(100, Math.round(((rev - 10_000_000) / 20_000_000) * 100)),
+    };
+  }
+  return {
+    tierName: 'Đồng',
+    tierBadge: '🥉 Đồng (Chuẩn)',
+    baseRatePct: base,
+    bonusRatePct: 0,
+    effectiveRatePct: base,
+    minRevenue: 0,
+    nextTierRevenue: 10_000_000,
+    revenueToNextTier: 10_000_000 - rev,
+    progressPct: Math.min(100, Math.round((rev / 10_000_000) * 100)),
+  };
+}
+
+export interface KolMilestoneBonus {
+  targetOrders: number;
+  bonusAmount: number;
+  title: string;
+  badge: string;
+}
+
+export const KOL_MILESTONE_BONUSES: KolMilestoneBonus[] = [
+  { targetOrders: 10, bonusAmount: 200_000, title: 'Khởi đầu bứt phá', badge: '🎯 10 đơn' },
+  { targetOrders: 30, bonusAmount: 500_000, title: 'Tăng tốc chuyên nghiệp', badge: '🚀 30 đơn' },
+  { targetOrders: 50, bonusAmount: 1_000_000, title: 'Thủ lĩnh doanh số', badge: '⭐ 50 đơn' },
+  { targetOrders: 100, bonusAmount: 2_500_000, title: 'Đại sứ thương hiệu', badge: '👑 100 đơn' },
+];
+
+export interface KolLeaderboardItem {
+  rank: number;
+  code: string;
+  displayName: string;
+  avatarLetter: string;
+  deliveredOrders: number;
+  totalRevenue: number;
+  commissionTotal: number;
+  tierName: string;
+  unlockedBonuses: number;
+  nextMilestoneOrders: number | null;
+}
+
+export function buildKolLeaderboard(affiliates: AffiliateStat[]): KolLeaderboardItem[] {
+  const sorted = [...affiliates]
+    .filter((a) => a.active !== false)
+    .sort((a, b) => {
+      const revDiff = (b.revenueTotal || 0) - (a.revenueTotal || 0);
+      if (revDiff !== 0) return revDiff;
+      return (b.orders || 0) - (a.orders || 0);
+    });
+
+  return sorted.map((aff, index) => {
+    const orders = aff.orders || 0;
+    const rev = aff.revenueTotal || 0;
+    const baseRate = aff.baseCommissionRatePct ?? aff.commissionRatePct ?? 10;
+    const tier = computeAffiliateMonthlyTier(rev, baseRate);
+    const unlockedBonuses = KOL_MILESTONE_BONUSES
+      .filter((m) => orders >= m.targetOrders)
+      .reduce((sum, m) => sum + m.bonusAmount, 0);
+    const nextM = KOL_MILESTONE_BONUSES.find((m) => orders < m.targetOrders);
+
+    return {
+      rank: index + 1,
+      code: aff.code,
+      displayName: aff.displayName || aff.code,
+      avatarLetter: (aff.displayName || aff.code).charAt(0).toUpperCase(),
+      deliveredOrders: orders,
+      totalRevenue: rev,
+      commissionTotal: aff.commissionTotal || 0,
+      tierName: tier.tierName,
+      unlockedBonuses,
+      nextMilestoneOrders: nextM ? nextM.targetOrders - orders : null,
+    };
+  });
+}
+
+export function buildAffiliateSettlementCsv(
+  affiliate: AffiliateStat,
+  periodLabel: string = new Date().toISOString().slice(0, 7),
+  nowMs: number = Date.now(),
+): string {
+  const ledger = affiliate.orderLedger || affiliate.recentOrders || [];
+  const lines: string[] = [];
+
+  // UTF-8 BOM
+  lines.push('\uFEFF');
+  lines.push(`SAO KÊ ĐỐI SOÁT HOA HỒNG CTV / KOL - SỢI STORE`);
+  lines.push(`Kỳ đối soát: ${periodLabel}`);
+  lines.push(`Mã CTV: ${affiliate.code} - Tên: ${affiliate.displayName || affiliate.code}`);
+  lines.push(`Số điện thoại: ${affiliate.contactPhone || 'Chưa cập nhật'} - Email: ${affiliate.email || 'Chưa cập nhật'}`);
+  lines.push(`Tài khoản thanh toán: ${affiliate.bankInfo || 'Chưa cập nhật'}`);
+  lines.push('');
+  lines.push(
+    [
+      'Mã đơn',
+      'Ngày đặt',
+      'Trạng thái đơn',
+      'Doanh số đơn (₫)',
+      'Tỷ lệ hoa hồng (%)',
+      'Hoa hồng (₫)',
+      'Tình trạng giữ 7 ngày',
+      'Chặn tự mua',
+      'Kết quả đối soát',
+    ]
+      .map((col) => `"${col.replace(/"/g, '""')}"`)
+      .join(','),
+  );
+
+  let totalDeliveredRevenue = 0;
+  let totalUnlockedCommission = 0;
+  let totalHoldingCommission = 0;
+
+  for (const item of ledger) {
+    const isSelf = Boolean(item.isSelfReferral || item.selfReferralBlocked);
+    const isEarned = item.outcome === 'earned';
+    const isDelivered = (item.status || '').toLowerCase() === 'delivered';
+    const deliveredTime = item.deliveredAt || (isDelivered ? item.createdAt : undefined);
+    const holdStatus = computeAffiliateOrderHoldingStatus(deliveredTime, nowMs);
+
+    let holdingText = 'Không áp dụng';
+    if (isDelivered && isEarned) {
+      if (holdStatus.isHolding) {
+        holdingText = `Đang giữ (${holdStatus.holdingDaysRemaining} ngày nữa)`;
+        totalHoldingCommission += item.commission;
+      } else {
+        holdingText = 'Đã mở khóa (Sẵn sàng rút)';
+        totalUnlockedCommission += item.commission;
+      }
+      totalDeliveredRevenue += item.orderTotal;
+    } else if (item.outcome === 'cancelled') {
+      holdingText = 'Đã hủy / Hoàn tiền (0₫)';
+    } else {
+      holdingText = 'Chờ giao hàng';
+    }
+
+    const row = [
+      item.orderCode,
+      (item.createdAt || '').slice(0, 19).replace('T', ' '),
+      item.status || 'N/A',
+      item.orderTotal.toString(),
+      `${item.commissionRatePct || 10}%`,
+      item.commission.toString(),
+      holdingText,
+      isSelf ? 'Chặn (trùng SĐT/Email)' : 'Hợp lệ',
+      item.outcome === 'earned' ? 'Thành công' : item.outcome === 'cancelled' ? 'Hủy / 0₫' : 'Đang xử lý',
+    ];
+    lines.push(row.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(','));
+  }
+
+  lines.push('');
+  lines.push(`Tổng doanh số thành công: ${totalDeliveredRevenue}`);
+  lines.push(`Hoa hồng đã mở khóa (được rút): ${totalUnlockedCommission}`);
+  lines.push(`Hoa hồng đang giữ (chờ qua 7 ngày đổi/trả): ${totalHoldingCommission}`);
+  lines.push(`Đã thanh toán trước đó: ${affiliate.commissionPaid || 0}`);
+
+  return lines.join('\r\n');
 }
 
 export function canDeleteStaffMember(
@@ -926,8 +1282,9 @@ export function recomputeAffiliateStatFromOrders(
   entries: AffiliateOrderSnapshot[],
   nowIso: string = new Date().toISOString(),
 ): AffiliateStat {
-  const defaultRate = Math.min(35, Math.max(1, Number(stat.commissionRatePct) || 10));
+  const baseRate = Math.min(35, Math.max(1, Number(stat.baseCommissionRatePct ?? stat.commissionRatePct) || 10));
   const byOrderCode = new Map<string, AffiliateOrderSnapshot>();
+  const nowMs = Date.parse(nowIso) || Date.now();
 
   for (const raw of entries) {
     const orderCode = String(raw.orderCode || '').trim().toUpperCase().slice(0, 40);
@@ -941,10 +1298,28 @@ export function recomputeAffiliateStatFromOrders(
       commissionRatePct: raw.commissionRatePct ?? prev?.commissionRatePct,
       status: raw.status !== undefined ? raw.status : prev?.status,
       paymentStatus: raw.paymentStatus !== undefined ? raw.paymentStatus : prev?.paymentStatus,
+      customerPhone: raw.customerPhone ?? prev?.customerPhone,
+      customerEmail: raw.customerEmail ?? prev?.customerEmail,
+      deliveredAt: raw.deliveredAt ?? prev?.deliveredAt,
       createdAt: raw.createdAt || prev?.createdAt || nowIso,
       updatedAt: raw.updatedAt || nowIso,
     });
   }
+
+  // Pre-calculate monthly delivered revenue to compute tiered bonus rate
+  let monthlyDeliveredRevenue = 0;
+  const currentMonthPrefix = nowIso.slice(0, 7); // e.g. '2026-12'
+
+  for (const entry of byOrderCode.values()) {
+    const outcome = classifyAffiliateOrderOutcome(entry.status, entry.paymentStatus);
+    const isThisMonth = (entry.createdAt || '').startsWith(currentMonthPrefix);
+    if (outcome === 'earned' && isThisMonth) {
+      monthlyDeliveredRevenue += entry.orderTotal;
+    }
+  }
+
+  const tier = computeAffiliateMonthlyTier(monthlyDeliveredRevenue, baseRate);
+  const effectiveRate = tier.effectiveRatePct;
 
   let orders = 0;
   let pendingOrders = 0;
@@ -953,17 +1328,35 @@ export function recomputeAffiliateStatFromOrders(
   let pendingRevenueTotal = 0;
   let commissionTotal = 0;
   let pendingCommissionTotal = 0;
+  let holdingCommissionTotal = 0;
+  let unlockedCommissionTotal = 0;
 
   const ledger: AffiliateConversionItem[] = Array.from(byOrderCode.values())
     .sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0))
     .map((entry) => {
-      const rate = Math.min(35, Math.max(1, Number(entry.commissionRatePct ?? defaultRate) || defaultRate));
       const outcome = classifyAffiliateOrderOutcome(entry.status, entry.paymentStatus);
-      const commission = outcome === 'cancelled' ? 0 : Math.round((entry.orderTotal * rate) / 100);
+      const selfCheck = isSelfReferralOrder(stat, entry.customerPhone, entry.customerEmail);
+      const isSelf = selfCheck.isSelfReferral;
+
+      // Rate uses tiered effectiveRate if order doesn't have custom override
+      const rate = Math.min(35, Math.max(1, Number(entry.commissionRatePct ?? effectiveRate) || effectiveRate));
+      
+      // Self referral yields 0 commission
+      const commission = outcome === 'cancelled' || isSelf ? 0 : Math.round((entry.orderTotal * rate) / 100);
+
+      const isDelivered = (entry.status || '').toLowerCase() === 'delivered';
+      const deliveredTime = entry.deliveredAt || (isDelivered ? entry.createdAt : undefined);
+      const holdStatus = computeAffiliateOrderHoldingStatus(deliveredTime, nowMs);
+
       if (outcome === 'earned') {
         orders += 1;
         revenueTotal += entry.orderTotal;
         commissionTotal += commission;
+        if (holdStatus.isHolding) {
+          holdingCommissionTotal += commission;
+        } else {
+          unlockedCommissionTotal += commission;
+        }
       } else if (outcome === 'pending') {
         pendingOrders += 1;
         pendingRevenueTotal += entry.orderTotal;
@@ -971,6 +1364,7 @@ export function recomputeAffiliateStatFromOrders(
       } else {
         cancelledOrders += 1;
       }
+
       return {
         orderCode: entry.orderCode,
         orderTotal: entry.orderTotal,
@@ -979,6 +1373,13 @@ export function recomputeAffiliateStatFromOrders(
         status: entry.status || (outcome === 'earned' ? 'delivered' : outcome === 'cancelled' ? 'cancelled' : 'pending'),
         paymentStatus: entry.paymentStatus || 'unpaid',
         outcome,
+        holdingStatus: outcome === 'cancelled' ? 'cancelled' : holdStatus.isHolding ? 'holding' : 'unlocked',
+        holdingDaysRemaining: holdStatus.holdingDaysRemaining,
+        customerPhone: entry.customerPhone,
+        customerEmail: entry.customerEmail,
+        isSelfReferral: isSelf,
+        selfReferralBlocked: isSelf,
+        deliveredAt: deliveredTime,
         createdAt: entry.createdAt || nowIso,
         updatedAt: entry.updatedAt || nowIso,
       };
@@ -986,7 +1387,9 @@ export function recomputeAffiliateStatFromOrders(
 
   return {
     ...stat,
-    commissionRatePct: defaultRate,
+    baseCommissionRatePct: baseRate,
+    commissionRatePct: effectiveRate,
+    tierName: tier.tierName,
     orders,
     pendingOrders,
     cancelledOrders,
@@ -995,6 +1398,8 @@ export function recomputeAffiliateStatFromOrders(
     pendingRevenueTotal,
     commissionTotal,
     pendingCommissionTotal,
+    holdingCommissionTotal,
+    unlockedCommissionTotal,
     orderLedger: ledger,
     recentOrders: ledger.slice(0, 50),
     updatedAt: nowIso,
@@ -1085,6 +1490,150 @@ export function computeChecklistProgress(items: AdminChecklistItem[]): {
   const remaining = Math.max(0, total - done);
   const pct = total === 0 ? 0 : Math.round((done / total) * 100);
   return { total, done, remaining, pct };
+}
+
+export const KOL_VERIFIER_ITERATIONS = 100_000;
+
+export function buildKolCodeVerifierSalt(code: string): string {
+  return `soi-kol-code:${normalizeAffiliateCode(code)}`;
+}
+
+export function buildKolEmailVerifierSalt(email: string): string {
+  return `soi-kol-email:${String(email || '').trim().toLowerCase()}`;
+}
+
+export function isDemoAffiliateRecord(aff: Partial<AffiliateStat> | null | undefined): boolean {
+  if (!aff) return false;
+  const code = normalizeAffiliateCode(aff.code || '');
+  const email = String(aff.email || '').trim().toLowerCase();
+  return code === 'KOL-LINHCHI' && (!email || email === 'linhchi.kol@soistudio.vn');
+}
+
+function parseIsoMs(iso?: string): number {
+  if (!iso) return 0;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : 0;
+}
+
+export function mergeAffiliateRecordsForCloudSync(
+  cloudMap: Record<string, AffiliateStat>,
+  localMap: Record<string, AffiliateStat>,
+  deletedCodes: Iterable<string> = [],
+): Record<string, AffiliateStat> {
+  const deletedSet = new Set(
+    Array.from(deletedCodes)
+      .map((c) => normalizeAffiliateCode(c))
+      .filter(Boolean),
+  );
+  const merged: Record<string, AffiliateStat> = {};
+  const cloudCodes = Object.keys(cloudMap || {});
+  const hasRealCloud = cloudCodes.some((c) => {
+    const rec = cloudMap[c];
+    return rec && !isDemoAffiliateRecord(rec);
+  });
+
+  for (const [rawKey, rec] of Object.entries(cloudMap || {})) {
+    const code = normalizeAffiliateCode(rec?.code || rawKey);
+    if (!code || deletedSet.has(code)) continue;
+    merged[code] = { ...rec, code };
+  }
+
+  for (const [rawKey, localRec] of Object.entries(localMap || {})) {
+    const code = normalizeAffiliateCode(localRec?.code || rawKey);
+    if (!code || deletedSet.has(code)) continue;
+
+    const existingCloud = merged[code];
+    if (!existingCloud) {
+      // Never resurrect demo seed on rebuild if cloud already has managed real KOLs and demo has no password
+      if (hasRealCloud && isDemoAffiliateRecord(localRec) && !localRec.hasPassword) {
+        continue;
+      }
+      merged[code] = { ...localRec, code };
+      continue;
+    }
+
+    // Never let an un-passworded fresh demo seed overwrite cloud record (stats/clicks/password)
+    if (isDemoAffiliateRecord(localRec) && !localRec.hasPassword && existingCloud.hasPassword) {
+      continue;
+    }
+
+    const cloudTime = parseIsoMs(existingCloud.updatedAt);
+    const localTime = parseIsoMs(localRec.updatedAt);
+    const localIsFreshDemoOnly =
+      isDemoAffiliateRecord(localRec) &&
+      !localRec.hasPassword &&
+      ((existingCloud.commissionPaid || 0) > (localRec.commissionPaid || 0) ||
+        (existingCloud.clicks || 0) > (localRec.clicks || 0) ||
+        (existingCloud.orders || 0) > (localRec.orders || 0));
+
+    if (localIsFreshDemoOnly) {
+      continue;
+    }
+
+    if (localTime > cloudTime) {
+      merged[code] = {
+        ...existingCloud,
+        ...localRec,
+        code,
+        clicks: Math.max(Number(existingCloud.clicks) || 0, Number(localRec.clicks) || 0),
+        commissionPaid: Math.max(
+          Number(existingCloud.commissionPaid) || 0,
+          Number(localRec.commissionPaid) || 0,
+        ),
+        hasPassword: Boolean(existingCloud.hasPassword || localRec.hasPassword),
+      };
+    } else {
+      merged[code] = {
+        ...localRec,
+        ...existingCloud,
+        code,
+        clicks: Math.max(Number(existingCloud.clicks) || 0, Number(localRec.clicks) || 0),
+        commissionPaid: Math.max(
+          Number(existingCloud.commissionPaid) || 0,
+          Number(localRec.commissionPaid) || 0,
+        ),
+        hasPassword: Boolean(existingCloud.hasPassword || localRec.hasPassword),
+      };
+    }
+  }
+
+  return merged;
+}
+
+export function mergeAffiliatePayoutsForCloudSync(
+  cloudList: AffiliatePayoutRequest[],
+  localList: AffiliatePayoutRequest[],
+): AffiliatePayoutRequest[] {
+  const byId = new Map<string, AffiliatePayoutRequest>();
+  const priority = (status: AffiliatePayoutRequest['status']) =>
+    status === 'paid' || status === 'rejected' ? 2 : 1;
+
+  for (const item of [...(cloudList || []), ...(localList || [])]) {
+    if (!item || !item.id) continue;
+    const id = String(item.id).trim();
+    if (!id) continue;
+    const prev = byId.get(id);
+    if (!prev) {
+      byId.set(id, { ...item, id, affiliateCode: normalizeAffiliateCode(item.affiliateCode) || item.affiliateCode });
+      continue;
+    }
+    const prevPri = priority(prev.status);
+    const nextPri = priority(item.status);
+    const prevTs = Math.max(parseIsoMs(prev.processedAt), parseIsoMs(prev.createdAt));
+    const nextTs = Math.max(parseIsoMs(item.processedAt), parseIsoMs(item.createdAt));
+    if (nextPri > prevPri || (nextPri === prevPri && nextTs >= prevTs)) {
+      byId.set(id, {
+        ...prev,
+        ...item,
+        id,
+        affiliateCode: normalizeAffiliateCode(item.affiliateCode) || prev.affiliateCode,
+      });
+    }
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => parseIsoMs(b.createdAt) - parseIsoMs(a.createdAt))
+    .slice(0, 300);
 }
 
 

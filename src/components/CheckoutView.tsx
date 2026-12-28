@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
+  Copy,
   CreditCard,
   ExternalLink,
   Gift,
   Loader2,
   MapPin,
+  Package,
   PackageCheck,
   QrCode,
   Receipt,
@@ -20,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useStoreExtensions } from '../hooks/useStoreExtensions';
+import { buildVietQrImageUrl } from '../utils/shopInfo';
 import type { GiftCardRecord } from '../utils/features';
 import {
   calculateOrderTotals,
@@ -166,6 +170,25 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
   const [vatEmail, setVatEmail] = useState('');
   const [mobileSummaryOpen, setMobileSummaryOpen] = useState(false);
   const [mobileExtrasOpen, setMobileExtrasOpen] = useState(false);
+  const [copiedSuccessKey, setCopiedSuccessKey] = useState<string | null>(null);
+  const [showSuccessQr, setShowSuccessQr] = useState(false);
+  const abandonedSessionKeyRef = useRef<string>('');
+  const orderCompletedRef = useRef(false);
+
+  if (!abandonedSessionKeyRef.current) {
+    try {
+      const existing = sessionStorage.getItem('soi_checkout_session_key');
+      if (existing) {
+        abandonedSessionKeyRef.current = existing;
+      } else {
+        const fresh = `chk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        sessionStorage.setItem('soi_checkout_session_key', fresh);
+        abandonedSessionKeyRef.current = fresh;
+      }
+    } catch {
+      abandonedSessionKeyRef.current = `chk-${Date.now()}`;
+    }
+  }
 
   useEffect(() => {
     setCodRiskWarning(null);
@@ -286,8 +309,19 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
           }),
         }).catch(() => {});
       }
+      orderCompletedRef.current = true;
+      void fetch('/api/features/abandoned-carts/convert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionKey: abandonedSessionKeyRef.current,
+          customerPhone: createdOrder.customerPhone || customerPhone,
+          customerEmail: createdOrder.customerEmail || customerEmail,
+          orderCode: createdOrder.orderCode,
+        }),
+      }).catch(() => {});
     },
-    [appliedGiftCard, giftCardDiscount, needVat, vatCompany, vatTaxCode, vatAddress, vatEmail, customerEmail, finalPayableTotal],
+    [appliedGiftCard, giftCardDiscount, needVat, vatCompany, vatTaxCode, vatAddress, vatEmail, customerEmail, customerPhone, finalPayableTotal],
   );
 
   const handleCheckGiftCard = async () => {
@@ -331,6 +365,83 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
       });
     }
   }, [cart.length, shopInfo, totals.total]);
+
+  // Auto-capture Abandoned Cart once customer enters phone or email and leaves before ordering
+  const abandonedDraftRef = useRef<{
+    customerName: string;
+    customerPhone: string;
+    customerEmail: string;
+    subtotal: number;
+    total: number;
+    items: Array<{
+      productId: string;
+      name: string;
+      color: string;
+      size: string;
+      quantity: number;
+      price: number;
+    }>;
+  } | null>(null);
+
+  useEffect(() => {
+    const cleanPhone = customerPhone.replace(/\D/g, '');
+    const cleanEmail = customerEmail.trim();
+    const hasContact = cleanPhone.length >= 9 || (cleanEmail.includes('@') && cleanEmail.includes('.'));
+    if (!hasContact || cart.length === 0 || orderCompletedRef.current) {
+      abandonedDraftRef.current = null;
+      return;
+    }
+    const payload = {
+      customerName: customerName.trim() || 'Khách ghé thăm',
+      customerPhone: customerPhone.trim(),
+      customerEmail: cleanEmail,
+      subtotal: totals.subtotal,
+      total: finalPayableTotal,
+      items: cart.map((item) => ({
+        productId: item.productId,
+        name: item.name,
+        color: item.color,
+        size: item.size,
+        quantity: item.quantity,
+        price: item.price,
+      })),
+    };
+    abandonedDraftRef.current = payload;
+
+    const timer = window.setTimeout(() => {
+      if (orderCompletedRef.current || !abandonedDraftRef.current) return;
+      void fetch('/api/features/abandoned-carts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionKey: abandonedSessionKeyRef.current,
+          ...abandonedDraftRef.current,
+        }),
+      }).catch(() => {});
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [customerName, customerPhone, customerEmail, cart, totals.subtotal, finalPayableTotal]);
+
+  useEffect(() => {
+    const flushAbandoned = () => {
+      if (orderCompletedRef.current || !abandonedDraftRef.current) return;
+      void fetch('/api/features/abandoned-carts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify({
+          sessionKey: abandonedSessionKeyRef.current,
+          ...abandonedDraftRef.current,
+        }),
+      }).catch(() => {});
+    };
+    window.addEventListener('beforeunload', flushAbandoned);
+    return () => {
+      window.removeEventListener('beforeunload', flushAbandoned);
+      flushAbandoned();
+    };
+  }, []);
 
   const [pendingSession, setPendingSession] = useState<{
     orderCode: string;
@@ -480,95 +591,361 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
     };
   }, [pendingSession?.session.paymentRef, isAutoReconcileProvider, finalizePaidOnlineSession, notify]);
 
+  useEffect(() => {
+    if (confirmedOrder && typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [confirmedOrder]);
+
   if (confirmedOrder) {
+    const copySuccessCode = (key: string, value: string, label: string) => {
+      navigator.clipboard?.writeText(value).catch(() => {});
+      setCopiedSuccessKey(key);
+      notify(`Đã sao chép ${label}: ${value}`, 'success');
+      window.setTimeout(() => setCopiedSuccessKey((prev) => (prev === key ? null : prev)), 2200);
+    };
+
+    const isSecondaryBank = confirmedOrder.paymentMethod === 'bank2';
+    const codDeposit = confirmedOrder.codDepositRequired || 0;
+    const isUnpaidTransfer =
+      ((confirmedOrder.paymentMethod === 'vietqr' || confirmedOrder.paymentMethod === 'bank2') &&
+        confirmedOrder.paymentStatus !== 'paid') ||
+      (confirmedOrder.paymentMethod === 'cod' &&
+        codDeposit > 0 &&
+        confirmedOrder.paymentStatus !== 'paid');
+    const remainingTransferAmount =
+      confirmedOrder.paymentMethod === 'cod' && codDeposit > 0
+        ? codDeposit
+        : confirmedOrder.total;
+    const qrBankCode = isSecondaryBank ? shopInfo.secondaryBankCode : shopInfo.bankCode;
+    const qrBankName = isSecondaryBank ? shopInfo.secondaryBankName : shopInfo.bankName;
+    const qrAccountNumber = isSecondaryBank ? shopInfo.secondaryAccountNumber : shopInfo.accountNumber;
+    const qrAccountName = isSecondaryBank ? shopInfo.secondaryAccountName : shopInfo.accountName;
+    const qrTransferNote = `${(isSecondaryBank ? shopInfo.secondaryTransferPrefix : shopInfo.transferPrefix) || 'SOI'} ${confirmedOrder.orderCode}`;
+    const successQrUrl =
+      isUnpaidTransfer && qrBankCode && qrAccountNumber
+        ? buildVietQrImageUrl({
+            bankCode: qrBankCode,
+            accountNumber: qrAccountNumber,
+            accountName: qrAccountName,
+            amount: remainingTransferAmount,
+            transferContent: qrTransferNote,
+          })
+        : '';
+
+    const itemsSubtotal =
+      confirmedOrder.subtotal > 0
+        ? confirmedOrder.subtotal
+        : confirmedOrder.items.reduce((sum, it) => sum + it.price * it.quantity, 0);
+    const totalDiscount =
+      (confirmedOrder.discount || 0) +
+      (confirmedOrder.memberDiscount || 0) +
+      (confirmedOrder.comboDiscount || 0) +
+      (confirmedOrder.wholesaleDiscount || 0) +
+      (confirmedOrder.pointsDiscount || 0);
+    const giftFeeAmount = confirmedOrder.giftWrap ? confirmedOrder.giftFee || GIFT_WRAP_FEE : 0;
+    const returnDays = shopInfo.returnDays || 7;
+    const primaryTrackAction = user
+      ? () => onOrderComplete(confirmedOrder)
+      : onOpenLookup || (() => onOrderComplete(confirmedOrder));
+
     return (
-      <div className="mx-auto max-w-2xl px-4 py-12 pb-24 sm:px-6">
-        <div className="rounded-xl border border-[#E4E4E0] bg-white p-8 text-center">
-          <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" aria-hidden="true" />
-          <h1 className="mt-4 font-display text-2xl font-bold text-[#141413]">
-            Đặt hàng thành công
-          </h1>
-          <p className="mt-2 text-sm text-[#5C5C58]">
-            Mã đơn <strong className="font-mono text-[#141413]">{confirmedOrder.orderCode}</strong> đã được ghi nhận và đồng bộ tới bộ phận xử lý.
-          </p>
+      <div className="mx-auto max-w-2xl px-4 py-6 pb-28 sm:px-6 sm:py-10">
+        <div className="space-y-4">
+          {/* Hero Bento Card */}
+          <div className="relative overflow-hidden rounded-3xl border border-[#E4E4E0] bg-white p-6 text-center shadow-sm sm:p-8">
+            <div
+              className="pointer-events-none absolute -top-16 left-1/2 h-40 w-72 -translate-x-1/2 rounded-full bg-emerald-400/15 blur-3xl"
+              aria-hidden="true"
+            />
+            <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 ring-8 ring-emerald-500/10">
+              <CheckCircle2 className="h-9 w-9 text-emerald-600" aria-hidden="true" />
+            </div>
 
-          <dl className="mt-6 space-y-2 border-y border-[#E4E4E0] py-4 text-left text-sm">
-            <div className="flex justify-between">
-              <dt className="text-[#5C5C58]">Người nhận</dt>
-              <dd className="font-medium text-[#141413]">{confirmedOrder.customerName} · {confirmedOrder.customerPhone}</dd>
-            </div>
-            <div className="flex justify-between">
-              <dt className="text-[#5C5C58]">Địa chỉ</dt>
-              <dd className="max-w-[60%] text-right text-[#141413]">{confirmedOrder.shippingAddress}</dd>
-            </div>
-            {(confirmedOrder.shippingCarrier || confirmedOrder.waybillCode) && (
-              <div className="flex justify-between">
-                <dt className="text-[#5C5C58]">Vận chuyển</dt>
-                <dd className="text-right font-medium text-[#141413]">
-                  {formatCarrierLabel(confirmedOrder.shippingCarrier)}
-                  {confirmedOrder.waybillCode && (
-                    <span className="ml-1.5 font-mono text-xs text-[#1D4ED8]">{confirmedOrder.waybillCode}</span>
-                  )}
-                </dd>
-              </div>
-            )}
-            <div className="flex justify-between">
-              <dt className="text-[#5C5C58]">Thanh toán</dt>
-              <dd className="font-medium text-[#141413]">
-                {confirmedOrder.paymentMethod === 'cod'
-                  ? 'Thanh toán khi nhận hàng (COD)'
-                  : `Đã thanh toán (${formatPaymentMethodLabel(confirmedOrder.paymentMethod)})`}
-              </dd>
-            </div>
-            {confirmedOrder.giftWrap && (
-              <div className="flex justify-between gap-3">
-                <dt className="text-[#5C5C58]">Hộp quà &amp; Thiệp</dt>
-                <dd className="max-w-[60%] text-right font-medium text-[#141413]">
-                  Có (+{formatVND(confirmedOrder.giftFee || GIFT_WRAP_FEE)})
-                  {confirmedOrder.giftMessage ? ` · "${confirmedOrder.giftMessage}"` : ''}
-                </dd>
-              </div>
-            )}
-            {confirmedOrder.attribution && confirmedOrder.attribution.utmSource !== 'direct' && (
-              <div className="flex justify-between">
-                <dt className="text-[#5C5C58]">Nguồn chiến dịch</dt>
-                <dd className="text-xs text-[#5C5C58]">{formatAttributionLabel(confirmedOrder.attribution)}</dd>
-              </div>
-            )}
-            <div className="flex justify-between pt-2 text-base font-bold text-[#141413]">
-              <dt>Tổng cộng</dt>
-              <dd className="font-mono tabular-nums">{formatVND(confirmedOrder.total)}</dd>
-            </div>
-          </dl>
+            <h1 className="mt-4 font-display text-2xl font-extrabold tracking-tight text-[#141413] sm:text-[28px]">
+              Đặt hàng thành công!
+            </h1>
+            <p className="mx-auto mt-1.5 max-w-md text-sm text-[#5C5C58]">
+              Cảm ơn <strong className="text-[#141413]">{confirmedOrder.customerName}</strong> đã đặt hàng tại{' '}
+              <strong className="text-[#141413]">{shopInfo.brandName || 'SỢI STORE'}</strong>. Đơn của bạn đã được đồng bộ tới kho xử lý.
+            </p>
 
-          {user ? (
-            <button
-              type="button"
-              onClick={() => onOrderComplete(confirmedOrder)}
-              className="mt-6 h-12 w-full rounded-lg bg-[#141413] text-sm font-semibold text-white hover:bg-[#1D4ED8]"
-            >
-              Xem đơn hàng của tôi
-            </button>
-          ) : (
-            <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
-              <button
-                type="button"
-                onClick={onBack}
-                className="h-12 flex-1 rounded-lg border border-[#141413] text-sm font-semibold text-[#141413] hover:bg-[#F7F7F5]"
-              >
-                Tiếp tục mua sắm
-              </button>
-              {onOpenLookup && (
+            {/* Order & Waybill Code Badges + Copy Buttons */}
+            <div className="mt-5 flex flex-col items-stretch justify-center gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+              <div className="inline-flex items-center justify-between gap-2 rounded-2xl border border-[#E4E4E0] bg-[#F7F7F5] px-3.5 py-2 sm:justify-center">
+                <div className="flex items-center gap-2 whitespace-nowrap">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5C5C58]">Mã đơn</span>
+                  <strong className="font-mono text-sm font-bold text-[#141413]">{confirmedOrder.orderCode}</strong>
+                </div>
                 <button
                   type="button"
-                  onClick={onOpenLookup}
-                  className="h-12 flex-1 rounded-lg bg-[#1D4ED8] text-sm font-semibold text-white hover:bg-[#1E40AF]"
+                  onClick={() => copySuccessCode('orderCode', confirmedOrder.orderCode, 'mã đơn')}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-[#D4D4CE] bg-white px-2.5 py-1 text-xs font-semibold text-[#141413] transition hover:border-[#141413]"
                 >
-                  Theo dõi trạng thái đơn
+                  {copiedSuccessKey === 'orderCode' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                      Đã chép
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      Sao chép
+                    </>
+                  )}
                 </button>
+              </div>
+
+              {confirmedOrder.waybillCode && (
+                <div className="inline-flex items-center justify-between gap-2 rounded-2xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 sm:justify-center">
+                  <div className="flex items-center gap-2 whitespace-nowrap">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-700">Vận đơn</span>
+                    <strong className="font-mono text-xs font-bold text-[#1D4ED8]">{confirmedOrder.waybillCode}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copySuccessCode('waybillCode', confirmedOrder.waybillCode || '', 'mã vận đơn')}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-blue-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#1D4ED8] transition hover:bg-blue-50"
+                  >
+                    {copiedSuccessKey === 'waybillCode' ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        Đã chép
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Sao chép
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
             </div>
-          )}
+
+            {/* 3-Step Order Progress Tracker */}
+            <div className="mt-6 rounded-2xl border border-[#ECECE7] bg-[#FAFAF8] p-4">
+              <div className="grid grid-cols-3 gap-2 text-left sm:gap-4">
+                <div className="flex flex-col items-center text-center">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-600 text-xs font-bold text-white shadow-xs">
+                    1
+                  </span>
+                  <p className="mt-2 text-xs font-bold text-[#141413]">Đã tiếp nhận</p>
+                  <p className="mt-0.5 text-[11px] text-emerald-700">Đang xác nhận</p>
+                </div>
+                <div className="flex flex-col items-center text-center">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[#D4D4CE] bg-white text-xs font-bold text-[#5C5C58]">
+                    2
+                  </span>
+                  <p className="mt-2 text-xs font-semibold text-[#5C5C58]">Đóng gói &amp; giao hãng</p>
+                  <p className="mt-0.5 text-[11px] text-[#8A8A84]">Trong 24h làm việc</p>
+                </div>
+                <div className="flex flex-col items-center text-center">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[#D4D4CE] bg-white text-xs font-bold text-[#5C5C58]">
+                    3
+                  </span>
+                  <p className="mt-2 text-xs font-semibold text-[#5C5C58]">Giao tận tay</p>
+                  <p className="mt-0.5 text-[11px] text-[#8A8A84]">Dự kiến 2–4 ngày</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Ordered Items Summary Card */}
+          <div className="rounded-3xl border border-[#E4E4E0] bg-white p-5 shadow-xs sm:p-6">
+            <div className="flex items-center justify-between border-b border-[#ECECE7] pb-3">
+              <h2 className="flex items-center gap-2 font-display text-sm font-bold text-[#141413]">
+                <Package className="h-4 w-4 text-[#5C5C58]" aria-hidden="true" />
+                Sản phẩm đã đặt ({confirmedOrder.items.reduce((s, it) => s + it.quantity, 0)} món)
+              </h2>
+              <span className="font-mono text-xs font-semibold text-[#5C5C58]">
+                {formatVND(confirmedOrder.total)}
+              </span>
+            </div>
+
+            <ul className="divide-y divide-[#F0F0EC]">
+              {confirmedOrder.items.map((item, idx) => (
+                <li key={`${item.productId}-${item.size}-${item.color}-${idx}`} className="flex items-center gap-3.5 py-3">
+                  <div className="h-14 w-12 shrink-0 overflow-hidden rounded-xl border border-[#ECECE7] bg-[#F7F7F5]">
+                    <ProductImage
+                      src={item.imageUrl}
+                      alt={item.name}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[#141413]">{item.name}</p>
+                    <p className="mt-0.5 text-xs text-[#5C5C58]">
+                      {item.color} · Size {item.size} · SL: <strong className="text-[#141413]">{item.quantity}</strong>
+                    </p>
+                  </div>
+                  <p className="shrink-0 font-mono text-sm font-semibold tabular-nums text-[#141413]">
+                    {formatVND(item.price * item.quantity)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+
+            {/* Price Breakdown */}
+            <dl className="mt-3 space-y-1.5 border-t border-[#ECECE7] pt-3 text-sm">
+              <div className="flex justify-between text-[#5C5C58]">
+                <dt>Tạm tính</dt>
+                <dd className="font-mono tabular-nums text-[#141413]">{formatVND(itemsSubtotal)}</dd>
+              </div>
+              {totalDiscount > 0 && (
+                <div className="flex justify-between text-emerald-700">
+                  <dt>Giảm giá{confirmedOrder.voucherCode ? ` (${confirmedOrder.voucherCode})` : ''}</dt>
+                  <dd className="font-mono font-semibold tabular-nums">-{formatVND(totalDiscount)}</dd>
+                </div>
+              )}
+              <div className="flex justify-between text-[#5C5C58]">
+                <dt>Phí vận chuyển</dt>
+                <dd className="font-mono tabular-nums text-[#141413]">
+                  {confirmedOrder.shippingFee > 0 ? formatVND(confirmedOrder.shippingFee) : 'Miễn phí'}
+                </dd>
+              </div>
+              {giftFeeAmount > 0 && (
+                <div className="flex justify-between text-[#5C5C58]">
+                  <dt>
+                    Hộp quà &amp; thiệp
+                    {confirmedOrder.giftMessage ? ` · "${confirmedOrder.giftMessage}"` : ''}
+                  </dt>
+                  <dd className="font-mono tabular-nums text-[#141413]">+{formatVND(giftFeeAmount)}</dd>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-[#ECECE7] pt-2.5 text-base font-extrabold text-[#141413]">
+                <dt>Tổng cộng</dt>
+                <dd className="font-mono tabular-nums">{formatVND(confirmedOrder.total)}</dd>
+              </div>
+            </dl>
+          </div>
+
+          {/* Shipping & Payment Info Card */}
+          <div className="rounded-3xl border border-[#E4E4E0] bg-white p-5 shadow-xs sm:p-6">
+            <h2 className="flex items-center gap-2 font-display text-sm font-bold text-[#141413]">
+              <Truck className="h-4 w-4 text-[#5C5C58]" aria-hidden="true" />
+              Thông tin giao nhận &amp; thanh toán
+            </h2>
+            <dl className="mt-3 space-y-2.5 text-sm">
+              <div className="flex justify-between gap-4">
+                <dt className="shrink-0 text-[#5C5C58]">Người nhận</dt>
+                <dd className="text-right font-medium text-[#141413]">
+                  {confirmedOrder.customerName} · {confirmedOrder.customerPhone}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="shrink-0 text-[#5C5C58]">Địa chỉ</dt>
+                <dd className="max-w-[68%] text-right text-[#141413]">{confirmedOrder.shippingAddress}</dd>
+              </div>
+              {(confirmedOrder.shippingCarrier || confirmedOrder.waybillCode) && (
+                <div className="flex justify-between gap-4">
+                  <dt className="shrink-0 text-[#5C5C58]">Đơn vị vận chuyển</dt>
+                  <dd className="text-right font-medium text-[#141413]">
+                    {formatCarrierLabel(confirmedOrder.shippingCarrier)}
+                  </dd>
+                </div>
+              )}
+              <div className="flex justify-between gap-4">
+                <dt className="shrink-0 text-[#5C5C58]">Thanh toán</dt>
+                <dd className="text-right font-medium text-[#141413]">
+                  {confirmedOrder.paymentMethod === 'cod'
+                    ? 'Thanh toán khi nhận hàng (COD)'
+                    : confirmedOrder.paymentStatus === 'paid'
+                      ? `Đã thanh toán (${formatPaymentMethodLabel(confirmedOrder.paymentMethod)})`
+                      : `Chờ chuyển khoản (${formatPaymentMethodLabel(confirmedOrder.paymentMethod)})`}
+                </dd>
+              </div>
+              {confirmedOrder.attribution && confirmedOrder.attribution.utmSource !== 'direct' && (
+                <div className="flex justify-between gap-4">
+                  <dt className="shrink-0 text-[#5C5C58]">Nguồn chiến dịch</dt>
+                  <dd className="text-right text-xs text-[#5C5C58]">{formatAttributionLabel(confirmedOrder.attribution)}</dd>
+                </div>
+              )}
+            </dl>
+
+            {/* Payment / COD Notice */}
+            {isUnpaidTransfer ? (
+              <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-left">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-amber-900">
+                      {confirmedOrder.paymentMethod === 'cod'
+                        ? `Cần chuyển khoản cọc trước ${formatVND(remainingTransferAmount)}`
+                        : `Số tiền cần chuyển khoản: ${formatVND(remainingTransferAmount)}`}
+                    </p>
+                    <p className="mt-0.5 text-xs text-amber-800">
+                      Nội dung chuyển khoản: <strong className="font-mono">{qrTransferNote}</strong>
+                    </p>
+                  </div>
+                  {successQrUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSuccessQr((prev) => !prev)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#141413] px-3.5 text-xs font-semibold text-white transition hover:bg-[#1D4ED8]"
+                    >
+                      <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                      {showSuccessQr ? 'Ẩn mã QR' : 'Xem lại mã QR'}
+                    </button>
+                  )}
+                </div>
+                {showSuccessQr && successQrUrl && (
+                  <div className="mt-3 flex flex-col items-center rounded-2xl border border-amber-200 bg-white p-4 text-center sm:flex-row sm:text-left sm:gap-4">
+                    <img
+                      src={successQrUrl}
+                      alt={`Mã VietQR thanh toán đơn ${confirmedOrder.orderCode}`}
+                      className="h-44 w-44 rounded-xl border border-slate-200 object-contain"
+                    />
+                    <div className="mt-3 space-y-1 text-xs text-slate-700 sm:mt-0">
+                      <p className="font-bold text-slate-900">{qrBankName}</p>
+                      <p>
+                        STK: <strong className="font-mono text-slate-900">{qrAccountNumber}</strong>
+                      </p>
+                      <p>
+                        Chủ TK: <strong className="text-slate-900">{qrAccountName}</strong>
+                      </p>
+                      <p>
+                        Số tiền: <strong className="font-mono text-[#1D4ED8]">{formatVND(remainingTransferAmount)}</strong>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => copySuccessCode('stk', qrAccountNumber, 'số tài khoản')}
+                        className="mt-2 inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+                      >
+                        <Copy className="h-3 w-3" aria-hidden="true" />
+                        {copiedSuccessKey === 'stk' ? 'Đã chép STK' : 'Sao chép STK'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 p-3.5 text-xs text-emerald-900">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                <p>
+                  <strong>An tâm nhận hàng:</strong> Bạn được kiểm tra sản phẩm (đồng kiểm) trước khi thanh toán và được hỗ trợ đổi size/mẫu trong{' '}
+                  <strong>{returnDays} ngày</strong> tại {shopInfo.brandName || 'SỢI STORE'}.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Primary & Secondary Action Buttons (iPhone-safe, never squished) */}
+          <div className="flex flex-col gap-3 pt-1 sm:flex-row-reverse">
+            <button
+              type="button"
+              onClick={primaryTrackAction}
+              className="flex h-12 w-full items-center justify-center rounded-2xl bg-[#141413] px-5 text-sm font-bold text-white shadow-sm transition hover:bg-[#1D4ED8] sm:flex-1"
+            >
+              Theo dõi trạng thái đơn
+            </button>
+            <button
+              type="button"
+              onClick={onBack}
+              className="flex h-12 w-full items-center justify-center rounded-2xl border border-[#141413] bg-white px-5 text-sm font-bold text-[#141413] transition hover:bg-[#F7F7F5] sm:flex-1"
+            >
+              Tiếp tục mua sắm
+            </button>
+          </div>
         </div>
       </div>
     );

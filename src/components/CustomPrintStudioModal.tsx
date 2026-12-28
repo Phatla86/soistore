@@ -771,14 +771,18 @@ export function CustomPrintStudioModal({
                         key={c.name}
                         type="button"
                         onClick={() => setColor(c.name)}
-                        className={`inline-flex h-9 items-center gap-2 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                        className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors ${
                           active
-                            ? 'border-[#141413] bg-[#141413] text-white'
-                            : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
+                            ? '!border-[#141413] !bg-[#141413] !text-white shadow-xs dark:!border-white dark:!bg-white dark:!text-[#141413]'
+                            : '!border-[#D4D4D0] !bg-white !text-[#141413] hover:!border-[#141413] dark:!border-zinc-700 dark:!bg-zinc-800 dark:!text-zinc-100'
                         }`}
                       >
                         <span
-                          className="h-3.5 w-3.5 rounded-full border border-black/20"
+                          className={`h-3.5 w-3.5 shrink-0 rounded-full border ${
+                            active
+                              ? 'border-white/80 ring-1 ring-white/30 dark:border-black/40 dark:ring-black/15'
+                              : 'border-black/25 dark:border-white/30'
+                          }`}
                           style={{ backgroundColor: c.hex }}
                         />
                         <span>{c.name}</span>

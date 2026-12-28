@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
+import nodemailer from 'nodemailer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -48,6 +49,15 @@ import {
   generateWaybillCode,
   normalizeCarrier,
 } from './src/utils/shipping';
+import {
+  buildBrandedOrderEmailHtml,
+  computeNextSimulatedCarrierCheckpoint,
+  formatSafeFromHeader,
+  resolveActiveEmailProvider,
+  resolveResendFromEmail,
+  type BrandedEmailItem,
+  type EmailProviderId,
+} from './src/utils/growthAutomation';
 import {
   sanitizeAttributionField,
 } from './src/utils/attribution';
@@ -713,6 +723,273 @@ function toZaloPhone(rawPhone: string): string {
   return norm;
 }
 
+function getServerEmailConfig() {
+  return resolveActiveEmailProvider({
+    gmailUser: process.env.GMAIL_USER,
+    gmailAppPassword: process.env.GMAIL_APP_PASSWORD,
+    resendApiKey: process.env.RESEND_API_KEY,
+    notifyFromEmail: process.env.NOTIFY_FROM_EMAIL,
+  });
+}
+
+async function sendEmailViaGmailSmtp(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  brandName?: string;
+}): Promise<{
+  ok: boolean;
+  provider: 'gmail';
+  providerLabel: 'Gmail SMTP';
+  fromEmail: string;
+  messageId?: string;
+  error?: string;
+}> {
+  const user = (process.env.GMAIL_USER || '').trim();
+  const rawPass = (process.env.GMAIL_APP_PASSWORD || '').trim();
+  const pass = rawPass.replace(/\s+/g, '');
+  const safeTo = params.to.replace(/[\r\n]/g, '').trim();
+  const safeSubject = params.subject.replace(/[\r\n]+/g, ' ').trim();
+  const fromHeader = formatSafeFromHeader(params.brandName || 'SỢI STORE', user);
+
+  if (!user || !pass) {
+    return {
+      ok: false,
+      provider: 'gmail',
+      providerLabel: 'Gmail SMTP',
+      fromEmail: user,
+      error: 'Chưa cấu hình đầy đủ GMAIL_USER và GMAIL_APP_PASSWORD trên máy chủ.',
+    };
+  }
+
+  try {
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: {
+        user,
+        pass,
+      },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    });
+    const info = await transporter.sendMail({
+      from: fromHeader,
+      to: safeTo,
+      subject: safeSubject,
+      text: params.text,
+      html: params.html,
+    });
+    return {
+      ok: true,
+      provider: 'gmail',
+      providerLabel: 'Gmail SMTP',
+      fromEmail: user,
+      messageId: typeof info.messageId === 'string' ? info.messageId : '',
+    };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Lỗi kết nối Gmail SMTP';
+    let safeMsg = rawMsg;
+    if (rawPass) safeMsg = safeMsg.split(rawPass).join('[REDACTED]');
+    if (pass) safeMsg = safeMsg.split(pass).join('[REDACTED]');
+    console.warn(`[Gmail SMTP] Gửi email tới ${safeTo} thất bại (from=${user}): ${safeMsg}`);
+    return {
+      ok: false,
+      provider: 'gmail',
+      providerLabel: 'Gmail SMTP',
+      fromEmail: user,
+      error: `Gmail SMTP báo lỗi: ${safeMsg}`,
+    };
+  }
+}
+
+async function sendEmailViaResend(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  brandName?: string;
+  fromEmail: string;
+  fromFallbackReason: string;
+}): Promise<{
+  ok: boolean;
+  provider: 'resend';
+  providerLabel: string;
+  fromEmail: string;
+  fromFallbackReason: string;
+  messageId?: string;
+  error?: string;
+}> {
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const safeTo = params.to.replace(/[\r\n]/g, '').trim();
+  const safeSubject = params.subject.replace(/[\r\n]+/g, ' ').trim();
+  const fromHeader = formatSafeFromHeader(params.brandName || 'SỢI STORE', params.fromEmail);
+
+  if (!resendKey) {
+    return {
+      ok: false,
+      provider: 'resend',
+      providerLabel: 'Resend',
+      fromEmail: params.fromEmail,
+      fromFallbackReason: params.fromFallbackReason,
+      error: 'Chưa cấu hình RESEND_API_KEY trên máy chủ.',
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resendKey}`,
+      },
+      body: JSON.stringify({
+        from: fromHeader,
+        to: [safeTo],
+        subject: safeSubject,
+        text: params.text,
+        html: params.html,
+      }),
+      signal: controller.signal,
+    });
+    const resendBody = (await resp.json().catch(() => ({}))) as {
+      id?: string;
+      message?: string;
+      name?: string;
+      error?: string;
+    };
+    if (!resp.ok) {
+      const detail = resendBody.message || resendBody.error || resendBody.name || `HTTP ${resp.status}`;
+      const errText = `Resend (${resp.status}): ${detail}`;
+      console.warn(`[Resend] Gửi email tới ${safeTo} thất bại (from=${params.fromEmail}): ${errText}`);
+      return {
+        ok: false,
+        provider: 'resend',
+        providerLabel: 'Resend',
+        fromEmail: params.fromEmail,
+        fromFallbackReason: params.fromFallbackReason,
+        error: errText,
+      };
+    }
+    return {
+      ok: true,
+      provider: 'resend',
+      providerLabel: 'Resend',
+      fromEmail: params.fromEmail,
+      fromFallbackReason: params.fromFallbackReason,
+      messageId: resendBody.id || '',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Timeout/Network error';
+    const errText = `Lỗi kết nối Resend: ${msg}`;
+    console.warn(`[Resend] Exception khi gửi tới ${safeTo}: ${errText}`);
+    return {
+      ok: false,
+      provider: 'resend',
+      providerLabel: 'Resend',
+      fromEmail: params.fromEmail,
+      fromFallbackReason: params.fromFallbackReason,
+      error: errText,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function sendTransactionalEmail(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  brandName?: string;
+}): Promise<{
+  ok: boolean;
+  provider: EmailProviderId;
+  providerLabel: string;
+  fromEmail: string;
+  fromFallbackReason: string;
+  messageId?: string;
+  error?: string;
+}> {
+  const cfg = getServerEmailConfig();
+  const safeTo = params.to.replace(/[\r\n]/g, '').trim();
+  const safeSubject = params.subject.replace(/[\r\n]+/g, ' ').trim();
+
+  if (cfg.emailProvider === 'gmail') {
+    const gmailRes = await sendEmailViaGmailSmtp({
+      to: safeTo,
+      subject: safeSubject,
+      text: params.text,
+      html: params.html,
+      brandName: params.brandName,
+    });
+    if (gmailRes.ok) {
+      return {
+        ...gmailRes,
+        fromFallbackReason: '',
+      };
+    }
+
+    // Automatic failover to Resend if configured alongside Gmail SMTP
+    if (cfg.resendConfigured) {
+      const resolvedResend = resolveResendFromEmail(process.env.NOTIFY_FROM_EMAIL);
+      const resendRes = await sendEmailViaResend({
+        to: safeTo,
+        subject: safeSubject,
+        text: params.text,
+        html: params.html,
+        brandName: params.brandName,
+        fromEmail: resolvedResend.email,
+        fromFallbackReason: resolvedResend.reason || '',
+      });
+      if (resendRes.ok) {
+        return {
+          ...resendRes,
+          providerLabel: 'Resend (dự phòng sau Gmail SMTP)',
+          fromFallbackReason: gmailRes.error || resendRes.fromFallbackReason,
+        };
+      }
+      return {
+        ok: false,
+        provider: 'gmail',
+        providerLabel: 'Gmail SMTP & Resend',
+        fromEmail: gmailRes.fromEmail,
+        fromFallbackReason: resolvedResend.reason || '',
+        error: `${gmailRes.error || 'Gmail SMTP thất bại'} | Dự phòng Resend thất bại: ${resendRes.error || 'Lỗi không xác định'}`,
+      };
+    }
+
+    return {
+      ...gmailRes,
+      fromFallbackReason: '',
+    };
+  }
+
+  if (cfg.emailProvider === 'resend') {
+    return sendEmailViaResend({
+      to: safeTo,
+      subject: safeSubject,
+      text: params.text,
+      html: params.html,
+      brandName: params.brandName,
+      fromEmail: cfg.fromEmail,
+      fromFallbackReason: cfg.fromFallbackReason,
+    });
+  }
+
+  return {
+    ok: false,
+    provider: 'none',
+    providerLabel: 'Chưa cấu hình',
+    fromEmail: '',
+    fromFallbackReason: '',
+    error: 'Chưa cấu hình Gmail SMTP (GMAIL_USER & GMAIL_APP_PASSWORD) hoặc RESEND_API_KEY trên máy chủ.',
+  };
+}
+
 async function dispatchCustomerNotification(params: {
   shopInfo: ShopInfo;
   event: CustomerNotificationEvent;
@@ -723,8 +1000,13 @@ async function dispatchCustomerNotification(params: {
   orderCode?: string;
   waybillCode?: string;
   productName?: string;
+  shippingAddress?: string;
+  paymentMethodLabel?: string;
+  total?: number;
+  items?: BrandedEmailItem[];
   subject: string;
   message: string;
+  html?: string;
 }): Promise<CustomerNotificationLog> {
   const phone = normalizePhoneForLookup(params.recipientPhone || '');
   const email = (params.recipientEmail || '').trim();
@@ -737,6 +1019,9 @@ async function dispatchCustomerNotification(params: {
         : 'email');
 
   let sentLive = false;
+  let emailErrorMessage = '';
+  const emailConfig = getServerEmailConfig();
+  let usedFromEmail = emailConfig.fromEmail;
 
   // 1. Live Zalo ZNS (if token & phone exist and channel enables it)
   const znsToken = (process.env.ZALO_ZNS_ACCESS_TOKEN || '').trim();
@@ -783,39 +1068,42 @@ async function dispatchCustomerNotification(params: {
     }
   }
 
-  // 2. Live Transactional Email via Resend API (if key & valid email)
-  const resendKey = (process.env.RESEND_API_KEY || '').trim();
-  const fromEmail = (process.env.NOTIFY_FROM_EMAIL || params.shopInfo.email || 'no-reply@soistudio.vn').trim();
+  // 2. Live Transactional Email via Gmail SMTP (priority) or Resend (fallback)
   if (
-    resendKey &&
+    emailConfig.emailConfigured &&
     email &&
     email !== 'guest@soistudio.vn' &&
+    email !== 'guest@soistore.vn' &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
     (preferredChannel === 'email' || preferredChannel === 'both') &&
     params.shopInfo.notifyViaEmail
   ) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const resp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${resendKey}`,
-        },
-        body: JSON.stringify({
-          from: `${params.shopInfo.brandName} <${fromEmail}>`,
-          to: [email],
-          subject: params.subject,
-          text: `${params.message}\n\n${params.shopInfo.brandName} · Hotline: ${params.shopInfo.hotline}`,
-        }),
-        signal: controller.signal,
+    const htmlBody =
+      params.html ||
+      buildBrandedOrderEmailHtml({
+        shopInfo: params.shopInfo,
+        subject: params.subject,
+        recipientName: params.recipientName,
+        orderCode: params.orderCode,
+        waybillCode: params.waybillCode,
+        shippingAddress: params.shippingAddress,
+        paymentMethodLabel: params.paymentMethodLabel,
+        total: params.total,
+        items: params.items,
+        message: params.message,
       });
-      if (resp.ok) sentLive = true;
-    } catch {
-      // non-blocking
-    } finally {
-      clearTimeout(timer);
+    const emailResult = await sendTransactionalEmail({
+      to: email,
+      subject: params.subject,
+      text: `${params.message}\n\n${params.shopInfo.brandName || 'SỢI STORE'} · Hotline: ${params.shopInfo.hotline}`,
+      html: htmlBody,
+      brandName: params.shopInfo.brandName || 'SỢI STORE',
+    });
+    if (emailResult.fromEmail) usedFromEmail = emailResult.fromEmail;
+    if (emailResult.ok) {
+      sentLive = true;
+    } else if (emailResult.error) {
+      emailErrorMessage = emailResult.error;
     }
   }
 
@@ -863,7 +1151,9 @@ async function dispatchCustomerNotification(params: {
     subject: params.subject.slice(0, 140),
     message: params.message.slice(0, 500),
     deliveryMode: sentLive ? 'live' : 'recorded',
-    status: sentLive ? 'sent' : 'recorded',
+    status: sentLive ? 'sent' : emailErrorMessage ? 'failed' : 'recorded',
+    ...(usedFromEmail ? { fromEmail: usedFromEmail } : {}),
+    ...(emailErrorMessage ? { errorMessage: emailErrorMessage.slice(0, 260) } : {}),
     createdAt: new Date().toISOString(),
   };
 
@@ -1556,8 +1846,10 @@ async function startServer() {
     const customWebhookConfigured = Boolean((process.env.SHOP_ALERT_WEBHOOK_URL || '').trim());
     const ghnConfigured = Boolean((process.env.GHN_API_TOKEN || '').trim());
     const ghtkConfigured = Boolean((process.env.GHTK_API_TOKEN || '').trim());
+    const vtpConfigured = Boolean((process.env.VTP_API_TOKEN || '').trim());
     const zaloZnsConfigured = Boolean((process.env.ZALO_ZNS_ACCESS_TOKEN || '').trim());
-    const emailNotifyConfigured = Boolean((process.env.RESEND_API_KEY || '').trim());
+    const emailCfg = getServerEmailConfig();
+    const emailNotifyConfigured = emailCfg.emailConfigured;
     const customerWebhookConfigured = Boolean((process.env.CUSTOMER_NOTIFY_WEBHOOK_URL || '').trim());
     const origin = resolvePublicOrigin(
       process.env.APP_URL,
@@ -1576,10 +1868,16 @@ async function startServer() {
       customWebhookConfigured,
       ghnConfigured,
       ghtkConfigured,
+      vtpConfigured,
       zaloZnsConfigured,
       emailConfigured: emailNotifyConfigured,
       emailNotifyConfigured,
+      emailProvider: emailCfg.emailProvider,
+      gmailConfigured: emailCfg.gmailConfigured,
+      resendConfigured: emailCfg.resendConfigured,
       customerWebhookConfigured,
+      resolvedFromEmail: emailCfg.fromEmail,
+      fromEmailFallbackReason: emailCfg.fromFallbackReason,
     });
   });
 
@@ -1619,10 +1917,143 @@ async function startServer() {
       customerEmail?: unknown;
       shippingAddress?: unknown;
       codAmount?: unknown;
+      subtotal?: unknown;
     };
+    const shopInfo = await getAuthoritativeShopInfo();
     const orderCode = typeof body.orderCode === 'string' ? body.orderCode.trim().slice(0, 32) : generateOrderCode();
-    const carrier = normalizeCarrier(body.carrier);
-    const waybillCode = generateWaybillCode(carrier, orderCode);
+    const carrier = normalizeCarrier(body.carrier || shopInfo.defaultCarrier);
+    const provinceText = typeof body.province === 'string' && body.province.trim() ? body.province.trim().slice(0, 80) : 'HCM';
+    const recipientName = typeof body.customerName === 'string' && body.customerName.trim() ? body.customerName.trim().slice(0, 80) : 'Khách hàng';
+    const recipientPhone = typeof body.customerPhone === 'string' && body.customerPhone.trim() ? body.customerPhone.trim().slice(0, 20) : '';
+    const shippingAddress = typeof body.shippingAddress === 'string' ? body.shippingAddress.trim().slice(0, 240) : '';
+    const codAmount = Math.max(0, Math.round(Number(body.codAmount || 0)));
+    const subtotal = Math.max(0, Math.round(Number(body.subtotal || codAmount || 0)));
+
+    const tariffQuote = calculateCarrierShippingQuote({
+      subtotal,
+      carrier,
+      province: provinceText,
+      baseShippingFee: shopInfo.shippingFee,
+      freeShipThreshold: shopInfo.freeShipThreshold,
+    });
+
+    let waybillCode = generateWaybillCode(carrier, orderCode);
+    let actualShippingFee = tariffQuote.shippingFee;
+    let mode: 'live' | 'simulated' = 'simulated';
+    let simulatedWarning = `Chế độ mô phỏng (${carrier.toUpperCase()} chưa cấu hình API token — đã tạo mã vận đơn mẫu).`;
+
+    // Attempt live carrier API when server-side token is configured
+    const ghnToken = (process.env.GHN_API_TOKEN || '').trim();
+    const ghnShopId = (process.env.GHN_SHOP_ID || '').trim();
+    const ghtkToken = (process.env.GHTK_API_TOKEN || '').trim();
+    const vtpToken = (process.env.VTP_API_TOKEN || '').trim();
+
+    if (carrier === 'ghn' && ghnToken && ghnShopId) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const ghnResp = await fetch('https://online-gateway.ghn.vn/shiip/public-api/v2/shipping-order/create', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Token: ghnToken,
+            ShopId: ghnShopId,
+          },
+          body: JSON.stringify({
+            payment_type_id: codAmount > 0 ? 2 : 1,
+            note: `Đơn ${orderCode} - ${shopInfo.brandName}`,
+            required_note: 'CHOXEMHANGKHONGTHU',
+            client_order_code: orderCode,
+            to_name: recipientName,
+            to_phone: normalizePhoneForLookup(recipientPhone) || recipientPhone,
+            to_address: shippingAddress || provinceText,
+            cod_amount: codAmount,
+            weight: 450,
+            length: 30,
+            width: 24,
+            height: 6,
+            service_type_id: 2,
+          }),
+          signal: controller.signal,
+        });
+        const ghnJson = (await ghnResp.json().catch(() => ({}))) as {
+          code?: number;
+          data?: { order_code?: string; total_fee?: number };
+        };
+        if (ghnResp.ok && ghnJson.data?.order_code) {
+          waybillCode = String(ghnJson.data.order_code).trim();
+          if (typeof ghnJson.data.total_fee === 'number' && ghnJson.data.total_fee >= 0) {
+            actualShippingFee = Math.round(ghnJson.data.total_fee);
+          }
+          mode = 'live';
+          simulatedWarning = '';
+        } else {
+          simulatedWarning = 'Chế độ mô phỏng (GHN API chưa đủ thông tin quận/phường chuẩn, đã tạo mã mẫu).';
+        }
+      } catch {
+        simulatedWarning = 'Chế độ mô phỏng (không kết nối được GHN API, đã tạo mã mẫu).';
+      } finally {
+        clearTimeout(timer);
+      }
+    } else if (carrier === 'ghtk' && ghtkToken) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const ghtkResp = await fetch('https://services.giaohangtietkiem.vn/services/shipment/order', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Token: ghtkToken,
+          },
+          body: JSON.stringify({
+            products: [{ name: `Đơn áo thun ${orderCode}`, weight: 0.45, quantity: 1 }],
+            order: {
+              id: orderCode,
+              pick_name: shopInfo.brandName || 'SỢI STORE',
+              pick_address: shopInfo.address || 'TP. Hồ Chí Minh',
+              pick_province: 'TP. Hồ Chí Minh',
+              pick_district: 'Quận 1',
+              pick_tel: normalizePhoneForLookup(shopInfo.hotline || '') || '0901234567',
+              tel: normalizePhoneForLookup(recipientPhone) || recipientPhone,
+              name: recipientName,
+              address: shippingAddress || provinceText,
+              province: provinceText,
+              district: 'Quận 1',
+              hamlet: 'Khác',
+              is_freeship: codAmount > 0 ? '0' : '1',
+              pick_money: codAmount,
+              value: Math.max(100000, subtotal),
+            },
+          }),
+          signal: controller.signal,
+        });
+        const ghtkJson = (await ghtkResp.json().catch(() => ({}))) as {
+          success?: boolean;
+          order?: { label?: string; fee?: number };
+        };
+        if (ghtkResp.ok && ghtkJson.success && ghtkJson.order?.label) {
+          waybillCode = String(ghtkJson.order.label).trim();
+          if (typeof ghtkJson.order.fee === 'number' && ghtkJson.order.fee >= 0) {
+            actualShippingFee = Math.round(ghtkJson.order.fee);
+          }
+          mode = 'live';
+          simulatedWarning = '';
+        } else {
+          simulatedWarning = 'Chế độ mô phỏng (GHTK API cần đủ địa chỉ xã/phường, đã tạo mã mẫu).';
+        }
+      } catch {
+        simulatedWarning = 'Chế độ mô phỏng (không kết nối được GHTK API, đã tạo mã mẫu).';
+      } finally {
+        clearTimeout(timer);
+      }
+    } else if (carrier === 'vtp' && vtpToken) {
+      simulatedWarning = 'Chế độ mô phỏng (Viettel Post đã nhận token, sử dụng mã vận đơn chuẩn hóa theo bảng cước).';
+    }
+
+    const trackingNote =
+      mode === 'live'
+        ? `[${carrier.toUpperCase()} ${waybillCode}] Đã đẩy vận đơn thực tế — Chờ shipper lấy hàng`
+        : `[${carrier.toUpperCase()} ${waybillCode}] Đã đẩy vận đơn (Chế độ mô phỏng) — Chờ lấy hàng`;
 
     let guestEmail = '';
     let guestPhone = '';
@@ -1632,39 +2063,35 @@ async function startServer() {
       if (idx !== -1) {
         guestOrdersStore[idx].order.shippingCarrier = carrier;
         guestOrdersStore[idx].order.waybillCode = waybillCode;
-        guestOrdersStore[idx].order.status = guestOrdersStore[idx].order.status === 'pending' ? 'confirmed' : guestOrdersStore[idx].order.status;
-        guestOrdersStore[idx].order.trackingNote = `Đã lên vận đơn ${carrier.toUpperCase()}: ${waybillCode}`;
+        guestOrdersStore[idx].order.shippingFee = actualShippingFee;
+        guestOrdersStore[idx].order.status = 'shipping';
+        guestOrdersStore[idx].order.trackingNote = trackingNote;
         guestOrdersStore[idx].order.updatedAt = new Date().toISOString();
         guestEmail = guestOrdersStore[idx].order.customerEmail || '';
         guestPhone = guestOrdersStore[idx].order.customerPhone || '';
         guestName = guestOrdersStore[idx].order.customerName || '';
         writeGuestOrders(guestOrdersStore);
-        broadcast({ type: 'order:status_changed', payload: { orderCode, status: guestOrdersStore[idx].order.status }, timestamp: Date.now() });
+        broadcast({ type: 'order:status_changed', payload: { orderCode, status: 'shipping' }, timestamp: Date.now() });
       }
     }
 
-    const shopInfo = await getAuthoritativeShopInfo();
     if (shopInfo.enableAutoCustomerNotify) {
-      const recipientPhone = typeof body.customerPhone === 'string' && body.customerPhone.trim()
-        ? body.customerPhone.trim().slice(0, 20)
-        : guestPhone;
-      const recipientEmail = typeof body.customerEmail === 'string' && body.customerEmail.trim()
+      const notifyPhone = recipientPhone || guestPhone;
+      const notifyEmail = typeof body.customerEmail === 'string' && body.customerEmail.trim()
         ? body.customerEmail.trim().slice(0, 160)
         : guestEmail;
-      const recipientName = typeof body.customerName === 'string' && body.customerName.trim()
-        ? body.customerName.trim().slice(0, 80)
-        : guestName || 'Quý khách';
-      if (recipientPhone || (recipientEmail && recipientEmail !== 'guest@soistudio.vn')) {
+      const notifyName = recipientName || guestName || 'Quý khách';
+      if (notifyPhone || (notifyEmail && notifyEmail !== 'guest@soistudio.vn' && notifyEmail !== 'guest@soistore.vn')) {
         void dispatchCustomerNotification({
           shopInfo,
           event: 'shipping_waybill',
-          recipientPhone,
-          recipientEmail,
-          recipientName,
+          recipientPhone: notifyPhone,
+          recipientEmail: notifyEmail,
+          recipientName: notifyName,
           orderCode,
           waybillCode,
           subject: `[${shopInfo.brandName}] Đơn ${orderCode} đã lên vận đơn ${waybillCode}`,
-          message: `Đơn ${orderCode} của ${recipientName} đã bàn giao ${carrier.toUpperCase()} với mã vận đơn ${waybillCode}.`,
+          message: `Đơn ${orderCode} của ${notifyName} đã bàn giao ${carrier.toUpperCase()} với mã vận đơn ${waybillCode}.`,
         });
       }
     }
@@ -1673,7 +2100,116 @@ async function startServer() {
       ok: true,
       carrier,
       waybillCode,
-      mode: carrier === 'ghn' && process.env.GHN_API_TOKEN ? 'live_ready' : 'integrated_tariff',
+      shippingFee: actualShippingFee,
+      status: 'shipping',
+      trackingNote,
+      mode,
+      simulatedWarning,
+    });
+  });
+
+  app.post('/api/shipping/sync-status', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Không có quyền đồng bộ vận đơn.' });
+      return;
+    }
+    const body = req.body as {
+      orderId?: unknown;
+      orderCode?: unknown;
+      carrier?: unknown;
+      waybillCode?: unknown;
+      currentTrackingNote?: unknown;
+    };
+    const carrier = normalizeCarrier(body.carrier);
+    const waybillCode = typeof body.waybillCode === 'string' ? body.waybillCode.trim().slice(0, 48) : '';
+    const orderCode = typeof body.orderCode === 'string' ? body.orderCode.trim().slice(0, 32) : '';
+    const currentTrackingNote = typeof body.currentTrackingNote === 'string' ? body.currentTrackingNote.slice(0, 240) : '';
+    if (!waybillCode) {
+      res.status(400).json({ error: 'Đơn hàng chưa có mã vận đơn để đồng bộ.' });
+      return;
+    }
+
+    let mode: 'live' | 'simulated' = 'simulated';
+    let carrierStatusCode = '';
+    let trackingNote = '';
+    let nextStatus: 'shipping' | 'delivered' = 'shipping';
+
+    const ghnToken = (process.env.GHN_API_TOKEN || '').trim();
+    const ghtkToken = (process.env.GHTK_API_TOKEN || '').trim();
+    const isSimulatedCode = /^(GHN|GHTK|VTP|STD)-/i.test(waybillCode);
+
+    if (carrier === 'ghn' && ghnToken && !isSimulatedCode) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const resp = await fetch('https://online-gateway.ghn.vn/shiip/public-api/v2/shipping-order/detail', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Token: ghnToken },
+          body: JSON.stringify({ order_code: waybillCode }),
+          signal: controller.signal,
+        });
+        const json = (await resp.json().catch(() => ({}))) as { data?: { status?: string } };
+        if (resp.ok && json.data?.status) {
+          mode = 'live';
+          carrierStatusCode = String(json.data.status);
+          nextStatus = carrierStatusCode === 'delivered' ? 'delivered' : 'shipping';
+          trackingNote = `[GHN ${waybillCode}] Trạng thái thực tế: ${carrierStatusCode}`;
+        }
+      } catch {
+        // fallback to simulated progression below
+      } finally {
+        clearTimeout(timer);
+      }
+    } else if (carrier === 'ghtk' && ghtkToken && !isSimulatedCode) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const resp = await fetch(`https://services.giaohangtietkiem.vn/services/shipment/v2/${encodeURIComponent(waybillCode)}`, {
+          method: 'GET',
+          headers: { Token: ghtkToken },
+          signal: controller.signal,
+        });
+        const json = (await resp.json().catch(() => ({}))) as { order?: { status?: number; status_text?: string } };
+        if (resp.ok && json.order?.status_text) {
+          mode = 'live';
+          carrierStatusCode = String(json.order.status ?? '');
+          nextStatus = json.order.status === 5 || json.order.status === 6 ? 'delivered' : 'shipping';
+          trackingNote = `[GHTK ${waybillCode}] ${json.order.status_text}`;
+        }
+      } catch {
+        // fallback to simulated progression below
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    if (!trackingNote) {
+      const cp = computeNextSimulatedCarrierCheckpoint(carrier, waybillCode, currentTrackingNote);
+      carrierStatusCode = cp.carrierStatusCode;
+      trackingNote = cp.label;
+      nextStatus = cp.orderStatus;
+    }
+
+    if (typeof body.orderId === 'string') {
+      const idx = guestOrdersStore.findIndex((g) => g.order.id === body.orderId);
+      if (idx !== -1) {
+        guestOrdersStore[idx].order.trackingNote = trackingNote;
+        if (guestOrdersStore[idx].order.status !== 'cancelled') {
+          guestOrdersStore[idx].order.status = nextStatus;
+        }
+        guestOrdersStore[idx].order.updatedAt = new Date().toISOString();
+        writeGuestOrders(guestOrdersStore);
+        broadcast({ type: 'order:status_changed', payload: { orderCode, status: nextStatus }, timestamp: Date.now() });
+      }
+    }
+
+    res.json({
+      ok: true,
+      mode,
+      carrierStatusCode,
+      trackingNote,
+      nextStatus,
     });
   });
 
@@ -1737,6 +2273,99 @@ async function startServer() {
       [`Gửi bởi: ${adminCheck.email}`, `Thời gian: ${new Date().toLocaleString('vi-VN')}`],
     );
     res.json({ ok: true, ...result });
+  });
+
+  app.post('/api/notifications/test-email', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Chỉ quản trị viên mới được phép gửi email thử.' });
+      return;
+    }
+    const body = req.body as { toEmail?: unknown };
+    const shopInfo = await getAuthoritativeShopInfo();
+    const toEmail = (
+      typeof body.toEmail === 'string' && body.toEmail.trim()
+        ? body.toEmail.trim()
+        : adminCheck.email && adminCheck.email.includes('@')
+          ? adminCheck.email
+          : shopInfo.email || ''
+    ).slice(0, 160);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      res.status(400).json({ error: 'Vui lòng nhập địa chỉ email người nhận hợp lệ.' });
+      return;
+    }
+
+    const emailCfg = getServerEmailConfig();
+    if (!emailCfg.emailConfigured) {
+      res.status(400).json({
+        ok: false,
+        sent: false,
+        provider: 'none',
+        providerLabel: 'Chưa cấu hình',
+        fromEmail: '',
+        fromFallbackReason: '',
+        toEmail,
+        error: 'Chưa cấu hình Gmail SMTP (GMAIL_USER & GMAIL_APP_PASSWORD) hoặc RESEND_API_KEY trên máy chủ.',
+      });
+      return;
+    }
+
+    const brandLabel = (shopInfo.brandName || 'SỢI STORE').replace(/[\r\n<>"]/g, '');
+    const subject = `[${brandLabel}] Kiểm tra gửi Email tự động (${emailCfg.providerLabel}) thành công`;
+    const message = `Email thử nghiệm gửi lúc ${new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} bởi ${adminCheck.email || 'Admin'}.\nKênh gửi: ${emailCfg.providerLabel}\nĐịa chỉ gửi (From): ${emailCfg.fromEmail}.`;
+    const html = buildBrandedOrderEmailHtml({
+      shopInfo,
+      subject,
+      recipientName: adminCheck.email || 'Quản trị viên',
+      orderCode: emailCfg.emailProvider === 'gmail' ? 'TEST-GMAIL' : 'TEST-RESEND',
+      paymentMethodLabel: `Kiểm tra hệ thống Email (${emailCfg.providerLabel})`,
+      total: 299000,
+      items: [
+        {
+          name: 'Áo Thun Heavyweight 280GSM (Mẫu thử)',
+          color: 'Đen Obsidian',
+          size: 'L',
+          quantity: 1,
+          price: 299000,
+        },
+      ],
+      message,
+    });
+
+    const result = await sendTransactionalEmail({
+      to: toEmail,
+      subject,
+      text: message,
+      html,
+      brandName: brandLabel,
+    });
+
+    if (!result.ok) {
+      res.status(502).json({
+        ok: false,
+        sent: false,
+        provider: result.provider,
+        providerLabel: result.providerLabel,
+        fromEmail: result.fromEmail,
+        fromFallbackReason: result.fromFallbackReason,
+        toEmail,
+        error: result.error || `Không thể gửi email qua ${result.providerLabel}.`,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      sent: true,
+      provider: result.provider,
+      providerLabel: result.providerLabel,
+      fromEmail: result.fromEmail,
+      fromFallbackReason: result.fromFallbackReason,
+      toEmail,
+      messageId: result.messageId || '',
+      resendId: result.provider === 'resend' ? result.messageId || '' : '',
+    });
   });
 
   app.post('/api/notifications/daily-digest', async (req, res) => {
@@ -2607,8 +3236,18 @@ async function startServer() {
         recipientName: order.customerName,
         orderCode: order.orderCode,
         waybillCode: order.waybillCode,
-        subject: `[${shopInfo.brandName}] Xác nhận đơn hàng ${order.orderCode}`,
-        message: `Cảm ơn ${order.customerName} đã đặt đơn ${order.orderCode} (${order.total.toLocaleString('vi-VN')}đ).${order.waybillCode ? ` Mã vận đơn ${carrier.toUpperCase()}: ${order.waybillCode}.` : ''}`,
+        shippingAddress: order.shippingAddress,
+        paymentMethodLabel: paymentMethod === 'cod' ? 'Thanh toán khi nhận hàng (COD)' : paymentMethod.toUpperCase(),
+        total: order.total,
+        items: order.items.map((it) => ({
+          name: it.name,
+          color: it.color,
+          size: it.size,
+          quantity: it.quantity,
+          price: it.price,
+        })),
+        subject: `[${shopInfo.brandName || 'SỢI STORE'}] Xác nhận đơn hàng ${order.orderCode}`,
+        message: `Cảm ơn ${order.customerName} đã đặt đơn ${order.orderCode} (${order.total.toLocaleString('vi-VN')}đ).${order.waybillCode ? ` Mã vận đơn ${carrier.toUpperCase()}: ${order.waybillCode}.` : ' Shop đang chuẩn bị gói hàng và sẽ gửi mã vận đơn sớm nhất.'}`,
       });
     }
 
@@ -3207,11 +3846,14 @@ async function startServer() {
       res.status(403).json({ error: adminCheck.error || 'Không có quyền truy cập.' });
       return;
     }
+    const emailCfg = getServerEmailConfig();
     res.json({
       items: customerNotificationsStore,
       config: {
         zaloZnsConfigured: Boolean((process.env.ZALO_ZNS_ACCESS_TOKEN || '').trim()),
-        emailConfigured: Boolean((process.env.RESEND_API_KEY || '').trim()),
+        emailConfigured: emailCfg.emailConfigured,
+        emailProvider: emailCfg.emailProvider,
+        resolvedFromEmail: emailCfg.fromEmail,
         webhookConfigured: Boolean((process.env.CUSTOMER_NOTIFY_WEBHOOK_URL || '').trim()),
       },
     });
@@ -3227,6 +3869,9 @@ async function startServer() {
       orderCode?: unknown;
       waybillCode?: unknown;
       productName?: unknown;
+      shippingAddress?: unknown;
+      paymentMethodLabel?: unknown;
+      items?: unknown;
       total?: unknown;
     };
     const event: CustomerNotificationEvent =
@@ -3253,19 +3898,33 @@ async function startServer() {
     const recipientName = typeof body.recipientName === 'string' ? body.recipientName.slice(0, 80) : 'Quý khách';
     const recipientPhone = typeof body.recipientPhone === 'string' ? body.recipientPhone.slice(0, 20) : '';
     const recipientEmail = typeof body.recipientEmail === 'string' ? body.recipientEmail.slice(0, 160) : '';
+    const shippingAddress = typeof body.shippingAddress === 'string' ? body.shippingAddress.slice(0, 280) : '';
+    const paymentMethodLabel = typeof body.paymentMethodLabel === 'string' ? body.paymentMethodLabel.slice(0, 80) : '';
     const total = Number(body.total || 0);
+    const parsedItems: BrandedEmailItem[] = Array.isArray(body.items)
+      ? body.items.slice(0, 20).map((raw) => {
+          const it = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+          return {
+            name: typeof it.name === 'string' ? it.name.slice(0, 120) : 'Sản phẩm',
+            color: typeof it.color === 'string' ? it.color.slice(0, 40) : '',
+            size: typeof it.size === 'string' ? it.size.slice(0, 10) : '',
+            quantity: Math.max(1, Math.round(Number(it.quantity) || 1)),
+            price: Math.max(0, Math.round(Number(it.price) || 0)),
+          };
+        })
+      : [];
 
-    let subject = `[${shopInfo.brandName}] Cập nhật đơn hàng ${orderCode}`;
+    let subject = `[${shopInfo.brandName || 'SỢI STORE'}] Cập nhật đơn hàng ${orderCode}`;
     let message = `Đơn hàng ${orderCode} của ${recipientName} đã được cập nhật.`;
     if (event === 'order_confirmed') {
-      subject = `[${shopInfo.brandName}] Xác nhận đơn hàng ${orderCode}`;
+      subject = `[${shopInfo.brandName || 'SỢI STORE'}] Xác nhận đơn hàng ${orderCode}`;
       message = `Cảm ơn ${recipientName} đã đặt đơn ${orderCode}${total > 0 ? ` (${Math.round(total).toLocaleString('vi-VN')}đ)` : ''}. Shop đang chuẩn bị gói hàng và sẽ gửi mã vận đơn sớm nhất.`;
     } else if (event === 'shipping_waybill') {
-      subject = `[${shopInfo.brandName}] Đơn ${orderCode} đang giao · Vận đơn ${waybillCode}`;
+      subject = `[${shopInfo.brandName || 'SỢI STORE'}] Đơn ${orderCode} đang giao · Vận đơn ${waybillCode}`;
       message = `Đơn ${orderCode} của ${recipientName} đã bàn giao vận chuyển${waybillCode ? ` với mã vận đơn ${waybillCode}` : ''}. Vui lòng chú ý điện thoại khi shipper liên hệ.`;
     } else if (event === 'order_delivered') {
-      subject = `[${shopInfo.brandName}] Giao hàng thành công đơn ${orderCode}`;
-      message = `Đơn ${orderCode} đã giao thành công tới ${recipientName}. Cảm ơn bạn đã tin chọn ${shopInfo.brandName} — hỗ trợ đổi size ${shopInfo.returnDays} ngày!`;
+      subject = `[${shopInfo.brandName || 'SỢI STORE'}] Giao hàng thành công đơn ${orderCode}`;
+      message = `Đơn ${orderCode} đã giao thành công tới ${recipientName}. Cảm ơn bạn đã tin chọn ${shopInfo.brandName || 'SỢI STORE'} — hỗ trợ đổi size ${shopInfo.returnDays} ngày!`;
     }
 
     const log = await dispatchCustomerNotification({
@@ -3281,6 +3940,10 @@ async function startServer() {
       orderCode,
       waybillCode,
       productName: typeof body.productName === 'string' ? body.productName.slice(0, 120) : undefined,
+      shippingAddress: shippingAddress || undefined,
+      paymentMethodLabel: paymentMethodLabel || undefined,
+      total: total > 0 ? total : undefined,
+      items: parsedItems.length > 0 ? parsedItems : undefined,
       subject,
       message,
     });
@@ -3817,6 +4480,25 @@ async function startServer() {
     dataDir: path.resolve(process.cwd(), 'data'),
     broadcast: (event) => broadcast(event as RealtimeEvent),
     verifyAdminRequest,
+    getShopInfo: getAuthoritativeShopInfo,
+    notifyShopAlert: async (kind, title, lines) => {
+      const shopInfo = await getAuthoritativeShopInfo();
+      await dispatchShopAlert(shopInfo, kind, title, lines);
+    },
+    dispatchAbandonedEmail: async (payload) => {
+      const shopInfo = await getAuthoritativeShopInfo();
+      const entry = await dispatchCustomerNotification({
+        shopInfo: { ...shopInfo, notifyViaEmail: true },
+        event: 'abandoned_cart',
+        channel: 'email',
+        recipientPhone: payload.recipientPhone,
+        recipientEmail: payload.recipientEmail,
+        recipientName: payload.recipientName,
+        subject: payload.subject,
+        message: payload.message,
+      });
+      return { deliveryMode: entry.deliveryMode };
+    },
     getGuestOrders: () =>
       guestOrdersStore.map((g) => ({
         orderCode: g.order.orderCode,

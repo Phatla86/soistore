@@ -51,7 +51,15 @@ import {
   type GroupOrderStatus,
 } from './src/utils/operationsPro';
 import type { GenZThemeId } from './src/utils/genzThemes';
-import type { LoyaltyTier, SizeOption, Voucher } from './src/types';
+import type { LoyaltyTier, ShopInfo, SizeOption, Voucher } from './src/types';
+import {
+  buildAbandonedCartEmailContent,
+  buildPosTelegramLines,
+  type AbandonedCartItemSummary,
+  type AbandonedCartRecord,
+  type AbandonedCartStatus,
+  type LiveOrderHold,
+} from './src/utils/growthAutomation';
 
 function createDemoAffiliate(): AffiliateStat {
   const now = Date.now();
@@ -188,6 +196,8 @@ function defaultExtensions(): StoreExtensionsPayload {
         updatedAt: '2026-12-20T00:00:00.000Z',
       },
     ],
+    liveHolds: [],
+    abandonedCarts: [],
   };
 }
 
@@ -566,8 +576,31 @@ export function registerStoreExtensions(params: {
     error?: string;
   }>;
   getGuestOrders?: () => AffiliateOrderSnapshot[];
+  getShopInfo?: () => Promise<ShopInfo>;
+  notifyShopAlert?: (
+    kind: 'new_order' | 'payment_paid' | 'return_request' | 'daily_digest' | 'cod_risk' | 'low_stock' | 'test',
+    title: string,
+    lines: string[],
+  ) => Promise<void>;
+  dispatchAbandonedEmail?: (payload: {
+    recipientPhone: string;
+    recipientEmail: string;
+    recipientName: string;
+    subject: string;
+    message: string;
+  }) => Promise<{ deliveryMode: 'live' | 'recorded' }>;
 }) {
-  const { app, ai, dataDir, broadcast, verifyAdminRequest, getGuestOrders } = params;
+  const {
+    app,
+    ai,
+    dataDir,
+    broadcast,
+    verifyAdminRequest,
+    getGuestOrders,
+    getShopInfo,
+    notifyShopAlert,
+    dispatchAbandonedEmail,
+  } = params;
   fs.mkdirSync(dataDir, { recursive: true });
   const storeFile = path.resolve(dataDir, 'store-extensions.json');
   const affiliateAuthFile = path.resolve(dataDir, 'affiliate-credentials.json');
@@ -863,6 +896,8 @@ export function registerStoreExtensions(params: {
         adminChecklist: Array.isArray(parsed.adminChecklist) ? parsed.adminChecklist : base.adminChecklist,
         groupOrders: Array.isArray(parsed.groupOrders) ? parsed.groupOrders : [],
         kolMediaKit: Array.isArray(parsed.kolMediaKit) ? parsed.kolMediaKit : base.kolMediaKit,
+        liveHolds: Array.isArray(parsed.liveHolds) ? parsed.liveHolds : [],
+        abandonedCarts: Array.isArray(parsed.abandonedCarts) ? parsed.abandonedCarts : [],
       };
     } catch {
       return defaultExtensions();
@@ -1283,6 +1318,15 @@ export function registerStoreExtensions(params: {
     const store = loadStore();
     store.posReceipts = [receipt, ...store.posReceipts].slice(0, 300);
     saveStore(store, 'posReceipts');
+    if (notifyShopAlert) {
+      void notifyShopAlert(
+        'new_order',
+        `🧾 Đơn bán tại quầy POS: ${receipt.receiptCode}`,
+        buildPosTelegramLines(receipt),
+      ).catch((err) => {
+        console.warn('[POS Telegram] Lỗi gửi thông báo đơn POS:', err instanceof Error ? err.message : err);
+      });
+    }
     res.status(201).json({ receipt });
   });
 
@@ -3287,5 +3331,357 @@ export function registerStoreExtensions(params: {
     room.updatedAt = new Date().toISOString();
     saveStore(store, 'groupOrders');
     res.json({ room });
+  });
+
+  // =========================================================================
+  // LIVESTREAM QUICK ORDER HOLDS (15-MINUTE INVENTORY HOLD)
+  // =========================================================================
+  function ensureLiveHolds(store: StoreExtensionsPayload): LiveOrderHold[] {
+    if (!Array.isArray(store.liveHolds)) store.liveHolds = [];
+    const nowMs = Date.now();
+    let changed = false;
+    for (const h of store.liveHolds) {
+      if (h.status === 'holding' && Date.parse(h.expiresAt) <= nowMs) {
+        h.status = 'expired';
+        changed = true;
+      }
+    }
+    if (changed) saveStore(store, 'liveHolds');
+    return store.liveHolds;
+  }
+
+  app.get('/api/features/live-holds', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
+    const store = loadStore();
+    const holds = ensureLiveHolds(store);
+    res.json({ holds });
+  });
+
+  app.post('/api/features/live-holds', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
+    const b = req.body as Record<string, unknown>;
+    const productId = clampStr(b.productId, 80);
+    const sku = clampStr(b.sku, 40).toUpperCase();
+    const productName = clampStr(b.productName, 160);
+    const color = clampStr(b.color, 60) || 'Mặc định';
+    const rawSize = clampStr(b.size, 8).toUpperCase();
+    const size = (['S', 'M', 'L', 'XL', 'XXL'].includes(rawSize) ? rawSize : 'M') as SizeOption;
+    const quantity = Math.max(1, Math.min(20, Math.round(Number(b.quantity) || 1)));
+    const unitPrice = Math.max(0, Math.round(Number(b.unitPrice) || 0));
+    const customerPhone = normalizePhoneForLookup(clampStr(b.customerPhone, 24));
+    const customerName = clampStr(b.customerName, 80) || 'Khách Live';
+    const createdBy = clampStr(b.createdBy, 80) || 'Admin';
+
+    if (!productId || !sku || !productName || !/^0\d{8,10}$/.test(customerPhone)) {
+      res.status(400).json({ error: 'Thiếu SKU, sản phẩm hoặc SĐT khách hàng hợp lệ.' });
+      return;
+    }
+
+    const store = loadStore();
+    const holds = ensureLiveHolds(store);
+    const now = Date.now();
+    const holdCode = `LIVE-${String(now).slice(-4)}${crypto.randomBytes(1).toString('hex').toUpperCase()}`;
+    const hold: LiveOrderHold = {
+      id: `lh-${now}-${crypto.randomBytes(2).toString('hex')}`,
+      holdCode,
+      productId,
+      sku,
+      productName,
+      color,
+      size,
+      quantity,
+      unitPrice,
+      totalAmount: unitPrice * quantity,
+      customerPhone,
+      customerName,
+      status: 'holding',
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + 15 * 60 * 1000).toISOString(),
+      inventoryRestored: false,
+      createdBy,
+    };
+
+    holds.unshift(hold);
+    if (holds.length > 200) holds.length = 200;
+    saveStore(store, 'liveHolds');
+    res.status(201).json({ hold, holds });
+  });
+
+  app.patch('/api/features/live-holds/:id', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
+    const id = clampStr(req.params.id, 64);
+    const b = req.body as Record<string, unknown>;
+    const action = clampStr(b.action, 24);
+    const store = loadStore();
+    const holds = ensureLiveHolds(store);
+    const hold = holds.find((h) => h.id === id);
+    if (!hold) {
+      res.status(404).json({ error: 'Không tìm thấy đơn giữ kho Live.' });
+      return;
+    }
+
+    let needsRestock = false;
+
+    if (action === 'confirm') {
+      if (hold.status === 'cancelled') {
+        res.status(400).json({ error: 'Đơn này đã hủy trước đó.' });
+        return;
+      }
+      if (hold.status !== 'confirmed') {
+        const nowIso = new Date().toISOString();
+        const receiptCode = `POS-LIVE-${hold.holdCode.replace(/^LIVE-/, '')}`;
+        hold.status = 'confirmed';
+        hold.confirmedAt = nowIso;
+        hold.receiptCode = receiptCode;
+        const receipt: PosReceiptRecord = {
+          id: `pos-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          receiptCode,
+          customerPhone: hold.customerPhone,
+          items: [
+            {
+              productId: hold.productId,
+              name: hold.productName,
+              sku: hold.sku,
+              color: hold.color,
+              size: hold.size,
+              quantity: hold.quantity,
+              unitPrice: hold.unitPrice,
+            },
+          ],
+          subtotal: hold.totalAmount,
+          discount: 0,
+          total: hold.totalAmount,
+          paymentMethod: 'vietqr',
+          note: `Chốt đơn Livestream #${hold.holdCode}${hold.customerName ? ` — ${hold.customerName}` : ''}`,
+          cashierName: hold.createdBy || 'Live Host',
+          createdAt: nowIso,
+        };
+        store.posReceipts.unshift(receipt);
+        if (store.posReceipts.length > 300) store.posReceipts.length = 300;
+        saveStore(store, 'liveHolds');
+        if (notifyShopAlert) {
+          void notifyShopAlert(
+            'new_order',
+            `🧾 Đơn bán tại quầy POS (Livestream): ${receipt.receiptCode}`,
+            buildPosTelegramLines(receipt),
+          ).catch((err) => {
+            console.warn('[Live POS Telegram] Lỗi gửi thông báo đơn Live:', err instanceof Error ? err.message : err);
+          });
+        }
+      }
+    } else if (action === 'cancel' || action === 'expire') {
+      if (hold.status === 'confirmed') {
+        res.status(400).json({ error: 'Đơn đã xác nhận CK không thể hủy giữ chỗ.' });
+        return;
+      }
+      needsRestock = !hold.inventoryRestored;
+      hold.status = action === 'expire' ? 'expired' : 'cancelled';
+      hold.cancelledAt = new Date().toISOString();
+      hold.inventoryRestored = true;
+      saveStore(store, 'liveHolds');
+    } else if (action === 'mark_restored') {
+      needsRestock = !hold.inventoryRestored;
+      hold.inventoryRestored = true;
+      saveStore(store, 'liveHolds');
+    } else {
+      res.status(400).json({ error: 'Hành động không hợp lệ.' });
+      return;
+    }
+
+    res.json({ hold, holds, needsRestock });
+  });
+
+  // =========================================================================
+  // ABANDONED CART RECOVERY
+  // =========================================================================
+  function ensureAbandonedCarts(store: StoreExtensionsPayload): AbandonedCartRecord[] {
+    if (!Array.isArray(store.abandonedCarts)) store.abandonedCarts = [];
+    return store.abandonedCarts;
+  }
+
+  app.post('/api/features/abandoned-carts', (req: Request, res: Response) => {
+    const b = req.body as Record<string, unknown>;
+    const sessionKey = clampStr(b.sessionKey, 64) || `sess-${Date.now()}`;
+    const customerName = clampStr(b.customerName, 80) || 'Khách ghé thăm';
+    const customerPhone = normalizePhoneForLookup(clampStr(b.customerPhone, 24));
+    const customerEmail = clampStr(b.customerEmail, 160).toLowerCase();
+    const hasValidPhone = /^0\d{8,10}$/.test(customerPhone);
+    const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) && customerEmail !== 'guest@soistudio.vn';
+
+    if (!hasValidPhone && !hasValidEmail) {
+      res.status(400).json({ error: 'Cần có SĐT hoặc Email hợp lệ.' });
+      return;
+    }
+
+    const rawItems = Array.isArray(b.items) ? b.items.slice(0, 20) : [];
+    const items: AbandonedCartItemSummary[] = rawItems
+      .map((raw) => {
+        const it = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const rawSize = clampStr(it.size, 8).toUpperCase();
+        const size = (['S', 'M', 'L', 'XL', 'XXL'].includes(rawSize) ? rawSize : 'L') as SizeOption;
+        return {
+          productId: clampStr(it.productId, 80),
+          name: clampStr(it.name, 140),
+          sku: clampStr(it.sku, 40) || undefined,
+          color: clampStr(it.color, 50) || 'Mặc định',
+          size,
+          quantity: Math.max(1, Math.min(50, Math.round(Number(it.quantity) || 1))),
+          price: Math.max(0, Math.round(Number(it.price) || 0)),
+        };
+      })
+      .filter((it) => it.productId && it.name);
+
+    if (items.length === 0) {
+      res.status(400).json({ error: 'Giỏ hàng trống.' });
+      return;
+    }
+
+    const subtotal = Math.max(0, Math.round(Number(b.subtotal) || items.reduce((s, i) => s + i.price * i.quantity, 0)));
+    const total = Math.max(0, Math.round(Number(b.total) || subtotal));
+    const nowIso = new Date().toISOString();
+
+    const store = loadStore();
+    const list = ensureAbandonedCarts(store);
+    const existing = list.find(
+      (c) =>
+        c.status !== 'recovered' &&
+        (c.sessionKey === sessionKey ||
+          (hasValidPhone && c.customerPhone === customerPhone) ||
+          (hasValidEmail && c.customerEmail === customerEmail)),
+    );
+
+    if (existing) {
+      existing.customerName = customerName || existing.customerName;
+      if (hasValidPhone) existing.customerPhone = customerPhone;
+      if (hasValidEmail) existing.customerEmail = customerEmail;
+      existing.items = items;
+      existing.subtotal = subtotal;
+      existing.total = total;
+      existing.updatedAt = nowIso;
+      if (existing.status === 'dismissed') existing.status = 'abandoned';
+      saveStore(store, 'abandonedCarts');
+      res.json({ ok: true, id: existing.id });
+      return;
+    }
+
+    const created: AbandonedCartRecord = {
+      id: `abc-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      sessionKey,
+      customerName,
+      customerPhone: hasValidPhone ? customerPhone : '',
+      customerEmail: hasValidEmail ? customerEmail : '',
+      items,
+      subtotal,
+      total,
+      status: 'abandoned',
+      reminderCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    list.unshift(created);
+    if (list.length > 200) list.length = 200;
+    saveStore(store, 'abandonedCarts');
+    res.status(201).json({ ok: true, id: created.id });
+  });
+
+  app.post('/api/features/abandoned-carts/convert', (req: Request, res: Response) => {
+    const b = req.body as Record<string, unknown>;
+    const sessionKey = clampStr(b.sessionKey, 64);
+    const phone = normalizePhoneForLookup(clampStr(b.customerPhone, 24));
+    const email = clampStr(b.customerEmail, 160).toLowerCase();
+    const orderCode = clampStr(b.orderCode, 32);
+
+    const store = loadStore();
+    const list = ensureAbandonedCarts(store);
+    let updated = 0;
+    for (const c of list) {
+      if (c.status === 'recovered') continue;
+      const matches =
+        (sessionKey && c.sessionKey === sessionKey) ||
+        (phone.length >= 9 && c.customerPhone === phone) ||
+        (email && email.includes('@') && c.customerEmail === email);
+      if (matches) {
+        c.status = 'recovered';
+        if (orderCode) c.recoveredOrderCode = orderCode;
+        c.updatedAt = new Date().toISOString();
+        updated += 1;
+      }
+    }
+    if (updated > 0) saveStore(store, 'abandonedCarts');
+    res.json({ ok: true, updated });
+  });
+
+  app.get('/api/features/abandoned-carts', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
+    const store = loadStore();
+    res.json({ carts: ensureAbandonedCarts(store) });
+  });
+
+  app.post('/api/features/abandoned-carts/:id/send-email', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
+    const id = clampStr(req.params.id, 64);
+    const b = req.body as Record<string, unknown>;
+    const voucherCode = clampStr(b.voucherCode, 32).toUpperCase();
+    const store = loadStore();
+    const list = ensureAbandonedCarts(store);
+    const cart = list.find((c) => c.id === id);
+    if (!cart) {
+      res.status(404).json({ error: 'Không tìm thấy giỏ hàng bỏ quên.' });
+      return;
+    }
+    if (!cart.customerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cart.customerEmail)) {
+      res.status(400).json({ error: 'Khách này chưa để lại địa chỉ Email. Hãy dùng nút sao chép tin nhắn Zalo.' });
+      return;
+    }
+
+    const shopInfo = getShopInfo ? await getShopInfo() : ({ brandName: 'SỢI STORE', hotline: '' } as ShopInfo);
+    const origin = (process.env.APP_URL || '').trim().replace(/\/$/, '');
+    const emailPayload = buildAbandonedCartEmailContent(cart, shopInfo, voucherCode, origin || undefined);
+
+    let deliveryMode: 'live' | 'recorded' = 'recorded';
+    if (dispatchAbandonedEmail) {
+      const result = await dispatchAbandonedEmail({
+        recipientPhone: cart.customerPhone,
+        recipientEmail: cart.customerEmail,
+        recipientName: cart.customerName,
+        subject: emailPayload.subject,
+        message: emailPayload.text,
+      });
+      deliveryMode = result.deliveryMode;
+    }
+
+    cart.status = 'reminded';
+    cart.reminderCount = (cart.reminderCount || 0) + 1;
+    cart.lastVoucherCode = voucherCode || cart.lastVoucherCode;
+    cart.lastRemindedAt = new Date().toISOString();
+    saveStore(store, 'abandonedCarts');
+    res.json({ ok: true, cart, deliveryMode });
+  });
+
+  app.patch('/api/features/abandoned-carts/:id', async (req: Request, res: Response) => {
+    if (!(await requireAdmin(req, res))) return;
+    const id = clampStr(req.params.id, 64);
+    const b = req.body as Record<string, unknown>;
+    const nextStatus = clampStr(b.status, 20) as AbandonedCartStatus;
+    const voucherCode = clampStr(b.voucherCode, 32).toUpperCase();
+    if (!['abandoned', 'reminded', 'recovered', 'dismissed'].includes(nextStatus)) {
+      res.status(400).json({ error: 'Trạng thái không hợp lệ.' });
+      return;
+    }
+    const store = loadStore();
+    const list = ensureAbandonedCarts(store);
+    const cart = list.find((c) => c.id === id);
+    if (!cart) {
+      res.status(404).json({ error: 'Không tìm thấy giỏ hàng bỏ quên.' });
+      return;
+    }
+    cart.status = nextStatus;
+    if (nextStatus === 'reminded') {
+      cart.reminderCount = (cart.reminderCount || 0) + 1;
+      cart.lastRemindedAt = new Date().toISOString();
+      if (voucherCode) cart.lastVoucherCode = voucherCode;
+    }
+    saveStore(store, 'abandonedCarts');
+    res.json({ ok: true, cart });
   });
 }

@@ -757,14 +757,14 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[540px] text-left text-xs">
+                  <table className="w-full min-w-[580px] text-left text-xs">
                     <thead className="border-b border-slate-100 bg-slate-50 text-slate-500">
                       <tr>
                         <th className="px-3 py-2.5">Nhân viên</th>
                         <th className="px-3 py-2.5">Ngày / Ca</th>
                         <th className="px-3 py-2.5">Vào / Ra</th>
-                        <th className="px-3 py-2.5 text-right">Giờ / Trễ</th>
-                        <th className="px-3 py-2.5">Hình thức</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 text-right">Giờ / Trễ</th>
+                        <th className="whitespace-nowrap px-3 py-2.5">Hình thức</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -784,17 +784,17 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
                             <td className="px-3 py-2.5 font-mono text-slate-800">
                               {formatClock(a.checkInAt)} → {a.checkOutAt ? formatClock(a.checkOutAt) : 'Đang làm'}
                             </td>
-                            <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">
                               <span>{a.workedHours > 0 ? `${a.workedHours}h` : '—'}</span>
                               {a.overtimeHours > 0 && (
                                 <span className="ml-1 text-emerald-700">(+{a.overtimeHours} OT)</span>
                               )}
                               {a.lateMinutes > 0 && (
-                                <span className="block text-[10px] text-rose-600">Trễ {a.lateMinutes}p</span>
+                                <span className="block whitespace-nowrap text-[10px] text-rose-600">Trễ {a.lateMinutes}p</span>
                               )}
                             </td>
-                            <td className="px-3 py-2.5">
-                              <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
+                            <td className="whitespace-nowrap px-3 py-2.5">
+                              <span className="inline-flex whitespace-nowrap rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
                                 {a.method === 'gps' ? `GPS${a.distanceMeters != null ? ` ${a.distanceMeters}m` : ''}` : 'QR 30s'}
                               </span>
                             </td>

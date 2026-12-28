@@ -889,7 +889,7 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'paymentStatus', 'trackingNote', 'packingProofUrl', 'packingProofAt', 'packedBy',
-            'shippingCarrier', 'waybillCode', 'inventoryApplied', 'updatedAt'
+            'shippingCarrier', 'waybillCode', 'shippingFee', 'inventoryApplied', 'updatedAt'
           ])) ||
           (isOwner(existing().userId)
             && existing().status == 'pending'

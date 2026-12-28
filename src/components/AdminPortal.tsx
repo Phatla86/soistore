@@ -121,6 +121,7 @@ import type {
   ProductColor,
   ReturnRequestStatus,
   RoleTitle,
+  ShippingCarrier,
   SizeOption,
   UniformRequestStatus,
   Voucher,
@@ -190,6 +191,8 @@ const AdminHrWorkforceTab = lazy(() =>
   import('./AdminHrWorkforceTab').then((m) => ({ default: m.AdminHrWorkforceTab })),
 );
 import { AdminWorkspacePanel } from './AdminWorkspacePanel';
+import { ProductTagPrintModal } from './ProductTagPrintModal';
+import { AdminAbandonedCartsPanel } from './AdminAbandonedCartsPanel';
 import {
   AdminCommandPaletteModal,
   AdminMonthlyAccountingCard,
@@ -365,6 +368,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
     updateOrderStatus,
     deleteOrder,
     createOrderWaybill,
+    syncOrderWaybillStatus,
     updateReturnRequestStatus,
     updateUniformRequestStatus,
     notifyRestockAlerts,
@@ -428,6 +432,20 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
   const [invoiceQrDataUrl, setInvoiceQrDataUrl] = useState('');
   const [checkedPickItems, setCheckedPickItems] = useState<Record<number, boolean>>({});
   const [waybillCreatingId, setWaybillCreatingId] = useState<string | null>(null);
+  const [waybillSyncingId, setWaybillSyncingId] = useState<string | null>(null);
+  const [orderCarrierDrafts, setOrderCarrierDrafts] = useState<Record<string, ShippingCarrier>>({});
+  const [tagPrintTarget, setTagPrintTarget] = useState<{
+    product: Product;
+    color?: string;
+    size?: SizeOption;
+    quantity?: number;
+  } | null>(null);
+  const [lastRestockTagPrompt, setLastRestockTagPrompt] = useState<{
+    product: Product;
+    color?: string;
+    size?: SizeOption;
+    quantity: number;
+  } | null>(null);
   const [notifyingOrderId, setNotifyingOrderId] = useState<string | null>(null);
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
@@ -1317,9 +1335,9 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
   // ── Layer 1: Separate Passcode Gate (shown BEFORE Google Sign-In) ──
   if (gateConfigured && !gateUnlocked) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#141413] px-4 py-12 text-zinc-100">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#111113] px-4 py-12 text-zinc-100">
         <ToastStack />
-        <div className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[#1C1C1A] p-8 shadow-2xl">
+        <div className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[#1A1A1D] p-8 shadow-2xl">
           <div className="flex items-center justify-between gap-3">
             <BrandLogo brandName={shopInfo.brandName || 'SỢI STORE'} size="default" onDarkSurface />
             <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#D9FF00]/15 px-2.5 py-1 text-[11px] font-semibold text-[#D9FF00]">
@@ -1348,7 +1366,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                   autoComplete="off"
                   autoFocus
                   placeholder="Nhập mật khẩu cổng quản lý..."
-                  className="h-12 w-full rounded-xl border border-white/10 bg-[#141413] px-4 pr-11 text-sm text-white placeholder:text-zinc-500 focus:border-[#D9FF00]/70 focus:outline-none"
+                  className="h-12 w-full rounded-xl border border-white/10 bg-[#111113] px-4 pr-11 text-sm text-white placeholder:text-zinc-500 focus:border-[#D9FF00]/70 focus:outline-none"
                 />
                 <button
                   type="button"
@@ -1370,7 +1388,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
             <button
               type="submit"
               disabled={gateLoading}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#D9FF00] text-sm font-bold text-[#141413] transition-colors hover:bg-[#e4ff47] disabled:opacity-60"
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#D9FF00] text-sm font-bold text-[#111113] transition-colors hover:bg-[#e4ff47] disabled:opacity-60"
             >
               {gateLoading ? 'Đang kiểm tra...' : 'Mở khóa quản trị'}
             </button>
@@ -1391,10 +1409,10 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
   // ── Layer 2: Isolated Admin Google Login Screen ──
   if (!user) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#141413] px-4 py-12 text-zinc-100">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#111113] px-4 py-12 text-zinc-100">
         <ToastStack />
-        <div className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[#1C1C1A] p-8 shadow-2xl">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#D9FF00] text-[#141413]">
+        <div className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[#1A1A1D] p-8 shadow-2xl">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#D9FF00] text-[#111113]">
             <Lock className="h-5 w-5" aria-hidden="true" />
           </div>
           <h1 className="mt-5 font-display text-2xl font-bold tracking-tight text-white">
@@ -1443,31 +1461,31 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
   // ── Unauthorized user rejected cleanly ──
   if (!isAdmin) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0F172A] px-4 py-12 text-slate-100">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#111113] px-4 py-12 text-zinc-100">
         <ToastStack />
-        <div className="w-full max-w-md rounded-xl border border-red-900/60 bg-[#1E293B] p-8 text-center">
-          <Shield className="mx-auto h-10 w-10 text-red-400" aria-hidden="true" />
+        <div className="w-full max-w-md rounded-2xl border border-rose-500/30 bg-[#1A1A1D] p-8 text-center shadow-2xl">
+          <Shield className="mx-auto h-10 w-10 text-rose-400" aria-hidden="true" />
           <h1 className="mt-4 font-display text-xl font-bold text-white">
             Không có quyền truy cập
           </h1>
-          <p className="mt-2 text-sm text-slate-300">
+          <p className="mt-2 text-sm text-zinc-300">
             Tài khoản <strong className="text-white">{user.email}</strong> chưa được cấp quyền quản lý {shopInfo.brandName || 'SỢI STORE'}.
           </p>
-          <p className="mt-3 rounded-lg bg-slate-900/70 px-3 py-2 font-mono text-xs text-slate-400 break-all">
+          <p className="mt-3 rounded-xl border border-white/10 bg-[#111113] px-3 py-2 font-mono text-xs text-zinc-400 break-all">
             UID: {user.uid}
           </p>
           <div className="mt-6 flex gap-3">
             <button
               type="button"
               onClick={logout}
-              className="h-11 flex-1 rounded-lg bg-white text-xs font-semibold text-slate-900 hover:bg-slate-200"
+              className="h-11 flex-1 rounded-xl bg-white text-xs font-bold text-[#111113] hover:bg-zinc-200"
             >
               Đăng xuất
             </button>
             <button
               type="button"
               onClick={onExitToStore}
-              className="h-11 flex-1 rounded-lg border border-slate-600 text-xs font-semibold text-white hover:bg-slate-700"
+              className="h-11 flex-1 rounded-xl border border-white/15 text-xs font-semibold text-white hover:bg-white/10"
             >
               Về trang bán hàng
             </button>
@@ -1480,10 +1498,10 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
   // ── Dedicated /staff portal separation for plain staff accounts ──
   if (!isBootstrapAdmin && adminRoleTitle === 'staff') {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#141413] px-4 py-12 text-zinc-100">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#111113] px-4 py-12 text-zinc-100">
         <ToastStack />
-        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#1C1C1A] p-8 text-center shadow-2xl">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#D9FF00] text-[#141413]">
+        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#1A1A1D] p-8 text-center shadow-2xl">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#D9FF00] text-[#111113]">
             <Shield className="h-6 w-6" aria-hidden="true" />
           </div>
           <h1 className="mt-5 font-display text-xl font-bold text-white">
@@ -1499,7 +1517,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                 if (onGoStaff) onGoStaff();
                 else window.location.assign('/staff');
               }}
-              className="h-11 w-full rounded-xl bg-[#D9FF00] text-sm font-extrabold text-[#141413] hover:bg-[#c8eb00]"
+              className="h-11 w-full rounded-xl bg-[#D9FF00] text-sm font-extrabold text-[#111113] hover:bg-[#c8eb00]"
             >
               Mở Cổng Nhân Viên (/staff)
             </button>
@@ -1528,16 +1546,16 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
   // ── Mandatory first-time passcode setup for verified Owner ──
   if (!gateConfigured && isBootstrapAdmin) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0F172A] px-4 py-12 text-slate-100">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#111113] px-4 py-12 text-zinc-100">
         <ToastStack />
-        <div className="w-full max-w-md rounded-xl border border-slate-800 bg-[#1E293B] p-8">
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#1D4ED8] text-white">
+        <div className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[#1A1A1D] p-8 shadow-2xl">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#D9FF00] text-[#111113]">
             <KeyRound className="h-5 w-5" aria-hidden="true" />
           </div>
           <h1 className="mt-5 font-display text-2xl font-bold tracking-tight text-white">
             Tạo mật khẩu riêng cổng quản lý
           </h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-300">
+          <p className="mt-2 text-sm leading-relaxed text-zinc-400">
             Mật khẩu này sẽ khóa lớp ngoài của trang <code className="font-mono text-xs text-white">/admin</code> trước khi hiện nút đăng nhập Google. Mật khẩu được băm bảo mật (scrypt) trên máy chủ.
           </p>
           <form onSubmit={handleSetPasscode} className="mt-6 space-y-3.5">
@@ -1546,24 +1564,24 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
               value={newPasscode}
               onChange={(e) => setNewPasscode(e.target.value)}
               placeholder="Mật khẩu mới (tối thiểu 6 ký tự)"
-              className="h-11 w-full rounded-lg border border-slate-700 bg-slate-900/80 px-3.5 text-sm text-white placeholder:text-slate-500 focus:border-[#1D4ED8] focus:outline-none"
+              className="h-11 w-full rounded-xl border border-white/10 bg-[#111113] px-3.5 text-sm text-white placeholder:text-zinc-500 focus:border-[#D9FF00]/70 focus:outline-none"
             />
             <input
               type="password"
               value={confirmPasscode}
               onChange={(e) => setConfirmPasscode(e.target.value)}
               placeholder="Nhập lại mật khẩu mới"
-              className="h-11 w-full rounded-lg border border-slate-700 bg-slate-900/80 px-3.5 text-sm text-white placeholder:text-slate-500 focus:border-[#1D4ED8] focus:outline-none"
+              className="h-11 w-full rounded-xl border border-white/10 bg-[#111113] px-3.5 text-sm text-white placeholder:text-zinc-500 focus:border-[#D9FF00]/70 focus:outline-none"
             />
             {passcodeError && (
-              <p role="alert" className="rounded-lg border border-red-900/70 bg-red-950/60 px-3 py-2 text-xs text-red-200">
+              <p role="alert" className="rounded-xl border border-red-900/70 bg-red-950/60 px-3 py-2 text-xs text-red-200">
                 {passcodeError}
               </p>
             )}
             <button
               type="submit"
               disabled={passcodeSaving}
-              className="h-11 w-full rounded-lg bg-[#1D4ED8] text-sm font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+              className="h-11 w-full rounded-xl bg-[#D9FF00] text-sm font-bold text-[#111113] hover:bg-[#e4ff47] disabled:opacity-60"
             >
               {passcodeSaving ? 'Đang lưu...' : 'Lưu & vào trang quản trị'}
             </button>
@@ -1713,13 +1731,32 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
       return;
     }
     const delta = invType === 'adjust' ? Math.round(rawQty) : Math.abs(Math.round(rawQty));
+    const restockedProduct = adminProducts.find((p) => p.id === invProductId) || null;
+    const chosenVariantKey = invVariantKey && invVariantKey !== 'ALL' ? invVariantKey : '';
     await recordInventoryAdjustment({
       productId: invProductId,
       delta,
       type: invType,
       reason: invReason.trim() || INVENTORY_TYPE_LABELS[invType],
-      ...(invVariantKey && invVariantKey !== 'ALL' ? { variantKey: invVariantKey } : {}),
+      ...(chosenVariantKey ? { variantKey: chosenVariantKey } : {}),
     });
+    if (restockedProduct && delta > 0) {
+      let parsedColor: string | undefined;
+      let parsedSize: SizeOption | undefined;
+      if (chosenVariantKey.includes('__')) {
+        const [cPart, sPart] = chosenVariantKey.split('__');
+        parsedColor = cPart || undefined;
+        parsedSize = (sPart as SizeOption) || undefined;
+      } else if (chosenVariantKey) {
+        parsedSize = chosenVariantKey as SizeOption;
+      }
+      setLastRestockTagPrompt({
+        product: restockedProduct,
+        color: parsedColor,
+        size: parsedSize,
+        quantity: Math.min(100, Math.max(1, delta)),
+      });
+    }
     setInvQty('10');
     setInvReason('');
     setInvVariantKey('ALL');
@@ -2267,20 +2304,20 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
   };
 
   return (
-    <div className="flex min-h-screen bg-[#F7F7F5] text-[#141413]">
+    <div className="flex min-h-screen bg-[#F4F5F7] text-[#141413]">
       <ToastStack />
 
       {/* Mobile sidebar backdrop */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px] lg:hidden"
+          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px] lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[276px] max-w-[85vw] flex-col overflow-hidden border-r border-white/[0.08] bg-[#141413] text-zinc-200 transition-transform duration-200 print:hidden lg:sticky lg:top-0 lg:h-[100dvh] lg:w-[264px] lg:max-w-none lg:translate-x-0 lg:overflow-hidden ${
+        className={`fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[276px] max-w-[85vw] flex-col overflow-hidden border-r border-white/[0.07] bg-[#111113] text-zinc-200 transition-transform duration-200 print:hidden lg:sticky lg:top-0 lg:h-[100dvh] lg:w-[264px] lg:max-w-none lg:translate-x-0 lg:overflow-hidden ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -2302,7 +2339,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
             type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Đóng menu"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white lg:hidden"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-zinc-400 hover:bg-white/10 hover:text-white lg:hidden"
           >
             <X className="h-4 w-4" />
           </button>
@@ -2321,7 +2358,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
               onChange={(e) => setSidebarSearch(e.target.value)}
               placeholder="Tìm nhanh mục..."
               aria-label="Tìm nhanh mục quản trị"
-              className="h-9 w-full rounded-lg border border-white/[0.08] bg-white/[0.05] pr-8 pl-8 text-xs text-white placeholder:text-zinc-500 focus:border-[#D9FF00]/60 focus:bg-white/[0.08] focus:outline-none"
+              className="h-9 w-full rounded-xl border border-white/[0.09] bg-white/[0.06] pr-8 pl-8 text-xs text-white placeholder:text-zinc-500 focus:border-[#D9FF00]/60 focus:bg-white/[0.09] focus:outline-none"
             />
             {sidebarSearch && (
               <button
@@ -2400,9 +2437,9 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                               setSidebarOpen(false);
                             }}
                             aria-current={active ? 'page' : undefined}
-                            className={`group flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors ${
+                            className={`group flex min-h-[38px] w-full items-center gap-2.5 rounded-xl px-2.5 text-[13px] transition-colors ${
                               active
-                                ? 'bg-white/[0.11] font-semibold text-white ring-1 ring-white/[0.12]'
+                                ? 'bg-white/[0.12] font-semibold text-white ring-1 ring-[#D9FF00]/35'
                                 : 'font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
                             }`}
                           >
@@ -2418,7 +2455,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                               <span
                                 className={`inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-md px-1.5 font-mono text-[10px] font-bold tabular-nums ${
                                   active
-                                    ? 'bg-[#D9FF00] text-[#141413]'
+                                    ? 'bg-[#D9FF00] text-[#111113]'
                                     : 'bg-rose-500/90 text-white'
                                 }`}
                               >
@@ -2437,7 +2474,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
         </nav>
 
         {/* Profile Footer */}
-        <div className="shrink-0 border-t border-white/[0.08] bg-[#10100F] p-3.5 pb-safe text-xs">
+        <div className="shrink-0 border-t border-white/[0.08] bg-[#0B0B0D] p-3.5 pb-safe text-xs">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 font-display text-[11px] font-bold text-[#D9FF00]">
               {getInitials(user.displayName || user.email || 'AD')}
@@ -2511,25 +2548,25 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-[#E4E4E0] bg-white/95 px-3 backdrop-blur-md print:hidden sm:gap-4 sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] backdrop-blur-md print:hidden sm:gap-4 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Mở menu quản trị"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E4E4E0] bg-white text-[#141413] lg:hidden"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#141413] lg:hidden"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-sm">
-                <span className="hidden truncate text-xs font-medium text-zinc-500 sm:inline">
+                <span className="hidden truncate text-xs font-medium text-slate-500 sm:inline">
                   {activeNavGroup?.label}
                 </span>
-                <span aria-hidden="true" className="hidden text-zinc-300 sm:inline">
+                <span aria-hidden="true" className="hidden text-slate-300 sm:inline">
                   /
                 </span>
-                <h1 className="truncate font-display text-[15px] font-bold text-[#141413]">
+                <h1 className="truncate font-display text-[15px] font-extrabold tracking-tight text-slate-900">
                   {navItems.find((n) => n.id === section)?.label}
                 </h1>
               </div>
@@ -2537,15 +2574,28 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <span
+              className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-semibold xl:inline-flex ${
+                wsConnected
+                  ? 'border-emerald-200 bg-emerald-50/80 text-emerald-700'
+                  : 'border-amber-200 bg-amber-50/80 text-amber-700'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                aria-hidden="true"
+              />
+              {wsConnected ? 'Đồng bộ Live' : 'Đang đồng bộ'}
+            </span>
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               title="Tìm nhanh (Ctrl/Cmd + K)"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-2.5 text-xs font-semibold text-[#141413] transition-colors hover:border-[#1D4ED8] hover:bg-white whitespace-nowrap"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 text-xs font-semibold text-slate-800 transition-colors hover:border-[#1D4ED8] hover:bg-white whitespace-nowrap"
             >
               <Search className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
               <span className="hidden md:inline">Tìm nhanh</span>
-              <span className="hidden rounded border border-zinc-300 bg-white px-1 py-0.5 font-mono text-[10px] text-zinc-500 lg:inline">
+              <span className="hidden rounded-md border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-500 lg:inline">
                 ⌘K
               </span>
             </button>
@@ -2560,7 +2610,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
               type="button"
               onClick={onExitToStore}
               aria-label="Quay lại cửa hàng"
-              className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-2.5 text-xs font-semibold text-[#141413] transition-colors hover:border-zinc-400 hover:bg-zinc-100 whitespace-nowrap lg:hidden"
+              className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-white whitespace-nowrap lg:hidden"
             >
               <Store className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
               <span>Xem shop</span>
@@ -2570,10 +2620,10 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
               onClick={toggleSound}
               title={soundEnabled ? 'Tắt chuông báo đơn mới' : 'Bật chuông báo đơn mới'}
               aria-label={soundEnabled ? 'Tắt âm báo đơn mới' : 'Bật âm báo đơn mới'}
-              className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
                 soundEnabled
-                  ? 'border-[#E4E4E0] bg-white text-[#141413] hover:border-zinc-400'
-                  : 'border-[#E4E4E0] bg-zinc-100 text-zinc-400'
+                  ? 'border-slate-200 bg-white text-slate-800 hover:border-slate-400'
+                  : 'border-slate-200 bg-slate-100 text-slate-400'
               }`}
             >
               {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
@@ -2583,10 +2633,10 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
               onClick={requestNotificationPermission}
               title={notificationsEnabled ? 'Đã bật thông báo đẩy' : 'Bật thông báo đẩy trên trình duyệt'}
               aria-label="Cấu hình thông báo đơn hàng"
-              className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                 notificationsEnabled
-                  ? 'border-[#141413] bg-[#141413] text-[#D9FF00]'
-                  : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-zinc-400'
+                  ? 'border-[#111113] bg-[#111113] text-[#D9FF00]'
+                  : 'border-slate-200 bg-white text-slate-800 hover:border-slate-400'
               }`}
             >
               <Bell className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2677,7 +2727,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                 ].map((kpi) => (
                   <div
                     key={kpi.label}
-                    className={`rounded-xl border border-slate-200 bg-white p-5 ${
+                    className={`rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs ${
                       kpi.spanFullMobile ? 'col-span-2 lg:col-span-1' : ''
                     }`}
                   >
@@ -2692,7 +2742,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
 
               {/* Net Profit & Margin KPI Row */}
               <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-5">
+                <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/70 p-5 shadow-xs">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-emerald-800">Lợi nhuận ròng thực tế</p>
                     <TrendingUp className="h-4 w-4 text-emerald-700" aria-hidden="true" />
@@ -2704,7 +2754,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                     Biên lãi ròng: <strong className="font-mono">{profitStats.profitMarginPct}%</strong>
                   </p>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
                   <p className="text-xs font-medium text-slate-500">Doanh thu thuần (sau giảm giá)</p>
                   <p className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
                     {formatVND(profitStats.netProductRevenue)}
@@ -2713,7 +2763,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                     Tổng giảm giá: -{formatVND(profitStats.totalDiscounts)}
                   </p>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
                   <p className="text-xs font-medium text-slate-500">Tổng giá vốn nhập (COGS)</p>
                   <p className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
                     {formatVND(profitStats.totalCogs)}
@@ -2722,7 +2772,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                     Độ phủ giá vốn: {profitStats.ordersWithCostCoveragePct}% đơn hàng
                   </p>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
                   <p className="text-xs font-medium text-slate-500">Phí ship thu khách</p>
                   <p className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
                     {formatVND(profitStats.totalShippingCollected)}
@@ -2734,7 +2784,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
               </div>
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <section className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-7">
+                <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-7">
                   <h2 className="font-display text-base font-bold text-slate-900">
                     Doanh thu theo ngày
                   </h2>
@@ -2757,7 +2807,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                   )}
                 </section>
 
-                <section className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5">
+                <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-5">
                   <h2 className="font-display text-base font-bold text-slate-900">
                     Doanh thu theo danh mục
                   </h2>
@@ -3454,21 +3504,73 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                             Ghi chú
                           </button>
                           {!order.waybillCode && order.status !== 'cancelled' && (
+                            <div className="inline-flex items-center gap-1">
+                              <select
+                                aria-label={`Chọn hãng vận chuyển đơn ${order.orderCode}`}
+                                value={
+                                  orderCarrierDrafts[order.id] ||
+                                  (order.shippingCarrier && order.shippingCarrier !== 'standard'
+                                    ? order.shippingCarrier
+                                    : shopInfo.defaultCarrier && shopInfo.defaultCarrier !== 'standard'
+                                      ? shopInfo.defaultCarrier
+                                      : 'ghn')
+                                }
+                                onChange={(e) =>
+                                  setOrderCarrierDrafts((prev) => ({
+                                    ...prev,
+                                    [order.id]: e.target.value as ShippingCarrier,
+                                  }))
+                                }
+                                className="h-9 rounded-lg border border-blue-200 bg-white px-2 text-xs font-semibold text-slate-800"
+                              >
+                                <option value="ghn">GHN</option>
+                                <option value="ghtk">GHTK</option>
+                                <option value="vtp">Viettel Post</option>
+                              </select>
+                              <button
+                                type="button"
+                                disabled={waybillCreatingId === order.id}
+                                onClick={async () => {
+                                  const chosenCarrier =
+                                    orderCarrierDrafts[order.id] ||
+                                    (order.shippingCarrier && order.shippingCarrier !== 'standard'
+                                      ? order.shippingCarrier
+                                      : shopInfo.defaultCarrier && shopInfo.defaultCarrier !== 'standard'
+                                        ? shopInfo.defaultCarrier
+                                        : 'ghn');
+                                  setWaybillCreatingId(order.id);
+                                  try {
+                                    await createOrderWaybill(order, chosenCarrier);
+                                  } finally {
+                                    setWaybillCreatingId(null);
+                                  }
+                                }}
+                                className="inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-[#1D4ED8] disabled:opacity-50"
+                              >
+                                <Truck className="h-3.5 w-3.5" aria-hidden="true" />
+                                {waybillCreatingId === order.id ? 'Đang đẩy...' : 'Đẩy vận đơn'}
+                              </button>
+                            </div>
+                          )}
+                          {order.waybillCode && order.status !== 'cancelled' && (
                             <button
                               type="button"
-                              disabled={waybillCreatingId === order.id}
+                              disabled={waybillSyncingId === order.id}
                               onClick={async () => {
-                                setWaybillCreatingId(order.id);
+                                setWaybillSyncingId(order.id);
                                 try {
-                                  await createOrderWaybill(order);
+                                  await syncOrderWaybillStatus(order);
                                 } finally {
-                                  setWaybillCreatingId(null);
+                                  setWaybillSyncingId(null);
                                 }
                               }}
-                              className="inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-[#1D4ED8] disabled:opacity-50"
+                              className="inline-flex h-9 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-xs font-semibold text-sky-700 disabled:opacity-50"
                             >
-                              <Truck className="h-3.5 w-3.5" aria-hidden="true" />
-                              {waybillCreatingId === order.id ? 'Đang tạo...' : 'Lên vận đơn'}
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${waybillSyncingId === order.id ? 'animate-spin' : ''}`}
+                                aria-hidden="true"
+                              />
+                              {waybillSyncingId === order.id ? 'Đang đồng bộ...' : 'Đồng bộ giao'}
                             </button>
                           )}
                           <button
@@ -3513,7 +3615,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                             className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700"
                           >
                             <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                            In
+                            {order.waybillCode ? 'In phiếu QR' : 'In'}
                           </button>
                           {canDeleteOrders && (
                             confirmDeleteOrderId === order.id ? (
@@ -3563,7 +3665,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
 
               <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
                 <table className="w-full min-w-[860px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="w-9 px-3 py-3">
                         <input
@@ -3807,21 +3909,74 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                             <td className="px-4 py-3 text-right">
                               <div className="flex items-center justify-end gap-1.5">
                                 {!order.waybillCode && order.status !== 'cancelled' && (
+                                  <div className="inline-flex items-center gap-1">
+                                    <select
+                                      aria-label={`Chọn hãng vận chuyển đơn ${order.orderCode}`}
+                                      value={
+                                        orderCarrierDrafts[order.id] ||
+                                        (order.shippingCarrier && order.shippingCarrier !== 'standard'
+                                          ? order.shippingCarrier
+                                          : shopInfo.defaultCarrier && shopInfo.defaultCarrier !== 'standard'
+                                            ? shopInfo.defaultCarrier
+                                            : 'ghn')
+                                      }
+                                      onChange={(e) =>
+                                        setOrderCarrierDrafts((prev) => ({
+                                          ...prev,
+                                          [order.id]: e.target.value as ShippingCarrier,
+                                        }))
+                                      }
+                                      className="h-8 rounded border border-blue-200 bg-white px-1.5 text-[11px] font-semibold text-slate-800"
+                                    >
+                                      <option value="ghn">GHN</option>
+                                      <option value="ghtk">GHTK</option>
+                                      <option value="vtp">Viettel Post</option>
+                                    </select>
+                                    <button
+                                      type="button"
+                                      disabled={waybillCreatingId === order.id}
+                                      onClick={async () => {
+                                        const chosenCarrier =
+                                          orderCarrierDrafts[order.id] ||
+                                          (order.shippingCarrier && order.shippingCarrier !== 'standard'
+                                            ? order.shippingCarrier
+                                            : shopInfo.defaultCarrier && shopInfo.defaultCarrier !== 'standard'
+                                              ? shopInfo.defaultCarrier
+                                              : 'ghn');
+                                        setWaybillCreatingId(order.id);
+                                        try {
+                                          await createOrderWaybill(order, chosenCarrier);
+                                        } finally {
+                                          setWaybillCreatingId(null);
+                                        }
+                                      }}
+                                      className="inline-flex h-8 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                      <Truck className="h-3.5 w-3.5" aria-hidden="true" />
+                                      {waybillCreatingId === order.id ? 'Đang đẩy...' : 'Đẩy vận đơn'}
+                                    </button>
+                                  </div>
+                                )}
+                                {order.waybillCode && order.status !== 'cancelled' && (
                                   <button
                                     type="button"
-                                    disabled={waybillCreatingId === order.id}
+                                    disabled={waybillSyncingId === order.id}
                                     onClick={async () => {
-                                      setWaybillCreatingId(order.id);
+                                      setWaybillSyncingId(order.id);
                                       try {
-                                        await createOrderWaybill(order);
+                                        await syncOrderWaybillStatus(order);
                                       } finally {
-                                        setWaybillCreatingId(null);
+                                        setWaybillSyncingId(null);
                                       }
                                     }}
-                                    className="inline-flex h-8 items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+                                    title="Đồng bộ trạng thái giao hàng từ đơn vị vận chuyển"
+                                    className="inline-flex h-8 items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap"
                                   >
-                                    <Truck className="h-3.5 w-3.5" aria-hidden="true" />
-                                    {waybillCreatingId === order.id ? 'Đang tạo...' : 'Lên vận đơn'}
+                                    <RefreshCw
+                                      className={`h-3.5 w-3.5 ${waybillSyncingId === order.id ? 'animate-spin' : ''}`}
+                                      aria-hidden="true"
+                                    />
+                                    {waybillSyncingId === order.id ? 'Đồng bộ...' : 'Đồng bộ giao'}
                                   </button>
                                 )}
                                 {nextStep && (
@@ -3930,11 +4085,12 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                                 <button
                                   type="button"
                                   onClick={() => setInvoiceOrder(order)}
-                                  aria-label={`In phiếu đơn ${order.orderCode}`}
-                                  className="inline-flex h-8 items-center gap-1 rounded border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:border-slate-500"
+                                  aria-label={`In phiếu gửi hàng có mã QR đơn ${order.orderCode}`}
+                                  title="In phiếu gửi hàng & mã QR vận đơn (A5 / A6)"
+                                  className="inline-flex h-8 items-center gap-1 rounded border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:border-slate-500 whitespace-nowrap"
                                 >
                                   <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                                  In
+                                  {order.waybillCode ? 'In phiếu QR' : 'In'}
                                 </button>
                                 {canDeleteOrders && (
                                   confirmDeleteOrderId === order.id ? (
@@ -4148,7 +4304,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
 
               <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
                 <table className="w-full min-w-[900px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Khách hàng</th>
                       <th className="px-4 py-3">Phân hạng</th>
@@ -4396,7 +4552,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
 
               <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
                 <table className="w-full min-w-[860px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Mã YC / Logo</th>
                       <th className="px-4 py-3">Khách / Đơn vị</th>
@@ -5168,6 +5324,15 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                             )}
                             <button
                               type="button"
+                              onClick={() => setTagPrintTarget({ product: p })}
+                              aria-label={`In tem tag QR cho ${p.name}`}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-[11px] font-semibold text-indigo-700"
+                            >
+                              <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                              Tem QR
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openEditProduct(p)}
                               className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-[#1D4ED8]"
                             >
@@ -5191,7 +5356,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
 
               <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
                 <table className="w-full min-w-[780px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Ảnh</th>
                       <th className="px-4 py-3">SKU</th>
@@ -5278,6 +5443,15 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                                   Báo hàng ({restockAlerts.filter((a) => a.status === 'waiting' && a.productId === p.id).length})
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                onClick={() => setTagPrintTarget({ product: p })}
+                                title="In tem mã vạch / QR dán túi zip & tag áo (50×30mm / K80 / A4)"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 whitespace-nowrap"
+                              >
+                                <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                                In tem tag / QR
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => openEditProduct(p)}
@@ -5559,7 +5733,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
 
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                 <table className="w-full min-w-[720px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Mã</th>
                       <th className="px-4 py-3">Mô tả & Mức giảm</th>
@@ -5676,7 +5850,11 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                     notifyServiceConfig?.webhookConfigured
                       ? `Đang bật gửi Live qua: ${[
                           notifyServiceConfig?.zaloZnsConfigured ? 'Zalo ZNS' : '',
-                          notifyServiceConfig?.emailConfigured ? 'Resend Email' : '',
+                          notifyServiceConfig?.emailConfigured
+                          ? notifyServiceConfig?.emailProvider === 'gmail'
+                            ? `Gmail SMTP${notifyServiceConfig.resolvedFromEmail ? ` (${notifyServiceConfig.resolvedFromEmail})` : ''}`
+                            : 'Resend Email'
+                          : '',
                           notifyServiceConfig?.webhookConfigured ? 'Webhook' : '',
                         ]
                           .filter(Boolean)
@@ -5702,6 +5880,13 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                   </button>
                 </div>
               </div>
+
+              {/* Abandoned Cart Recovery */}
+              <AdminAbandonedCartsPanel
+                shopInfo={shopInfo}
+                vouchers={adminVouchers}
+                notify={notify}
+              />
 
               {/* Restock Alert Queue */}
               <div className="space-y-3">
@@ -5730,7 +5915,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                 </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                   <table className="w-full min-w-[780px] text-left text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       <tr>
                         <th className="px-4 py-3">Sản phẩm &amp; Phân loại</th>
                         <th className="px-4 py-3">SĐT / Email khách</th>
@@ -5855,14 +6040,14 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                 <h3 className="font-display text-base font-bold text-slate-900">
                   Nhật ký thông báo đã gửi tới khách ({customerNotifications.length})
                 </h3>
-                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                  <table className="w-full min-w-[780px] text-left text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                <div className="overflow-x-auto rounded-2xl border border-slate-200/90 bg-white shadow-xs">
+                  <table className="w-full min-w-[820px] text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       <tr>
-                        <th className="px-4 py-3">Sự kiện</th>
-                        <th className="px-4 py-3">Người nhận</th>
-                        <th className="px-4 py-3">Nội dung</th>
-                        <th className="px-4 py-3">Kênh / Chế độ</th>
+                        <th className="whitespace-nowrap px-4 py-3">Sự kiện</th>
+                        <th className="whitespace-nowrap px-4 py-3">Người nhận</th>
+                        <th className="whitespace-nowrap px-4 py-3">Nội dung</th>
+                        <th className="whitespace-nowrap px-4 py-3">Kênh / Trạng thái</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -5888,11 +6073,32 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                             <td className="max-w-md px-4 py-3 text-xs text-slate-700">
                               <p className="font-semibold text-slate-900">{log.subject}</p>
                               <p className="mt-0.5 text-slate-600 line-clamp-2">{log.message}</p>
+                              {log.errorMessage && (
+                                <p className="mt-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 font-mono text-[11px] text-rose-700">
+                                  Lỗi gửi: {log.errorMessage}
+                                </p>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-xs">
-                              <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                                {log.channel} · {log.deliveryMode === 'live' ? 'Live API' : 'Recorded'}
+                              <span
+                                className={`inline-block whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                                  log.status === 'failed'
+                                    ? 'border-rose-200 bg-rose-50 text-rose-700'
+                                    : log.deliveryMode === 'live'
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                                }`}
+                              >
+                                {log.channel} ·{' '}
+                                {log.status === 'failed'
+                                  ? 'Thất bại'
+                                  : log.deliveryMode === 'live'
+                                    ? 'Live API'
+                                    : 'Recorded'}
                               </span>
+                              {log.fromEmail && (
+                                <p className="mt-1 font-mono text-[10px] text-slate-500">From: {log.fromEmail}</p>
+                              )}
                             </td>
                           </tr>
                         ))
@@ -5939,7 +6145,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                 </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                   <table className="w-full min-w-[820px] text-left text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       <tr>
                         <th className="px-4 py-3">Sản phẩm</th>
                         <th className="px-4 py-3">Khách hàng</th>
@@ -6156,7 +6362,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
 
               <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
                 <table className="w-full min-w-[760px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Đơn hàng</th>
                       <th className="px-4 py-3">Khách hàng</th>
@@ -6548,6 +6754,41 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                 />
               </form>
 
+              {lastRestockTagPrompt && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <QrCode className="h-4 w-4 shrink-0 text-indigo-700" aria-hidden="true" />
+                    <div>
+                      <p className="font-semibold text-indigo-950">
+                        Vừa nhập +{lastRestockTagPrompt.quantity} áo · {lastRestockTagPrompt.product.name}
+                        {lastRestockTagPrompt.size ? ` (Size ${lastRestockTagPrompt.size})` : ''}
+                      </p>
+                      <p className="text-[11px] text-indigo-700">
+                        In ngay tem tag / QR kép (SKU quét POS + QR hướng dẫn giặt / đổi size) để dán túi zip cho lô hàng mới.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTagPrintTarget(lastRestockTagPrompt)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-700 px-3 text-xs font-semibold text-white hover:bg-indigo-800"
+                    >
+                      <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                      In tem tag / QR ({lastRestockTagPrompt.quantity} tem)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLastRestockTagPrompt(null)}
+                      aria-label="Đóng gợi ý in tem"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <InventoryVelocityPanel
                 products={adminProducts}
                 orders={adminOrders}
@@ -6560,7 +6801,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
 
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                 <table className="w-full min-w-[700px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3">SKU</th>
                       <th className="px-4 py-3">Sản phẩm</th>
@@ -7008,7 +7249,7 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
                 </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                   <table className="w-full min-w-[780px] text-left text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       <tr>
                         <th className="px-4 py-3">Thời gian</th>
                         <th className="px-4 py-3">Nhân sự</th>
@@ -7457,6 +7698,17 @@ export function AdminPortal({ onExitToStore, onGoStaff }: AdminPortalProps) {
         onClose={() => setBatchPrintOpen(false)}
         orders={selectedOrders}
         shopInfo={shopInfo}
+      />
+
+      <ProductTagPrintModal
+        open={Boolean(tagPrintTarget)}
+        product={tagPrintTarget?.product || null}
+        shopInfo={shopInfo}
+        initialColor={tagPrintTarget?.color}
+        initialSize={tagPrintTarget?.size}
+        initialQuantity={tagPrintTarget?.quantity}
+        onClose={() => setTagPrintTarget(null)}
+        notify={notify}
       />
 
       <OrderNoteModal

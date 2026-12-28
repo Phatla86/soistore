@@ -672,11 +672,12 @@ html.store-dark .soi-bento-flat {
 .soi-marquee-track {
   display: flex;
   width: max-content;
-  animation: soiMarqueeScroll 30s linear infinite;
+  will-change: transform;
+  animation: soiMarqueeScroll 28s linear infinite !important;
 }
 
 .soi-marquee-wrap:hover .soi-marquee-track {
-  animation-play-state: paused;
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -687,7 +688,6 @@ html.store-dark .soi-bento-flat {
   .soi-bento-card:hover {
     transform: none;
   }
-  .soi-marquee-track,
   .soi-drop-in,
   .soi-toast-in,
   .soi-drawer-in,

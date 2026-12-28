@@ -11,12 +11,14 @@ import {
   Banknote,
   CheckCircle2,
   Receipt,
+  Radio,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import type { Order, Product, ShopInfo, SizeOption } from '../types';
 import { buildPrintableOrderHtml, type PosReceiptRecord } from '../utils/features';
 import { evaluateVoucher, formatVND, normalizePhoneForLookup, variantStockKey } from '../utils/commerce';
 import { buildVietQrImageUrl } from '../utils/shopInfo';
+import { AdminLiveModePanel } from './AdminLiveModePanel';
 
 interface AdminPosTabProps {
   products: Product[];
@@ -37,6 +39,7 @@ interface PosCartItem {
 
 export function AdminPosTab({ products, shopInfo, adminName, notify }: AdminPosTabProps) {
   const { getAdminAuthHeaders, recordInventoryAdjustment, adminVouchers } = useApp();
+  const [posMode, setPosMode] = useState<'pos' | 'live'>('pos');
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<PosCartItem[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -392,8 +395,60 @@ export function AdminPosTab({ products, shopInfo, adminName, notify }: AdminPosT
         })
       : null;
 
+  const reloadReceipts = async () => {
+    try {
+      const headers = await getAdminAuthHeaders();
+      const r = await fetch('/api/features/admin', { headers });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (data && Array.isArray(data.posReceipts)) {
+        setReceipts(data.posReceipts);
+      }
+    } catch {
+      // ignore refresh error
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {/* Sub-mode switcher: Counter POS vs Livestream Live Mode */}
+      <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 text-xs">
+        <button
+          type="button"
+          onClick={() => setPosMode('pos')}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 font-semibold transition-colors whitespace-nowrap ${
+            posMode === 'pos'
+              ? 'bg-[#141413] text-[#D9FF00]'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
+          Bán tại quầy (POS)
+        </button>
+        <button
+          type="button"
+          onClick={() => setPosMode('live')}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 font-semibold transition-colors whitespace-nowrap ${
+            posMode === 'live'
+              ? 'bg-rose-600 text-white'
+              : 'text-slate-600 hover:bg-rose-50 hover:text-rose-700'
+          }`}
+        >
+          <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+          Chốt đơn Live (Giữ kho 15p)
+        </button>
+      </div>
+
+      {posMode === 'live' ? (
+        <AdminLiveModePanel
+          products={products}
+          shopInfo={shopInfo}
+          adminName={adminName}
+          notify={notify}
+          onOrderConfirmed={() => void reloadReceipts()}
+        />
+      ) : (
+        <>
       {/* Top Banner */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -402,7 +457,7 @@ export function AdminPosTab({ products, shopInfo, adminName, notify }: AdminPosT
             Bán hàng tại quầy (POS)
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Dành riêng cho nhân viên & quản lý cửa hàng · Tạo đơn nhanh, quét mã vạch & in phiếu thu
+            Dành riêng cho nhân viên &amp; quản lý cửa hàng · Tạo đơn nhanh, quét mã vạch &amp; in phiếu thu
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -952,6 +1007,8 @@ export function AdminPosTab({ products, shopInfo, adminName, notify }: AdminPosT
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

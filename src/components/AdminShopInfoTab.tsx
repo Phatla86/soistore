@@ -6,6 +6,7 @@ import {
   CreditCard,
   Download,
   Globe,
+  Mail,
   Megaphone,
   Palette,
   RotateCcw,
@@ -71,10 +72,23 @@ export function AdminShopInfoTab() {
     ghtkConfigured: boolean;
     zaloZnsConfigured: boolean;
     emailConfigured: boolean;
+    emailProvider?: 'gmail' | 'resend' | 'none';
+    gmailConfigured?: boolean;
+    resendConfigured?: boolean;
     customerWebhookConfigured: boolean;
+    resolvedFromEmail?: string;
+    fromEmailFallbackReason?: string;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState('');
   const [testingAlert, setTestingAlert] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState(() => shopInfo.email || '');
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testEmailResult, setTestEmailResult] = useState<{
+    ok: boolean;
+    message: string;
+    fromEmail?: string;
+    providerLabel?: string;
+  } | null>(null);
 
   const lastSyncedJsonRef = useRef<string>(JSON.stringify(toDraft(shopInfo)));
 
@@ -112,7 +126,18 @@ export function AdminShopInfoTab() {
             ghtkConfigured: Boolean(data.ghtkConfigured),
             zaloZnsConfigured: Boolean(data.zaloZnsConfigured),
             emailConfigured: Boolean(data.emailConfigured),
+            emailProvider:
+              data.emailProvider === 'gmail' || data.emailProvider === 'resend' || data.emailProvider === 'none'
+                ? data.emailProvider
+                : Boolean(data.emailConfigured)
+                  ? 'resend'
+                  : 'none',
+            gmailConfigured: Boolean(data.gmailConfigured),
+            resendConfigured: Boolean(data.resendConfigured),
             customerWebhookConfigured: Boolean(data.customerWebhookConfigured),
+            resolvedFromEmail: typeof data.resolvedFromEmail === 'string' ? data.resolvedFromEmail : undefined,
+            fromEmailFallbackReason:
+              typeof data.fromEmailFallbackReason === 'string' ? data.fromEmailFallbackReason : undefined,
           });
         }
       })
@@ -164,6 +189,76 @@ export function AdminShopInfoTab() {
       notify(err instanceof Error ? err.message : 'Lỗi khi gửi tin nhắn thử.', 'error');
     } finally {
       setTestingAlert(false);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    const cleanTo = testEmailTo.trim();
+    if (!cleanTo || !cleanTo.includes('@')) {
+      setTestEmailResult({ ok: false, message: 'Vui lòng nhập địa chỉ email nhận thử hợp lệ.' });
+      return;
+    }
+    setTestingEmail(true);
+    setTestEmailResult(null);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (user) {
+        const token = await user.getIdToken();
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+      if (typeof window !== 'undefined') {
+        const gateToken = window.sessionStorage.getItem('soi_studio_admin_gate_v1');
+        if (gateToken) headers['X-Admin-Gate-Token'] = gateToken;
+      }
+      const resp = await fetch('/api/notifications/test-email', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ toEmail: cleanTo }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        sent?: boolean;
+        provider?: 'gmail' | 'resend' | 'none';
+        providerLabel?: string;
+        fromEmail?: string;
+        toEmail?: string;
+        messageId?: string;
+        resendId?: string;
+        error?: string;
+      };
+      const channelLabel =
+        data.providerLabel ||
+        (data.provider === 'gmail' ? 'Gmail SMTP' : data.provider === 'resend' ? 'Resend' : undefined);
+      if (!resp.ok || !data.sent) {
+        const errMsg =
+          data.error ||
+          'Không thể gửi email thử. Kiểm tra lại cấu hình Gmail SMTP (GMAIL_USER / GMAIL_APP_PASSWORD) hoặc RESEND_API_KEY.';
+        setTestEmailResult({
+          ok: false,
+          message: errMsg,
+          fromEmail: data.fromEmail,
+          providerLabel: channelLabel,
+        });
+        notify(errMsg, 'error');
+        return;
+      }
+      const deliveryId = data.messageId || data.resendId;
+      const okMsg = `Đã gửi email thử qua ${channelLabel || 'Email'} tới ${data.toEmail || cleanTo}${
+        deliveryId ? ` (ID: ${deliveryId})` : ''
+      }!`;
+      setTestEmailResult({
+        ok: true,
+        message: okMsg,
+        fromEmail: data.fromEmail,
+        providerLabel: channelLabel,
+      });
+      notify(okMsg, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Lỗi kết nối khi gửi email thử.';
+      setTestEmailResult({ ok: false, message: msg });
+      notify(msg, 'error');
+    } finally {
+      setTestingEmail(false);
     }
   };
 
@@ -1465,12 +1560,16 @@ export function AdminShopInfoTab() {
                   {payosConfig.zaloZnsConfigured || payosConfig.emailConfigured || payosConfig.customerWebhookConfigured
                     ? `Kênh Live: ${[
                         payosConfig.zaloZnsConfigured ? 'Zalo ZNS' : '',
-                        payosConfig.emailConfigured ? 'Resend Email' : '',
+                        payosConfig.emailConfigured
+                          ? payosConfig.emailProvider === 'gmail'
+                            ? 'Gmail SMTP'
+                            : 'Resend Email'
+                          : '',
                         payosConfig.customerWebhookConfigured ? 'Webhook' : '',
                       ]
                         .filter(Boolean)
                         .join(' & ')}`
-                    : 'Đang lưu nhật ký cục bộ (Cần ZALO_ZNS_ACCESS_TOKEN hoặc RESEND_API_KEY để gửi Live)'}
+                    : 'Đang lưu nhật ký cục bộ (Cần GMAIL_USER + GMAIL_APP_PASSWORD, RESEND_API_KEY hoặc ZALO_ZNS_ACCESS_TOKEN để gửi Live)'}
                 </span>
               )}
             </div>
@@ -1500,8 +1599,102 @@ export function AdminShopInfoTab() {
                   onChange={(e) => update('notifyViaEmail', e.target.checked)}
                   className="h-4 w-4 accent-[#1D4ED8]"
                 />
-                Gửi qua Email (Resend)
+                Gửi qua Email (Gmail SMTP / Resend)
               </label>
+            </div>
+
+            {/* Email Live Diagnostic & Test Email Box (Gmail SMTP priority + Resend fallback) */}
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/80 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Mail className="h-4 w-4 text-slate-700" aria-hidden="true" />
+                  <span className="text-xs font-bold text-slate-900">
+                    Kết nối & kiểm tra gửi Email khách hàng
+                  </span>
+                  {payosConfig && (
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        payosConfig.emailProvider === 'gmail'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : payosConfig.emailProvider === 'resend'
+                            ? 'border-sky-200 bg-sky-50 text-sky-700'
+                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {payosConfig.emailProvider === 'gmail'
+                        ? `Đang kết nối: Gmail SMTP${payosConfig.resendConfigured ? ' (có Resend dự phòng)' : ''}`
+                        : payosConfig.emailProvider === 'resend'
+                          ? 'Đang kết nối: Resend'
+                          : 'Chưa cấu hình Gmail SMTP / Resend'}
+                    </span>
+                  )}
+                </div>
+                {payosConfig?.resolvedFromEmail && (
+                  <span className="rounded-md border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                    {payosConfig.emailProvider === 'gmail' ? 'Gmail gửi: ' : 'From: '}
+                    {payosConfig.resolvedFromEmail}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
+                Hệ thống ưu tiên gửi bằng <strong className="text-slate-800">Gmail SMTP</strong> khi có{' '}
+                <code className="font-mono font-semibold text-slate-800">GMAIL_USER</code> &amp;{' '}
+                <code className="font-mono font-semibold text-slate-800">GMAIL_APP_PASSWORD</code> (gửi trực tiếp tới mọi email khách hàng không cần mua tên miền riêng), và tự động chuyển sang{' '}
+                <strong className="text-slate-800">Resend</strong> (<code className="font-mono">RESEND_API_KEY</code>) làm kênh dự phòng.
+              </p>
+              <div className="mt-3 grid grid-cols-1 items-end gap-2.5 sm:grid-cols-12">
+                <div className="sm:col-span-8">
+                  <label htmlFor="shop-test-email-to" className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Email nhận thử
+                  </label>
+                  <input
+                    id="shop-test-email-to"
+                    type="email"
+                    value={testEmailTo}
+                    onChange={(e) => setTestEmailTo(e.target.value)}
+                    placeholder="nhap-email-nhan-thu@gmail.com"
+                    className={`${inputClass} bg-white`}
+                  />
+                </div>
+                <div className="sm:col-span-4">
+                  <button
+                    type="button"
+                    onClick={handleSendTestEmail}
+                    disabled={testingEmail}
+                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
+                  >
+                    <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                    {testingEmail
+                      ? 'Đang gửi Email...'
+                      : payosConfig?.emailProvider === 'gmail'
+                        ? 'Gửi Email thử (Gmail SMTP)'
+                        : payosConfig?.emailProvider === 'resend'
+                          ? 'Gửi Email thử (Resend)'
+                          : 'Gửi Email thử'}
+                  </button>
+                </div>
+              </div>
+              {testEmailResult && (
+                <div
+                  className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
+                    testEmailResult.ok
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-rose-200 bg-rose-50 text-rose-800'
+                  }`}
+                >
+                  <p className="font-semibold">{testEmailResult.message}</p>
+                  {(testEmailResult.providerLabel || testEmailResult.fromEmail) && (
+                    <p className="mt-0.5 font-mono text-[11px] opacity-85">
+                      {[
+                        testEmailResult.providerLabel ? `Kênh: ${testEmailResult.providerLabel}` : '',
+                        testEmailResult.fromEmail ? `Địa chỉ gửi: ${testEmailResult.fromEmail}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

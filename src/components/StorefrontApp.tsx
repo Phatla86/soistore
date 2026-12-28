@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUp, BookOpen, Camera, Check, ChevronDown, Copy, Eye, Gift, Globe, Heart, Layers, Moon, PackageSearch, Paintbrush, Palette, Phone, Scale, Search, ShieldCheck, ShoppingBag, SlidersHorizontal, Star, Sun, Users, X, Zap } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import heroCampaignImg from '../assets/images/hero_tshirt_campaign_1797908455941.jpg';
@@ -198,7 +198,22 @@ export function StorefrontApp() {
   const [groupOrderProduct, setGroupOrderProduct] = useState<Product | null>(null);
   const featuredReveal = useScrollReveal<HTMLElement>();
   const recentReveal = useScrollReveal<HTMLElement>();
+  const footerRef = useRef<HTMLElement | null>(null);
+  const [footerInView, setFooterInView] = useState(false);
   const ext = useStoreExtensions();
+
+  useEffect(() => {
+    const el = footerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setFooterInView(Boolean(entries[0]?.isIntersecting));
+      },
+      { threshold: 0.05 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const canCustomerSwitchTheme = shopInfo.allowCustomerThemeSwitch !== false;
   const resolvedDefaultTheme: GenZThemeId = shopInfo.defaultTheme || 'y2k';
@@ -828,7 +843,7 @@ export function StorefrontApp() {
           <div className="soi-marquee-wrap border-b border-[var(--color-hairline)] bg-[var(--color-ink)] py-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--color-acid)]">
             <div className="soi-marquee-track font-mono">
               {[0, 1].map((dup) => (
-                <div key={dup} className="flex shrink-0 items-center gap-6 px-4">
+                <div key={dup} className="flex min-w-max shrink-0 items-center gap-6 whitespace-nowrap px-4">
                   <span>NEW DROP · COTTON 280GSM DÀY DẶN</span>
                   <span aria-hidden="true">◆</span>
                   <span>COMBO {shopInfo.combo2DiscountPct}%–{shopInfo.combo3DiscountPct}% KHI MUA TỪ 2–3 ÁO</span>
@@ -1887,7 +1902,7 @@ export function StorefrontApp() {
         )}
       </main>
 
-      <footer className="border-t border-[#E4E4E0] bg-white pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-0">
+      <footer ref={footerRef} className="border-t border-[#E4E4E0] bg-white pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-0">
         <div className="mx-auto w-full max-w-[1680px] px-4 py-4 text-xs text-[#52525B] sm:px-6 md:pr-28 lg:pl-10 lg:pr-28 xl:pl-12 xl:pr-28 2xl:pl-16 2xl:pr-28">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 whitespace-nowrap">
@@ -2707,8 +2722,8 @@ export function StorefrontApp() {
         </div>
       )}
 
-      {suiteMeta.socialProofEnabled && !suiteHubOpen && (
-        <div className="fixed bottom-20 left-4 z-30 hidden max-w-xs rounded-xl border border-stone-200 bg-white/95 px-3.5 py-2.5 text-xs shadow-md backdrop-blur md:block">
+      {suiteMeta.socialProofEnabled && !suiteHubOpen && !footerInView && (
+        <div className="fixed bottom-24 left-4 z-30 hidden max-w-xs rounded-xl border border-stone-200 bg-white/95 px-3.5 py-2.5 text-xs shadow-md backdrop-blur md:block">
           <p className="font-semibold text-[#141413]">
             {(suiteMeta.socialProofNames || 'Minh Anh').split(',')[0]?.trim()} vừa đặt đơn tại {shopInfo.brandName || 'SỢI STORE'}
           </p>

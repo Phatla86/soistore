@@ -12,11 +12,17 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        includeAssets: [
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'assets/branding/icon-social.png',
+        ],
         manifest: {
           id: '/',
-          name: 'SỢI Studio — Áo Thun Thời Trang Nam Nữ',
-          short_name: 'SỢI Studio',
+          name: 'SỢI STORE — Áo Thun Thời Trang Nam Nữ',
+          short_name: 'SỢI STORE',
           description: 'Cửa hàng áo thun thời trang nam nữ unisex với đồng bộ thời gian thực và thanh toán trực tuyến.',
           theme_color: '#141413',
           background_color: '#F7F7F5',
@@ -31,7 +37,7 @@ export default defineConfig(() => {
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/assets/branding/icon-social.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',

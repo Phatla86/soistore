@@ -2,6 +2,7 @@ import type { Order, Product, Review, SizeOption } from '../types';
 import type { GroupOrderRoom } from './operationsPro';
 import type { GenZThemeId } from './genzThemes';
 import type { KolMediaKitAsset } from './upgradeFeatures';
+import type { AbandonedCartRecord, LiveOrderHold } from './growthAutomation';
 
 export interface StoreCmsSettings {
   announcementEnabled: boolean;
@@ -345,6 +346,8 @@ export interface StoreExtensionsPayload {
   adminChecklist?: AdminChecklistItem[];
   groupOrders?: GroupOrderRoom[];
   kolMediaKit?: KolMediaKitAsset[];
+  liveHolds?: LiveOrderHold[];
+  abandonedCarts?: AbandonedCartRecord[];
 }
 
 export const LOYALTY_REWARD_OPTIONS: RewardOption[] = [

@@ -49,6 +49,7 @@ import {
   evaluateVoucher,
   findBestVoucher,
   findOrdersForLookup,
+  formatPaymentMethodLabel,
   generateOrderCode,
   generateReferralCode,
   getOrderTimestampValue,
@@ -210,7 +211,13 @@ interface AppContextValue {
   uniformRequests: UniformRequest[];
   restockAlerts: RestockAlert[];
   customerNotifications: CustomerNotificationLog[];
-  notifyServiceConfig: { zaloZnsConfigured: boolean; emailConfigured: boolean; webhookConfigured: boolean } | null;
+  notifyServiceConfig: {
+    zaloZnsConfigured: boolean;
+    emailConfigured: boolean;
+    emailProvider?: 'gmail' | 'resend' | 'none';
+    resolvedFromEmail?: string;
+    webhookConfigured: boolean;
+  } | null;
   refreshAdminOpsData: () => Promise<void>;
 
   // Cart & Orders
@@ -388,6 +395,7 @@ interface AppContextValue {
   attachOrderPackingProof: (orderId: string, packingProofUrl: string, packedBy?: string) => Promise<void>;
   deleteOrder: (orderId: string) => Promise<void>;
   createOrderWaybill: (order: Order, carrier?: ShippingCarrier) => Promise<string | null>;
+  syncOrderWaybillStatus: (order: Order) => Promise<void>;
   updateReturnRequestStatus: (requestId: string, status: ReturnRequestStatus, adminNote: string) => Promise<void>;
   updateUniformRequestStatus: (id: string, status: UniformRequestStatus, adminNote: string) => Promise<void>;
   notifyRestockAlerts: (filter: { alertId?: string; productId?: string; color?: string; size?: SizeOption; force?: boolean }) => Promise<number>;
@@ -535,6 +543,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [notifyServiceConfig, setNotifyServiceConfig] = useState<{
     zaloZnsConfigured: boolean;
     emailConfigured: boolean;
+    emailProvider?: 'gmail' | 'resend' | 'none';
+    resolvedFromEmail?: string;
     webhookConfigured: boolean;
   } | null>(null);
 
@@ -711,7 +721,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (nRes?.ok) {
         const d = (await nRes.json()) as {
           items?: CustomerNotificationLog[];
-          config?: { zaloZnsConfigured: boolean; emailConfigured: boolean; webhookConfigured: boolean };
+          config?: {
+            zaloZnsConfigured: boolean;
+            emailConfigured: boolean;
+            emailProvider?: 'gmail' | 'resend' | 'none';
+            resolvedFromEmail?: string;
+            webhookConfigured: boolean;
+          };
         };
         if (Array.isArray(d.items)) setCustomerNotifications(d.items);
         if (d.config) setNotifyServiceConfig(d.config);
@@ -2126,6 +2142,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, [vouchers, shopInfo.freeShipThreshold]);
 
+  const syncedAdminVouchers = useMemo(() => {
+    return adminVouchers.map((v) => {
+      if (v.code.toUpperCase() === 'FREESHIP' && shopInfo.freeShipThreshold > 0) {
+        const label = `Freeship đơn từ ${shopInfo.freeShipThreshold.toLocaleString('vi-VN')}₫`;
+        return {
+          ...v,
+          title: label,
+          minOrderAmount: shopInfo.freeShipThreshold,
+          description: label,
+        };
+      }
+      return v;
+    });
+  }, [adminVouchers, shopInfo.freeShipThreshold]);
+
   const allUsableVouchers = useMemo(() => {
     const byCode = new Map<string, Voucher>();
     const normalizeVoucher = (v: Voucher): Voucher => {
@@ -2859,6 +2890,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               orderCode: orderData.orderCode,
               waybillCode: orderData.waybillCode,
               total: orderData.total,
+              shippingAddress: orderData.shippingAddress,
+              paymentMethodLabel: formatPaymentMethodLabel(orderData.paymentMethod),
+              items: orderData.items.map((it) => ({
+                name: it.name,
+                color: it.color,
+                size: it.size,
+                quantity: it.quantity,
+                price: it.price,
+              })),
             }),
           }).catch(() => {});
         }
@@ -4172,17 +4212,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             customerEmail: order.customerEmail || '',
             shippingAddress: order.shippingAddress,
             codAmount: order.paymentMethod === 'cod' ? order.total : 0,
+            subtotal: order.subtotal,
           }),
         });
-        const data = (await resp.json().catch(() => ({}))) as { waybillCode?: string; carrier?: ShippingCarrier; error?: string };
+        const data = (await resp.json().catch(() => ({}))) as {
+          waybillCode?: string;
+          carrier?: ShippingCarrier;
+          shippingFee?: number;
+          trackingNote?: string;
+          mode?: 'live' | 'simulated';
+          simulatedWarning?: string;
+          error?: string;
+        };
         if (!resp.ok || !data.waybillCode) {
-          throw new Error(data.error || 'Không thể tạo mã vận đơn.');
+          throw new Error(data.error || 'Không thể đẩy vận đơn.');
         }
 
         const nextCarrier = normalizeCarrier(data.carrier || carrier);
         const waybillCode = data.waybillCode;
-        const trackingNote = `Đã lên vận đơn ${nextCarrier.toUpperCase()}: ${waybillCode}`;
-        const nextStatus: OrderStatus = order.status === 'pending' ? 'confirmed' : order.status;
+        const actualFee = typeof data.shippingFee === 'number' && data.shippingFee >= 0 ? data.shippingFee : order.shippingFee;
+        const trackingNote =
+          data.trackingNote ||
+          `[${nextCarrier.toUpperCase()} ${waybillCode}] Đã đẩy vận đơn${data.mode === 'simulated' ? ' (Chế độ mô phỏng)' : ''}`;
+        const nextStatus: OrderStatus = 'shipping';
 
         if (order.isGuest || order.id.startsWith('guest-')) {
           await refreshGuestOrders();
@@ -4190,6 +4242,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           await updateDoc(doc(db, 'orders', order.id), {
             status: nextStatus,
             shippingCarrier: nextCarrier,
+            shippingFee: actualFee,
             waybillCode,
             trackingNote,
             updatedAt: serverTimestamp(),
@@ -4214,15 +4267,92 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           emitWs('order:status_changed', { orderCode: order.orderCode, status: nextStatus });
         }
 
-        await writeAuditLog('shipping.waybill', 'order', order.id, `Tạo mã vận đơn ${waybillCode} (${nextCarrier.toUpperCase()}) cho ${order.orderCode}`);
-        notify(`Đã lên vận đơn ${waybillCode} thành công!`, 'success');
+        await writeAuditLog(
+          'shipping.waybill',
+          'order',
+          order.id,
+          `Đẩy vận đơn ${waybillCode} (${nextCarrier.toUpperCase()}, ${data.mode === 'live' ? 'Live' : 'Mô phỏng'}, phí ${actualFee}₫) cho ${order.orderCode}`,
+        );
+        if (data.mode === 'simulated' && data.simulatedWarning) {
+          notify(`Đã tạo vận đơn ${waybillCode} & chuyển Đang giao — ${data.simulatedWarning}`, 'info');
+        } else {
+          notify(`Đã đẩy vận đơn ${waybillCode} (${nextCarrier.toUpperCase()}) & chuyển sang Đang giao!`, 'success');
+        }
         return waybillCode;
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Không thể tạo mã vận đơn.', 'error');
+        notify(err instanceof Error ? err.message : 'Không thể đẩy vận đơn.', 'error');
         return null;
       }
     },
     [isAdmin, shopInfo.defaultCarrier, getAdminAuthHeaders, refreshGuestOrders, emitWs, writeAuditLog, notify],
+  );
+
+  const syncOrderWaybillStatus = useCallback(
+    async (order: Order): Promise<void> => {
+      if (!isAdmin || !order.waybillCode) return;
+      const carrier = normalizeCarrier(order.shippingCarrier || shopInfo.defaultCarrier);
+      try {
+        const headers = {
+          'Content-Type': 'application/json',
+          ...(await getAdminAuthHeaders()),
+        };
+        const resp = await fetch('/api/shipping/sync-status', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            orderId: order.id,
+            orderCode: order.orderCode,
+            carrier,
+            waybillCode: order.waybillCode,
+            currentTrackingNote: order.trackingNote || '',
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as {
+          trackingNote?: string;
+          nextStatus?: OrderStatus;
+          mode?: 'live' | 'simulated';
+          error?: string;
+        };
+        if (!resp.ok || !data.trackingNote) {
+          throw new Error(data.error || 'Không thể đồng bộ trạng thái vận đơn.');
+        }
+
+        const nextStatus: OrderStatus =
+          order.status === 'cancelled' ? 'cancelled' : data.nextStatus || order.status;
+
+        if (order.isGuest || order.id.startsWith('guest-')) {
+          await refreshGuestOrders();
+        } else {
+          await updateDoc(doc(db, 'orders', order.id), {
+            status: nextStatus,
+            trackingNote: data.trackingNote,
+            updatedAt: serverTimestamp(),
+          });
+          const phoneHash = await computePhoneLookupHash(order.customerPhone);
+          updateDoc(doc(db, 'orderCodeIndex', order.orderCode), {
+            status: nextStatus,
+            trackingNote: data.trackingNote,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+          if (phoneHash) {
+            updateDoc(doc(db, 'phoneOrderIndex', phoneHash, 'entries', order.id), {
+              status: nextStatus,
+              trackingNote: data.trackingNote,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+          emitWs('order:status_changed', { orderCode: order.orderCode, status: nextStatus });
+        }
+
+        notify(
+          `${data.mode === 'simulated' ? '[Mô phỏng] ' : ''}${data.trackingNote}`,
+          nextStatus === 'delivered' ? 'success' : 'info',
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Lỗi đồng bộ trạng thái giao hàng.', 'error');
+      }
+    },
+    [isAdmin, shopInfo.defaultCarrier, getAdminAuthHeaders, refreshGuestOrders, emitWs, notify],
   );
 
   const combinedReturnRequests = useMemo(() => {
@@ -4837,7 +4967,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     reviews,
     catalogLoading,
     adminProducts,
-    adminVouchers,
+    adminVouchers: syncedAdminVouchers,
     adminOrders: combinedAdminOrders,
     adminReviews,
     adminMembers,
@@ -4926,6 +5056,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     attachOrderPackingProof,
     deleteOrder,
     createOrderWaybill,
+    syncOrderWaybillStatus,
     updateReturnRequestStatus,
     updateUniformRequestStatus,
     notifyRestockAlerts,

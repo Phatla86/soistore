@@ -512,7 +512,8 @@ export type CustomerNotificationEvent =
   | 'order_confirmed'
   | 'shipping_waybill'
   | 'order_delivered'
-  | 'back_in_stock';
+  | 'back_in_stock'
+  | 'abandoned_cart';
 
 export interface CustomerNotificationLog {
   id: string;
@@ -528,6 +529,8 @@ export interface CustomerNotificationLog {
   message: string;
   deliveryMode: 'live' | 'recorded';
   status: 'sent' | 'recorded' | 'failed';
+  fromEmail?: string;
+  errorMessage?: string;
   createdAt: string;
 }
 

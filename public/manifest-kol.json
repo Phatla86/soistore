@@ -1,0 +1,33 @@
+{
+  "id": "/kol",
+  "name": "SỢI KOL — Cổng Đối Tác",
+  "short_name": "SỢI KOL",
+  "description": "Cổng đối tác KOL & CTV SỢI STORE: theo dõi click, đơn hàng, hoa hồng thời gian thực, rút tiền và kho media kit.",
+  "start_url": "/kol",
+  "scope": "/kol",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#7c3aed",
+  "background_color": "#ffffff",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/assets/branding/icon-kol-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/branding/icon-kol-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/branding/icon-kol-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -438,7 +438,10 @@ export function computeNextSimulatedCarrierCheckpoint(
   };
 }
 
-const RESEND_FALLBACK_FROM = 'onboarding@resend.dev';
+export const DEFAULT_PUBLIC_APP_URL = 'https://soistore.id.vn';
+export const DEFAULT_RESEND_FROM_ADDRESS = 'donhang@soistore.id.vn';
+export const DEFAULT_RESEND_FROM_HEADER = 'SỢI STORE <donhang@soistore.id.vn>';
+
 const RESEND_BLOCKED_FREE_DOMAINS = new Set([
   'gmail.com',
   'googlemail.com',
@@ -449,49 +452,95 @@ const RESEND_BLOCKED_FREE_DOMAINS = new Set([
   'live.com',
   'icloud.com',
   'soistudio.vn',
+  'soistore.vn',
+  'example.com',
 ]);
 
 /**
- * Resolves a safe sender address for Resend.
- * Prioritizes process.env.NOTIFY_FROM_EMAIL; automatically falls back to
- * `onboarding@resend.dev` if unset, invalid, a free webmail domain
- * (@gmail.com / @yahoo.com / @outlook.com), or an unverified default domain (soistudio.vn).
+ * Resolves the canonical public storefront URL for order tracking, invoices, and KOL links.
+ * Defaults to https://soistore.id.vn whenever APP_URL is unset or invalid.
  */
-export function resolveResendFromEmail(envFromEmail?: string | null): {
+export function resolvePublicStoreUrl(rawAppUrl?: string | null): string {
+  const clean = (rawAppUrl || '').trim().replace(/\/+$/, '');
+  if (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(clean)) {
+    return clean;
+  }
+  return DEFAULT_PUBLIC_APP_URL;
+}
+
+/**
+ * Extracts pure email address from either `user@domain.com` or `Display Name <user@domain.com>`.
+ */
+export function extractEmailAddress(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>/);
+  if (match?.[1]) return match[1].trim();
+  return trimmed;
+}
+
+/**
+ * Resolves a verified sender address and RFC-5322 From header for Resend.
+ * Reads RESEND_FROM_EMAIL -> EMAIL_FROM -> NOTIFY_FROM_EMAIL.
+ * Automatically defaults to `SỢI STORE <donhang@soistore.id.vn>` if empty, invalid,
+ * consumer webmail, unverified domain, or sandbox `onboarding@resend.dev`.
+ */
+export function resolveResendFromEmail(
+  envFromEmail?: string | null,
+  fallbackCandidates?: Array<string | undefined | null>,
+): {
   email: string;
+  fromHeader: string;
   usedFallback: boolean;
   reason?: string;
 } {
-  const raw = (envFromEmail || '').trim().toLowerCase();
-  if (!raw || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+  const candidates = [envFromEmail, ...(fallbackCandidates || [])]
+    .map((v) => (v || '').trim())
+    .filter(Boolean);
+
+  for (const candidate of candidates) {
+    const addr = extractEmailAddress(candidate);
+    if (!addr || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr)) continue;
+    const lowerAddr = addr.toLowerCase();
+    const domain = lowerAddr.split('@')[1] || '';
+    if (lowerAddr === 'onboarding@resend.dev' || RESEND_BLOCKED_FREE_DOMAINS.has(domain)) {
+      continue;
+    }
+    const cleanHeader =
+      candidate.includes('<') && candidate.includes('>')
+        ? candidate.replace(/[\r\n]+/g, ' ').trim()
+        : `SỢI STORE <${addr}>`;
     return {
-      email: RESEND_FALLBACK_FROM,
-      usedFallback: true,
-      reason: 'Chưa cấu hình NOTIFY_FROM_EMAIL — tự động dùng onboarding@resend.dev',
+      email: addr,
+      fromHeader: cleanHeader,
+      usedFallback: false,
     };
   }
-  const domain = raw.split('@')[1] || '';
-  if (RESEND_BLOCKED_FREE_DOMAINS.has(domain)) {
-    return {
-      email: RESEND_FALLBACK_FROM,
-      usedFallback: true,
-      reason: `Domain @${domain} chưa xác minh trên Resend — tự động fallback về onboarding@resend.dev`,
-    };
-  }
-  return { email: raw, usedFallback: false };
+
+  return {
+    email: DEFAULT_RESEND_FROM_ADDRESS,
+    fromHeader: DEFAULT_RESEND_FROM_HEADER,
+    usedFallback: candidates.length > 0,
+    reason:
+      candidates.length > 0
+        ? `Tự động chuyển sang tên miền chính thức ${DEFAULT_RESEND_FROM_HEADER}`
+        : `Mặc định tên miền đã xác thực ${DEFAULT_RESEND_FROM_HEADER}`,
+  };
 }
 
 export type EmailProviderId = 'gmail' | 'resend' | 'none';
 
 /**
  * Resolves the active transactional email provider.
- * Prioritizes Gmail SMTP when both GMAIL_USER (valid email) and GMAIL_APP_PASSWORD are set,
- * otherwise falls back to Resend when RESEND_API_KEY is configured.
+ * Uses Resend (`soistore.id.vn`) as primary whenever RESEND_API_KEY is configured,
+ * with Gmail SMTP (`GMAIL_USER` + `GMAIL_APP_PASSWORD`) supported alongside/fallback.
  */
 export function resolveActiveEmailProvider(env: {
   gmailUser?: string | null;
   gmailAppPassword?: string | null;
   resendApiKey?: string | null;
+  resendFromEmail?: string | null;
+  emailFrom?: string | null;
   notifyFromEmail?: string | null;
 }): {
   emailConfigured: boolean;
@@ -500,6 +549,7 @@ export function resolveActiveEmailProvider(env: {
   gmailConfigured: boolean;
   resendConfigured: boolean;
   fromEmail: string;
+  fromHeader: string;
   fromFallbackReason: string;
 } {
   const gmailUser = (env.gmailUser || '').trim();
@@ -510,6 +560,20 @@ export function resolveActiveEmailProvider(env: {
     gmailUser && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(gmailUser) && gmailAppPassword.length > 0,
   );
   const resendConfigured = resendApiKey.length > 0;
+  const resolvedResend = resolveResendFromEmail(env.resendFromEmail, [env.emailFrom, env.notifyFromEmail]);
+
+  if (resendConfigured) {
+    return {
+      emailConfigured: true,
+      emailProvider: 'resend',
+      providerLabel: 'Resend',
+      gmailConfigured,
+      resendConfigured: true,
+      fromEmail: resolvedResend.email,
+      fromHeader: resolvedResend.fromHeader,
+      fromFallbackReason: resolvedResend.reason || '',
+    };
+  }
 
   if (gmailConfigured) {
     return {
@@ -517,22 +581,10 @@ export function resolveActiveEmailProvider(env: {
       emailProvider: 'gmail',
       providerLabel: 'Gmail SMTP',
       gmailConfigured: true,
-      resendConfigured,
+      resendConfigured: false,
       fromEmail: gmailUser,
+      fromHeader: formatSafeFromHeader('SỢI STORE', gmailUser),
       fromFallbackReason: '',
-    };
-  }
-
-  const resolvedResend = resolveResendFromEmail(env.notifyFromEmail);
-  if (resendConfigured) {
-    return {
-      emailConfigured: true,
-      emailProvider: 'resend',
-      providerLabel: 'Resend',
-      gmailConfigured: false,
-      resendConfigured: true,
-      fromEmail: resolvedResend.email,
-      fromFallbackReason: resolvedResend.reason || '',
     };
   }
 
@@ -542,8 +594,9 @@ export function resolveActiveEmailProvider(env: {
     providerLabel: 'Chưa cấu hình',
     gmailConfigured: false,
     resendConfigured: false,
-    fromEmail: '',
-    fromFallbackReason: '',
+    fromEmail: resolvedResend.email,
+    fromHeader: resolvedResend.fromHeader,
+    fromFallbackReason: resolvedResend.reason || '',
   };
 }
 
@@ -580,6 +633,7 @@ export function buildBrandedOrderEmailHtml(params: {
   total?: number;
   items?: BrandedEmailItem[];
   message: string;
+  appUrl?: string;
 }): string {
   const brand = escapeHtmlText(params.shopInfo.brandName || 'SỢI STORE');
   const hotline = escapeHtmlText(params.shopInfo.hotline || '');
@@ -592,6 +646,12 @@ export function buildBrandedOrderEmailHtml(params: {
   const paymentLabel = params.paymentMethodLabel ? escapeHtmlText(params.paymentMethodLabel) : '';
   const messageHtml = escapeHtmlText(params.message).replace(/\n/g, '<br/>');
   const items = Array.isArray(params.items) ? params.items.slice(0, 20) : [];
+  const baseUrl = resolvePublicStoreUrl(params.appUrl);
+  const trackUrl = params.orderCode
+    ? `${baseUrl}/?track=${encodeURIComponent(params.orderCode)}`
+    : `${baseUrl}/`;
+  const safeTrackUrl = escapeHtmlText(trackUrl);
+  const safeBaseUrl = escapeHtmlText(baseUrl);
 
   const itemsRowsHtml =
     items.length > 0
@@ -671,6 +731,14 @@ export function buildBrandedOrderEmailHtml(params: {
         <p style="margin:0;font-size:14px;line-height:1.6;color:#3f3f46;">${messageHtml}</p>
         ${itemsRowsHtml}
         ${metaBoxHtml}
+        <div style="margin-top:20px;text-align:center;">
+          <a href="${safeTrackUrl}" style="display:inline-block;padding:11px 22px;background:#111113;color:#d9ff00;text-decoration:none;font-size:13px;font-weight:800;border-radius:10px;">
+            ${orderCode ? 'Theo dõi đơn hàng &amp; Hóa đơn' : 'Truy cập SỢI STORE'}
+          </a>
+          <div style="margin-top:8px;font-size:11px;color:#71717a;">
+            <a href="${safeBaseUrl}" style="color:#52525b;text-decoration:underline;">${safeBaseUrl}</a>
+          </div>
+        </div>
         <p style="margin:20px 0 0;font-size:12px;line-height:1.6;color:#71717a;">
           Hỗ trợ đổi size trong ${returnDays} ngày toàn quốc. Nếu cần hỗ trợ nhanh, vui lòng liên hệ Hotline <strong>${hotline}</strong>${address ? ` · ${address}` : ''}.
         </p>

@@ -40,6 +40,7 @@ import {
   type KolLeaderboardItem,
 } from '../utils/features';
 import { PaymentQR } from './PaymentQR';
+import { PWAInstallButton } from './PWAControls';
 import { ToastStack } from './ToastStack';
 import { canAccessAdminSection } from '../utils/commerce';
 import { syncAffiliatesCloudBridge } from '../lib/affiliateFirestore';
@@ -532,6 +533,7 @@ export function AffiliateDashboard({ onNavigateStore }: AffiliateDashboardProps)
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <PWAInstallButton portal="kol" variant="violet" compact />
             {data ? (
               <>
                 <span className="hidden rounded-lg border border-[#1D4ED8]/25 bg-[#EFF6FF] px-2.5 py-1.5 font-mono text-xs font-bold text-[#1D4ED8] sm:inline-block">

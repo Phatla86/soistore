@@ -593,7 +593,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() => loadStringArray(RECENT_VIEWED_KEY));
   const [restockSubscribedKeys, setRestockSubscribedKeys] = useState<string[]>(() => loadStringArray(RESTOCK_SUBS_KEY));
   const [flashSale, setFlashSale] = useState<FlashSaleSettings | null>(null);
-  const [shopInfo, setShopInfo] = useState<ShopInfo>(() => ({ ...DEFAULT_SHOP_INFO }));
+  const [shopInfo, setShopInfo] = useState<ShopInfo>(() => {
+    if (typeof window !== 'undefined') {
+      const bootBrand = (
+        window as unknown as {
+          __INITIAL_BRAND_SETTINGS__?: {
+            brandName?: string;
+            defaultTheme?: ShopInfo['defaultTheme'];
+            allowCustomerThemeSwitch?: boolean;
+          };
+          __INITIAL_SHOP_THEME__?: ShopInfo['defaultTheme'];
+        }
+      ).__INITIAL_BRAND_SETTINGS__;
+      const bootTheme = (window as unknown as { __INITIAL_SHOP_THEME__?: ShopInfo['defaultTheme'] })
+        .__INITIAL_SHOP_THEME__;
+      if (bootBrand || bootTheme) {
+        return mergeShopInfo({
+          ...DEFAULT_SHOP_INFO,
+          ...(bootBrand?.brandName ? { brandName: bootBrand.brandName } : {}),
+          ...(bootBrand?.defaultTheme || bootTheme
+            ? { defaultTheme: bootBrand?.defaultTheme || bootTheme }
+            : {}),
+          ...(typeof bootBrand?.allowCustomerThemeSwitch === 'boolean'
+            ? { allowCustomerThemeSwitch: bootBrand.allowCustomerThemeSwitch }
+            : {}),
+        });
+      }
+    }
+    return { ...DEFAULT_SHOP_INFO };
+  });
   const [storedQuickReplies, setStoredQuickReplies] = useState<QuickReplyTemplate[] | null>(null);
 
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -2066,11 +2094,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         throw new Error(formatFirestoreUserError(err, 'Không thể lưu thông tin shop.'));
       }
+      // Immediately refresh server-side RAM theme cache so next page load has Zero-FOUC
+      try {
+        const headers = await getAdminAuthHeaders();
+        await fetch('/api/system/refresh-theme-cache', {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ shopInfo: basePayload }),
+        });
+      } catch {
+        // non-blocking cache refresh
+      }
       emitWs('shop:updated', { brandName: payload.brandName });
       await writeAuditLog('shop.update', 'settings', 'shop', `Cập nhật thông tin shop (${payload.brandName})`);
       notify('Đã lưu và đồng bộ thông tin shop.', 'success');
     },
-    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, emitWs, writeAuditLog, notify],
+    [isAdmin, isBootstrapAdmin, adminRoleTitle, adminAllowedSections, getAdminAuthHeaders, emitWs, writeAuditLog, notify],
   );
 
   const quickReplies = useMemo(

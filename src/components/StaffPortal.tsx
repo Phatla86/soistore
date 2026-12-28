@@ -48,6 +48,7 @@ import { AdminShopInfoTab } from './AdminShopInfoTab';
 import { AdminWorkspacePanel } from './AdminWorkspacePanel';
 import { BatchPrintModal } from './BatchPrintModal';
 import { PackingProofModal } from './PackingProofModal';
+import { PWAInstallButton } from './PWAControls';
 import { QrOrderScannerModal } from './QrOrderScannerModal';
 import {
   StaffAnalyticsPanel,
@@ -318,13 +319,16 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
           >
             Đăng nhập Google nhân viên
           </button>
-          <button
-            type="button"
-            onClick={onExitToStore}
-            className="mt-4 block w-full text-center text-xs font-medium text-zinc-400 hover:text-white"
-          >
-            ← Quay lại cửa hàng khách
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <PWAInstallButton portal="staff" variant="teal" compact />
+            <button
+              type="button"
+              onClick={onExitToStore}
+              className="text-xs font-medium text-zinc-400 hover:text-white"
+            >
+              ← Quay lại cửa hàng khách
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -400,6 +404,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <PWAInstallButton portal="staff" variant="teal" compact />
             <button
               type="button"
               onClick={() => void handleRefreshPermissions()}

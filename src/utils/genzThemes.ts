@@ -11,6 +11,7 @@ export interface GenZThemeConfig {
 }
 
 export const GENZ_THEME_STORAGE_KEY = 'soi_genz_theme_v1';
+export const STORE_THEME_STORAGE_KEY = 'soi_store_theme';
 
 export const GENZ_THEMES: GenZThemeConfig[] = [
   {
@@ -83,8 +84,29 @@ export function getBrandAssets(raw: string | null | undefined): BrandAssetPair {
   return BRAND_ASSETS[theme.id];
 }
 
+function isNonStorePortalPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = (window.location.pathname || '/').toLowerCase();
+  return (
+    p === '/admin' ||
+    p.startsWith('/admin/') ||
+    p === '/staff' ||
+    p.startsWith('/staff/') ||
+    p === '/chamcong' ||
+    p.startsWith('/chamcong/') ||
+    p === '/cham-cong' ||
+    p.startsWith('/cham-cong/') ||
+    p === '/kol' ||
+    p.startsWith('/kol/') ||
+    p === '/affiliate' ||
+    p.startsWith('/affiliate/')
+  );
+}
+
 export function applyThemeFavicon(raw: string | null | undefined): void {
   if (typeof document === 'undefined') return;
+  // Preserve distinct portal icons on /admin, /staff, /chamcong, /kol
+  if (isNonStorePortalPath()) return;
   const { icon } = getBrandAssets(raw);
   const ensureLink = (rel: string, type?: string) => {
     let el = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
@@ -126,13 +148,56 @@ export function getGenZThemeById(raw: string | null | undefined): GenZThemeConfi
   return found || GENZ_THEMES[2]; // default: Y2K Drop (matches existing brand palette)
 }
 
-export function getSavedGenZThemeId(defaultTheme?: GenZThemeId): GenZThemeId {
+export function hasSavedStoreThemePreference(): boolean {
   try {
-    const saved = localStorage.getItem(GENZ_THEME_STORAGE_KEY);
-    if (saved) return getGenZThemeById(saved).id;
-    return getGenZThemeById(defaultTheme || 'y2k').id;
+    return Boolean(
+      localStorage.getItem(STORE_THEME_STORAGE_KEY) || localStorage.getItem(GENZ_THEME_STORAGE_KEY),
+    );
   } catch {
-    return getGenZThemeById(defaultTheme || 'y2k').id;
+    return false;
+  }
+}
+
+export function saveStoreThemePreference(themeId: GenZThemeId): void {
+  try {
+    localStorage.setItem(STORE_THEME_STORAGE_KEY, themeId);
+    localStorage.setItem(GENZ_THEME_STORAGE_KEY, themeId);
+  } catch {
+    // ignore storage quota/privacy restrictions
+  }
+}
+
+export function clearStoreThemePreference(): void {
+  try {
+    localStorage.removeItem(STORE_THEME_STORAGE_KEY);
+    localStorage.removeItem(GENZ_THEME_STORAGE_KEY);
+  } catch {
+    // ignore storage quota/privacy restrictions
+  }
+}
+
+export function getSavedGenZThemeId(defaultTheme?: GenZThemeId): GenZThemeId {
+  const bootTheme =
+    typeof window !== 'undefined'
+      ? ((window as unknown as { __INITIAL_SHOP_THEME__?: string }).__INITIAL_SHOP_THEME__ ||
+          document.documentElement.getAttribute('data-genz-theme') ||
+          '')
+      : '';
+  const bootBrand =
+    typeof window !== 'undefined'
+      ? (window as unknown as { __INITIAL_BRAND_SETTINGS__?: { allowCustomerThemeSwitch?: boolean } })
+          .__INITIAL_BRAND_SETTINGS__
+      : undefined;
+  const allowSwitch = bootBrand?.allowCustomerThemeSwitch !== false;
+  try {
+    if (allowSwitch) {
+      const saved =
+        localStorage.getItem(STORE_THEME_STORAGE_KEY) || localStorage.getItem(GENZ_THEME_STORAGE_KEY);
+      if (saved) return getGenZThemeById(saved).id;
+    }
+    return getGenZThemeById(bootTheme || defaultTheme || 'y2k').id;
+  } catch {
+    return getGenZThemeById(bootTheme || defaultTheme || 'y2k').id;
   }
 }
 

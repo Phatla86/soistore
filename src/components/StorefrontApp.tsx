@@ -52,12 +52,14 @@ import { BrandLogo } from './BrandLogo';
 import { PolicyModal, type PolicyTabId } from './PolicyModal';
 import {
   GENZ_THEMES,
-  GENZ_THEME_STORAGE_KEY,
   applyThemeFavicon,
+  clearStoreThemePreference,
   getLowStockAlertLabel,
   getProductSizeStock,
   getSavedGenZThemeId,
+  hasSavedStoreThemePreference,
   rankTopBestSellers,
+  saveStoreThemePreference,
   type GenZThemeId,
 } from '../utils/genzThemes';
 
@@ -179,13 +181,7 @@ export function StorefrontApp() {
   const [heroBannerFailed, setHeroBannerFailed] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [genzTheme, setGenzTheme] = useState<GenZThemeId>(() => getSavedGenZThemeId(shopInfo.defaultTheme));
-  const [hasUserThemeOverride, setHasUserThemeOverride] = useState<boolean>(() => {
-    try {
-      return Boolean(localStorage.getItem(GENZ_THEME_STORAGE_KEY));
-    } catch {
-      return false;
-    }
-  });
+  const [hasUserThemeOverride, setHasUserThemeOverride] = useState<boolean>(() => hasSavedStoreThemePreference());
   const [themePopoverOpen, setThemePopoverOpen] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTabId>('privacy');
@@ -222,11 +218,7 @@ export function StorefrontApp() {
     if (!canCustomerSwitchTheme) {
       setThemePopoverOpen(false);
       setHasUserThemeOverride(false);
-      try {
-        localStorage.removeItem(GENZ_THEME_STORAGE_KEY);
-      } catch {
-        // ignore storage errors
-      }
+      clearStoreThemePreference();
       setGenzTheme(resolvedDefaultTheme);
       document.documentElement.dataset.genzTheme = resolvedDefaultTheme;
       applyThemeFavicon(resolvedDefaultTheme);
@@ -247,11 +239,7 @@ export function StorefrontApp() {
     if (!canCustomerSwitchTheme) return;
     setGenzTheme(nextTheme);
     setHasUserThemeOverride(true);
-    try {
-      localStorage.setItem(GENZ_THEME_STORAGE_KEY, nextTheme);
-    } catch {
-      // ignore storage errors
-    }
+    saveStoreThemePreference(nextTheme);
     setThemePopoverOpen(false);
   };
 
@@ -1340,6 +1328,9 @@ export function StorefrontApp() {
                   <img
                     src={(!heroBannerFailed && ext.cms.heroBannerUrl) || heroCampaignImg}
                     alt={`Bộ sưu tập áo thun heavyweight nam nữ ${shopInfo.brandName || 'SỢI STORE'}`}
+                    width={1200}
+                    height={750}
+                    fetchPriority="high"
                     decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => {

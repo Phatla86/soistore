@@ -19,7 +19,12 @@ interface BrandLogoProps {
 
 function readActiveThemeId(): GenZThemeId {
   if (typeof document === 'undefined') return 'y2k';
-  return getGenZThemeById(document.documentElement.getAttribute('data-genz-theme')).id;
+  const fromDom = document.documentElement.getAttribute('data-genz-theme');
+  const fromWindow =
+    typeof window !== 'undefined'
+      ? (window as unknown as { __INITIAL_SHOP_THEME__?: string }).__INITIAL_SHOP_THEME__
+      : '';
+  return getGenZThemeById(fromDom || fromWindow).id;
 }
 
 export function BrandLogo({
@@ -81,9 +86,11 @@ export function BrandLogo({
         <img
           src={assets.logo}
           alt={altText}
+          width={1240}
+          height={380}
           onError={() => setFailed(true)}
           decoding="async"
-          className={`${heightCls} w-auto shrink-0 object-contain`}
+          className={`${heightCls} aspect-[1240/380] w-auto shrink-0 object-contain`}
         />
       </span>
     );
@@ -96,9 +103,11 @@ export function BrandLogo({
       <img
         src={assets.logo}
         alt={altText}
+        width={1240}
+        height={380}
         onError={() => setFailed(true)}
         decoding="async"
-        className={`${heightCls} w-auto shrink-0 object-contain mix-blend-multiply dark:mix-blend-normal`}
+        className={`${heightCls} aspect-[1240/380] w-auto shrink-0 object-contain mix-blend-multiply dark:mix-blend-normal`}
       />
     </span>
   );

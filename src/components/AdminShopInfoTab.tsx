@@ -1621,11 +1621,11 @@ export function AdminShopInfoTab() {
                             : 'border-amber-200 bg-amber-50 text-amber-800'
                       }`}
                     >
-                      {payosConfig.emailProvider === 'gmail'
-                        ? `Đang kết nối: Gmail SMTP${payosConfig.resendConfigured ? ' (có Resend dự phòng)' : ''}`
-                        : payosConfig.emailProvider === 'resend'
-                          ? 'Đang kết nối: Resend'
-                          : 'Chưa cấu hình Gmail SMTP / Resend'}
+                      {payosConfig.emailProvider === 'resend'
+                        ? `Đang kết nối: Resend (soistore.id.vn)${payosConfig.gmailConfigured ? ' + Gmail dự phòng' : ''}`
+                        : payosConfig.emailProvider === 'gmail'
+                          ? 'Đang kết nối: Gmail SMTP'
+                          : 'Chưa cấu hình Resend / Gmail SMTP'}
                     </span>
                   )}
                 </div>
@@ -1637,10 +1637,11 @@ export function AdminShopInfoTab() {
                 )}
               </div>
               <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
-                Hệ thống ưu tiên gửi bằng <strong className="text-slate-800">Gmail SMTP</strong> khi có{' '}
-                <code className="font-mono font-semibold text-slate-800">GMAIL_USER</code> &amp;{' '}
-                <code className="font-mono font-semibold text-slate-800">GMAIL_APP_PASSWORD</code> (gửi trực tiếp tới mọi email khách hàng không cần mua tên miền riêng), và tự động chuyển sang{' '}
-                <strong className="text-slate-800">Resend</strong> (<code className="font-mono">RESEND_API_KEY</code>) làm kênh dự phòng.
+                Hệ thống ưu tiên gửi qua <strong className="text-slate-800">Resend</strong> bằng tên miền chính thức{' '}
+                <code className="font-mono font-semibold text-slate-800">donhang@soistore.id.vn</code> (khi có{' '}
+                <code className="font-mono font-semibold text-slate-800">RESEND_API_KEY</code>), và hỗ trợ{' '}
+                <strong className="text-slate-800">Gmail SMTP</strong> (<code className="font-mono">GMAIL_USER</code> &amp;{' '}
+                <code className="font-mono">GMAIL_APP_PASSWORD</code>) làm kênh dự phòng.
               </p>
               <div className="mt-3 grid grid-cols-1 items-end gap-2.5 sm:grid-cols-12">
                 <div className="sm:col-span-8">

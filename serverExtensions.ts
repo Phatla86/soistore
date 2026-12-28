@@ -55,11 +55,238 @@ import type { LoyaltyTier, ShopInfo, SizeOption, Voucher } from './src/types';
 import {
   buildAbandonedCartEmailContent,
   buildPosTelegramLines,
+  resolvePublicStoreUrl,
   type AbandonedCartItemSummary,
   type AbandonedCartRecord,
   type AbandonedCartStatus,
   type LiveOrderHold,
 } from './src/utils/growthAutomation';
+import {
+  getCollectionDocs,
+  getServerStateDoc,
+  isFirestoreConnected,
+  registerFirestoreHydrator,
+  setServerStateDoc,
+  syncCollectionDocs,
+  toFirestoreTimestamp,
+} from './serverFirestoreStore';
+
+interface AffiliateVerifierEntry {
+  verifierHash?: string;
+  emailVerifierHash?: string;
+}
+
+interface AffiliateCredentialsStore {
+  secret: string;
+  passwords: Record<string, string>;
+  verifiers: Record<string, AffiliateVerifierEntry>;
+  deletedCodes: string[];
+}
+
+let sharedExtensionsCache: StoreExtensionsPayload | null = null;
+let sharedAffiliateAuthCache: AffiliateCredentialsStore | null = null;
+let sharedStoreFile = '';
+let sharedAffiliateAuthFile = '';
+
+function normalizeLoadedExtensions(parsed: Partial<StoreExtensionsPayload>): StoreExtensionsPayload {
+  const base = defaultExtensions();
+  const hasAffiliates = Boolean(
+    parsed.affiliates && typeof parsed.affiliates === 'object' && !Array.isArray(parsed.affiliates),
+  );
+  return {
+    cms: { ...base.cms, ...(parsed.cms || {}) },
+    productMedia: parsed.productMedia && typeof parsed.productMedia === 'object' ? parsed.productMedia : {},
+    questions: Array.isArray(parsed.questions) ? parsed.questions : [],
+    articles: Array.isArray(parsed.articles) ? parsed.articles : base.articles,
+    suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
+    purchaseOrders: Array.isArray(parsed.purchaseOrders) ? parsed.purchaseOrders : [],
+    posReceipts: Array.isArray(parsed.posReceipts) ? parsed.posReceipts : [],
+    giftCards: Array.isArray(parsed.giftCards) ? parsed.giftCards : [],
+    vatInvoices: Array.isArray(parsed.vatInvoices) ? parsed.vatInvoices : [],
+    redemptions: Array.isArray(parsed.redemptions) ? parsed.redemptions : [],
+    affiliates: hasAffiliates ? parsed.affiliates! : base.affiliates,
+    payoutRequests: Array.isArray(parsed.payoutRequests) ? parsed.payoutRequests : [],
+    preOrderDrops: Array.isArray(parsed.preOrderDrops) ? parsed.preOrderDrops : base.preOrderDrops,
+    preOrderReservations: Array.isArray(parsed.preOrderReservations) ? parsed.preOrderReservations : [],
+    shiftKpis: Array.isArray(parsed.shiftKpis) ? parsed.shiftKpis : [],
+    reviewMeta: {
+      helpfulByReview:
+        parsed.reviewMeta && typeof parsed.reviewMeta.helpfulByReview === 'object'
+          ? parsed.reviewMeta.helpfulByReview
+          : {},
+      repliesByReview:
+        parsed.reviewMeta && typeof parsed.reviewMeta.repliesByReview === 'object'
+          ? parsed.reviewMeta.repliesByReview
+          : {},
+    },
+    pushSubscribers: Array.isArray(parsed.pushSubscribers) ? parsed.pushSubscribers : [],
+    adminChecklist: Array.isArray(parsed.adminChecklist) ? parsed.adminChecklist : base.adminChecklist,
+    groupOrders: Array.isArray(parsed.groupOrders) ? parsed.groupOrders : [],
+    kolMediaKit: Array.isArray(parsed.kolMediaKit) ? parsed.kolMediaKit : base.kolMediaKit,
+    liveHolds: Array.isArray(parsed.liveHolds) ? parsed.liveHolds : [],
+    abandonedCarts: Array.isArray(parsed.abandonedCarts) ? parsed.abandonedCarts : [],
+  };
+}
+
+function buildExtensionsRestPayload(data: StoreExtensionsPayload): Record<string, unknown> {
+  return {
+    cms: data.cms,
+    productMedia: data.productMedia,
+    questions: data.questions,
+    articles: data.articles,
+    suppliers: data.suppliers,
+    purchaseOrders: data.purchaseOrders,
+    posReceipts: data.posReceipts,
+    giftCards: data.giftCards,
+    vatInvoices: data.vatInvoices,
+    redemptions: data.redemptions,
+    preOrderDrops: data.preOrderDrops,
+    preOrderReservations: data.preOrderReservations,
+    shiftKpis: data.shiftKpis,
+    reviewMeta: data.reviewMeta,
+    pushSubscribers: data.pushSubscribers,
+    adminChecklist: data.adminChecklist,
+    groupOrders: data.groupOrders,
+    liveHolds: data.liveHolds || [],
+    abandonedCarts: data.abandonedCarts || [],
+  };
+}
+
+async function persistExtensionsToFirestore(data: StoreExtensionsPayload, reason: string): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const nowTs = toFirestoreTimestamp(nowIso);
+  const jobs: Array<Promise<unknown>> = [];
+  const syncAll = reason === 'init';
+  const touchAffiliates =
+    syncAll ||
+    reason === 'affiliates' ||
+    reason.startsWith('affiliate:');
+  const touchPayouts = syncAll || reason === 'payoutRequests';
+  const touchMediaKit = syncAll || reason === 'kolMediaKit';
+  const touchServerState =
+    syncAll || (!touchAffiliates && !touchPayouts && !touchMediaKit);
+
+  if (touchAffiliates) {
+    const entries = Object.values(data.affiliates || {})
+      .filter((a) => a && a.code)
+      .map((a) => {
+        const code = normalizeAffiliateCode(a.code);
+        return {
+          id: code,
+          data: {
+            code,
+            displayName: a.displayName || code,
+            contactPhone: a.contactPhone || '',
+            email: a.email || '',
+            bankInfo: a.bankInfo || '',
+            baseCommissionRatePct: Number(a.baseCommissionRatePct ?? a.commissionRatePct ?? 10),
+            commissionRatePct: Number(a.commissionRatePct ?? 10),
+            tierName: a.tierName || '',
+            clicks: Number(a.clicks || 0),
+            orders: Number(a.orders || 0),
+            pendingOrders: Number(a.pendingOrders || 0),
+            cancelledOrders: Number(a.cancelledOrders || 0),
+            revenueTotal: Number(a.revenueTotal || 0),
+            commissionTotal: Number(a.commissionTotal || 0),
+            pendingCommissionTotal: Number(a.pendingCommissionTotal || 0),
+            holdingCommissionTotal: Number(a.holdingCommissionTotal || 0),
+            unlockedCommissionTotal: Number(a.unlockedCommissionTotal || 0),
+            commissionPaid: Number(a.commissionPaid || 0),
+            active: a.active !== false,
+            hasPassword: Boolean(a.hasPassword),
+            recentOrders: Array.isArray(a.recentOrders) ? a.recentOrders.slice(0, 50) : [],
+            orderLedger: Array.isArray(a.orderLedger) ? a.orderLedger.slice(0, 250) : [],
+            notifications: Array.isArray(a.notifications) ? a.notifications.slice(0, 30) : [],
+            affiliateCreatedAt: a.createdAt || nowIso,
+            affiliateUpdatedAt: a.updatedAt || nowIso,
+            createdAt: toFirestoreTimestamp(a.createdAt || nowIso),
+            updatedAt: nowTs,
+          },
+        };
+      });
+    jobs.push(syncCollectionDocs('affiliates', entries, { pruneRemoved: true }));
+  }
+
+  if (touchPayouts) {
+    const entries = (data.payoutRequests || [])
+      .filter((p) => p && p.id)
+      .map((p) => ({
+        id: p.id,
+        data: {
+          id: p.id,
+          affiliateCode: p.affiliateCode,
+          displayName: p.displayName || p.affiliateCode,
+          amount: Number(p.amount || 0),
+          bankInfo: p.bankInfo || '',
+          note: p.note || '',
+          status: p.status || 'pending',
+          createdAtIso: p.createdAt || nowIso,
+          processedAtIso: p.processedAt || '',
+          createdAt: toFirestoreTimestamp(p.createdAt || nowIso),
+          updatedAt: nowTs,
+        },
+      }));
+    jobs.push(syncCollectionDocs('affiliatePayouts', entries, { pruneRemoved: true }));
+  }
+
+  if (touchMediaKit) {
+    const entries = (data.kolMediaKit || [])
+      .filter((m) => m && m.id)
+      .map((m) => ({
+        id: m.id,
+        data: {
+          id: m.id,
+          title: m.title,
+          mediaType: m.mediaType || 'image',
+          mediaUrl: m.mediaUrl || '',
+          productCode: m.productCode || '',
+          captionTemplate: m.captionTemplate || '',
+          hashtags: m.hashtags || '',
+          updatedAtIso: m.updatedAt || nowIso,
+          updatedAt: nowTs,
+        },
+      }));
+    jobs.push(syncCollectionDocs('kolMediaKit', entries, { pruneRemoved: true }));
+  }
+
+  if (touchServerState) {
+    jobs.push(setServerStateDoc('storeExtensions', buildExtensionsRestPayload(data)));
+  }
+
+  if (jobs.length > 0) {
+    await Promise.all(jobs);
+  }
+}
+
+async function persistAffiliateAuthToFirestore(authData: AffiliateCredentialsStore): Promise<void> {
+  const nowTs = toFirestoreTimestamp(new Date().toISOString());
+  const allCodes = new Set<string>([
+    ...Object.keys(authData.passwords || {}),
+    ...Object.keys(authData.verifiers || {}),
+  ]);
+  const credEntries = Array.from(allCodes)
+    .map((c) => normalizeAffiliateCode(c))
+    .filter(Boolean)
+    .map((code) => ({
+      id: code,
+      data: {
+        code,
+        passwordHash: authData.passwords?.[code] || '',
+        verifierHash: authData.verifiers?.[code]?.verifierHash || '',
+        emailVerifierHash: authData.verifiers?.[code]?.emailVerifierHash || '',
+        sessionSecret: authData.secret,
+        updatedAt: nowTs,
+      },
+    }));
+
+  await Promise.all([
+    syncCollectionDocs('affiliateCredentials', credEntries, { pruneRemoved: true }),
+    setServerStateDoc('affiliateAuthMeta', {
+      secret: authData.secret,
+      deletedCodes: authData.deletedCodes || [],
+    }),
+  ]);
+}
 
 function createDemoAffiliate(): AffiliateStat {
   const now = Date.now();
@@ -249,6 +476,11 @@ export function resolvePersonalVoucherFromDisk(dataDir: string, rawCode: string)
   const clean = rawCode.trim().toUpperCase();
   if (!clean) return null;
   try {
+    if (sharedExtensionsCache) {
+      const list = Array.isArray(sharedExtensionsCache.redemptions) ? sharedExtensionsCache.redemptions : [];
+      const found = list.find((r) => r.voucherCode?.toUpperCase() === clean);
+      return found ? redemptionToVoucher(found) : null;
+    }
     const storeFile = path.resolve(dataDir, 'store-extensions.json');
     if (!fs.existsSync(storeFile)) return null;
     const parsed = JSON.parse(fs.readFileSync(storeFile, 'utf8')) as Partial<StoreExtensionsPayload>;
@@ -264,26 +496,26 @@ function loadStoreSnapshotForAffiliate(dataDir: string): {
   storeFile: string;
   store: StoreExtensionsPayload;
 } {
+  const storeFile = sharedStoreFile || path.resolve(dataDir, 'store-extensions.json');
+  if (sharedExtensionsCache) {
+    return { storeFile, store: sharedExtensionsCache };
+  }
   fs.mkdirSync(dataDir, { recursive: true });
-  const storeFile = path.resolve(dataDir, 'store-extensions.json');
-  const base = defaultExtensions();
   const parsed = fs.existsSync(storeFile)
     ? (JSON.parse(fs.readFileSync(storeFile, 'utf8')) as Partial<StoreExtensionsPayload>)
     : {};
-  const hasPersistedAffiliates = Boolean(
-    parsed.affiliates && typeof parsed.affiliates === 'object' && !Array.isArray(parsed.affiliates),
-  );
-  return {
-    storeFile,
-    store: {
-      ...base,
-      ...parsed,
-      affiliates: hasPersistedAffiliates ? { ...parsed.affiliates! } : { ...base.affiliates },
-    },
-  };
+  const normalized = normalizeLoadedExtensions(parsed);
+  sharedExtensionsCache = normalized;
+  return { storeFile, store: normalized };
 }
 
 function writeStoreSnapshotForAffiliate(storeFile: string, store: StoreExtensionsPayload) {
+  sharedExtensionsCache = store;
+  if (isFirestoreConnected()) {
+    void persistExtensionsToFirestore(store, 'affiliates');
+    return;
+  }
+  fs.mkdirSync(path.dirname(storeFile), { recursive: true });
   const tmp = `${storeFile}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
   fs.renameSync(tmp, storeFile);
@@ -604,18 +836,170 @@ export function registerStoreExtensions(params: {
   fs.mkdirSync(dataDir, { recursive: true });
   const storeFile = path.resolve(dataDir, 'store-extensions.json');
   const affiliateAuthFile = path.resolve(dataDir, 'affiliate-credentials.json');
+  sharedStoreFile = storeFile;
+  sharedAffiliateAuthFile = affiliateAuthFile;
 
-  interface AffiliateVerifierEntry {
-    verifierHash?: string;
-    emailVerifierHash?: string;
+  function readLocalStoreFallback(): StoreExtensionsPayload {
+    try {
+      if (!fs.existsSync(storeFile)) return defaultExtensions();
+      const parsed = JSON.parse(fs.readFileSync(storeFile, 'utf8')) as Partial<StoreExtensionsPayload>;
+      return normalizeLoadedExtensions(parsed);
+    } catch {
+      return defaultExtensions();
+    }
   }
 
-  interface AffiliateCredentialsStore {
-    secret: string;
-    passwords: Record<string, string>;
-    verifiers: Record<string, AffiliateVerifierEntry>;
-    deletedCodes: string[];
+  function readLocalAffiliateAuthFallback(): AffiliateCredentialsStore {
+    try {
+      if (fs.existsSync(affiliateAuthFile)) {
+        const parsed = JSON.parse(fs.readFileSync(affiliateAuthFile, 'utf8')) as Partial<AffiliateCredentialsStore>;
+        if (typeof parsed.secret === 'string' && parsed.secret.length >= 16) {
+          return {
+            secret: parsed.secret,
+            passwords: parsed.passwords && typeof parsed.passwords === 'object' ? { ...parsed.passwords } : {},
+            verifiers: parsed.verifiers && typeof parsed.verifiers === 'object' ? { ...parsed.verifiers } : {},
+            deletedCodes: Array.isArray(parsed.deletedCodes)
+              ? Array.from(new Set(parsed.deletedCodes.map((c) => normalizeAffiliateCode(String(c))).filter(Boolean)))
+              : [],
+          };
+        }
+      }
+    } catch {
+      // fall through
+    }
+    return {
+      secret: crypto.randomBytes(32).toString('hex'),
+      passwords: {},
+      verifiers: {},
+      deletedCodes: [],
+    };
   }
+
+  sharedExtensionsCache = readLocalStoreFallback();
+  sharedAffiliateAuthCache = readLocalAffiliateAuthFallback();
+
+  registerFirestoreHydrator('storeExtensions', async () => {
+    if (!isFirestoreConnected()) return;
+    const [
+      remoteState,
+      affiliateDocs,
+      payoutDocs,
+      mediaKitDocs,
+      credDocs,
+      authMeta,
+    ] = await Promise.all([
+      getServerStateDoc<Partial<StoreExtensionsPayload>>('storeExtensions'),
+      getCollectionDocs<Record<string, unknown>>('affiliates', 500),
+      getCollectionDocs<Record<string, unknown>>('affiliatePayouts', 500),
+      getCollectionDocs<Record<string, unknown>>('kolMediaKit', 200),
+      getCollectionDocs<Record<string, unknown>>('affiliateCredentials', 500),
+      getServerStateDoc<{ secret?: string; deletedCodes?: string[] }>('affiliateAuthMeta'),
+    ]);
+
+    const current = sharedExtensionsCache || defaultExtensions();
+    const mergedRaw: Partial<StoreExtensionsPayload> = {
+      ...current,
+      ...(remoteState && typeof remoteState === 'object' ? remoteState : {}),
+    };
+
+    if (affiliateDocs.length > 0) {
+      const affMap: Record<string, AffiliateStat> = {};
+      for (const docItem of affiliateDocs) {
+        const d = docItem.data || {};
+        const code = normalizeAffiliateCode(String(d.code || docItem.id || ''));
+        if (!code) continue;
+        affMap[code] = {
+          ...(d as unknown as AffiliateStat),
+          code,
+          createdAt: String(d.affiliateCreatedAt || d.createdAt || new Date().toISOString()),
+          updatedAt: String(d.affiliateUpdatedAt || d.updatedAt || new Date().toISOString()),
+        };
+      }
+      mergedRaw.affiliates = affMap;
+    }
+
+    if (payoutDocs.length > 0) {
+      mergedRaw.payoutRequests = payoutDocs
+        .map((docItem) => {
+          const d = docItem.data || {};
+          return {
+            id: String(d.id || docItem.id),
+            affiliateCode: String(d.affiliateCode || ''),
+            displayName: String(d.displayName || ''),
+            amount: Number(d.amount || 0),
+            bankInfo: String(d.bankInfo || ''),
+            note: String(d.note || ''),
+            status: (d.status as AffiliatePayoutRequest['status']) || 'pending',
+            createdAt: String(d.createdAtIso || d.createdAt || new Date().toISOString()),
+            processedAt: d.processedAtIso ? String(d.processedAtIso) : undefined,
+          };
+        })
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    }
+
+    if (mediaKitDocs.length > 0) {
+      mergedRaw.kolMediaKit = mediaKitDocs
+        .map((docItem) =>
+          sanitizeKolMediaKitAsset({
+            ...(docItem.data || {}),
+            id: String((docItem.data || {}).id || docItem.id),
+            updatedAt: String((docItem.data || {}).updatedAtIso || (docItem.data || {}).updatedAt || new Date().toISOString()),
+          }),
+        )
+        .filter((x): x is KolMediaKitAsset => Boolean(x));
+    }
+
+    sharedExtensionsCache = normalizeLoadedExtensions(mergedRaw);
+
+    // Hydrate affiliate auth credentials & session secret
+    const currentAuth = sharedAffiliateAuthCache || readLocalAffiliateAuthFallback();
+    let nextSecret = currentAuth.secret;
+    if (authMeta && typeof authMeta.secret === 'string' && authMeta.secret.length >= 16) {
+      nextSecret = authMeta.secret;
+    } else {
+      const secretFromCred = credDocs.find(
+        (d) => typeof d.data?.sessionSecret === 'string' && String(d.data.sessionSecret).length >= 16,
+      );
+      if (secretFromCred) nextSecret = String(secretFromCred.data.sessionSecret);
+    }
+
+    const nextPasswords: Record<string, string> = { ...currentAuth.passwords };
+    const nextVerifiers: Record<string, AffiliateVerifierEntry> = { ...currentAuth.verifiers };
+    for (const c of credDocs) {
+      const d = c.data || {};
+      const code = normalizeAffiliateCode(String(d.code || c.id || ''));
+      if (!code) continue;
+      if (typeof d.passwordHash === 'string' && d.passwordHash) {
+        nextPasswords[code] = d.passwordHash;
+      }
+      const vh = typeof d.verifierHash === 'string' ? d.verifierHash : '';
+      const evh = typeof d.emailVerifierHash === 'string' ? d.emailVerifierHash : '';
+      if (vh || evh) {
+        nextVerifiers[code] = {
+          ...(vh ? { verifierHash: vh } : {}),
+          ...(evh ? { emailVerifierHash: evh } : {}),
+        };
+      }
+    }
+    const nextDeletedCodes =
+      authMeta && Array.isArray(authMeta.deletedCodes)
+        ? Array.from(new Set(authMeta.deletedCodes.map((c) => normalizeAffiliateCode(String(c))).filter(Boolean)))
+        : currentAuth.deletedCodes;
+
+    sharedAffiliateAuthCache = {
+      secret: nextSecret,
+      passwords: nextPasswords,
+      verifiers: nextVerifiers,
+      deletedCodes: nextDeletedCodes,
+    };
+
+    if (!remoteState && affiliateDocs.length === 0) {
+      await persistExtensionsToFirestore(sharedExtensionsCache, 'init');
+    }
+    if (!authMeta && credDocs.length === 0) {
+      await persistAffiliateAuthToFirestore(sharedAffiliateAuthCache);
+    }
+  });
 
   function readFirebaseProjectTarget(): { projectId: string; dbId: string } {
     const candidates = [
@@ -744,34 +1128,19 @@ export function registerStoreExtensions(params: {
   }
 
   function loadAffiliateAuth(): AffiliateCredentialsStore {
-    try {
-      if (fs.existsSync(affiliateAuthFile)) {
-        const parsed = JSON.parse(fs.readFileSync(affiliateAuthFile, 'utf8')) as Partial<AffiliateCredentialsStore>;
-        if (typeof parsed.secret === 'string' && parsed.secret.length >= 16) {
-          return {
-            secret: parsed.secret,
-            passwords: parsed.passwords && typeof parsed.passwords === 'object' ? { ...parsed.passwords } : {},
-            verifiers: parsed.verifiers && typeof parsed.verifiers === 'object' ? { ...parsed.verifiers } : {},
-            deletedCodes: Array.isArray(parsed.deletedCodes)
-              ? Array.from(new Set(parsed.deletedCodes.map((c) => normalizeAffiliateCode(String(c))).filter(Boolean)))
-              : [],
-          };
-        }
-      }
-    } catch {
-      // fall through and regenerate clean secret
+    if (!sharedAffiliateAuthCache) {
+      sharedAffiliateAuthCache = readLocalAffiliateAuthFallback();
     }
-    const fresh: AffiliateCredentialsStore = {
-      secret: crypto.randomBytes(32).toString('hex'),
-      passwords: {},
-      verifiers: {},
-      deletedCodes: [],
-    };
-    saveAffiliateAuth(fresh);
-    return fresh;
+    return sharedAffiliateAuthCache;
   }
 
-  function saveAffiliateAuth(authData: AffiliateCredentialsStore) {
+  async function saveAffiliateAuth(authData: AffiliateCredentialsStore): Promise<void> {
+    sharedAffiliateAuthCache = authData;
+    if (isFirestoreConnected()) {
+      await persistAffiliateAuthToFirestore(authData);
+      return;
+    }
+    fs.mkdirSync(dataDir, { recursive: true });
     const tmp = `${affiliateAuthFile}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(authData, null, 2), 'utf8');
     fs.renameSync(tmp, affiliateAuthFile);
@@ -859,55 +1228,22 @@ export function registerStoreExtensions(params: {
   }
 
   function loadStore(): StoreExtensionsPayload {
-    try {
-      if (!fs.existsSync(storeFile)) return defaultExtensions();
-      const parsed = JSON.parse(fs.readFileSync(storeFile, 'utf8')) as Partial<StoreExtensionsPayload>;
-      const base = defaultExtensions();
-      const hasAffiliates = Boolean(
-        parsed.affiliates && typeof parsed.affiliates === 'object' && !Array.isArray(parsed.affiliates),
-      );
-      return {
-        cms: { ...base.cms, ...(parsed.cms || {}) },
-        productMedia: parsed.productMedia && typeof parsed.productMedia === 'object' ? parsed.productMedia : {},
-        questions: Array.isArray(parsed.questions) ? parsed.questions : [],
-        articles: Array.isArray(parsed.articles) ? parsed.articles : base.articles,
-        suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
-        purchaseOrders: Array.isArray(parsed.purchaseOrders) ? parsed.purchaseOrders : [],
-        posReceipts: Array.isArray(parsed.posReceipts) ? parsed.posReceipts : [],
-        giftCards: Array.isArray(parsed.giftCards) ? parsed.giftCards : [],
-        vatInvoices: Array.isArray(parsed.vatInvoices) ? parsed.vatInvoices : [],
-        redemptions: Array.isArray(parsed.redemptions) ? parsed.redemptions : [],
-        affiliates: hasAffiliates ? parsed.affiliates! : base.affiliates,
-        payoutRequests: Array.isArray(parsed.payoutRequests) ? parsed.payoutRequests : [],
-        preOrderDrops: Array.isArray(parsed.preOrderDrops) ? parsed.preOrderDrops : base.preOrderDrops,
-        preOrderReservations: Array.isArray(parsed.preOrderReservations) ? parsed.preOrderReservations : [],
-        shiftKpis: Array.isArray(parsed.shiftKpis) ? parsed.shiftKpis : [],
-        reviewMeta: {
-          helpfulByReview:
-            parsed.reviewMeta && typeof parsed.reviewMeta.helpfulByReview === 'object'
-              ? parsed.reviewMeta.helpfulByReview
-              : {},
-          repliesByReview:
-            parsed.reviewMeta && typeof parsed.reviewMeta.repliesByReview === 'object'
-              ? parsed.reviewMeta.repliesByReview
-              : {},
-        },
-        pushSubscribers: Array.isArray(parsed.pushSubscribers) ? parsed.pushSubscribers : [],
-        adminChecklist: Array.isArray(parsed.adminChecklist) ? parsed.adminChecklist : base.adminChecklist,
-        groupOrders: Array.isArray(parsed.groupOrders) ? parsed.groupOrders : [],
-        kolMediaKit: Array.isArray(parsed.kolMediaKit) ? parsed.kolMediaKit : base.kolMediaKit,
-        liveHolds: Array.isArray(parsed.liveHolds) ? parsed.liveHolds : [],
-        abandonedCarts: Array.isArray(parsed.abandonedCarts) ? parsed.abandonedCarts : [],
-      };
-    } catch {
-      return defaultExtensions();
+    if (!sharedExtensionsCache) {
+      sharedExtensionsCache = readLocalStoreFallback();
     }
+    return sharedExtensionsCache;
   }
 
-  function saveStore(data: StoreExtensionsPayload, reason: string) {
-    const tmp = `${storeFile}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tmp, storeFile);
+  async function saveStore(data: StoreExtensionsPayload, reason: string): Promise<void> {
+    sharedExtensionsCache = data;
+    if (isFirestoreConnected()) {
+      await persistExtensionsToFirestore(data, reason);
+    } else {
+      fs.mkdirSync(dataDir, { recursive: true });
+      const tmp = `${storeFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+      fs.renameSync(tmp, storeFile);
+    }
     broadcast({
       type: 'product:updated',
       payload: { extensionSync: reason },
@@ -999,7 +1335,7 @@ export function registerStoreExtensions(params: {
       showThemeSwitcher,
       updatedAt: new Date().toISOString(),
     };
-    saveStore(store, 'cms');
+    await saveStore(store, 'cms');
     res.json({ cms: store.cms });
   });
 
@@ -1040,12 +1376,12 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.productMedia[productId] = entry;
-    saveStore(store, 'media');
+    await saveStore(store, 'media');
     res.json({ media: entry });
   });
 
   // Product Q&A
-  app.post('/api/features/questions', (req: Request, res: Response) => {
+  app.post('/api/features/questions', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const productId = clampStr(b.productId, 128);
     const productName = clampStr(b.productName, 120);
@@ -1067,7 +1403,7 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.questions = [q, ...store.questions].slice(0, 200);
-    saveStore(store, 'questions');
+    await saveStore(store, 'questions');
     res.status(201).json({ question: q });
   });
 
@@ -1090,7 +1426,7 @@ export function registerStoreExtensions(params: {
     target.answer = answer;
     target.answeredBy = answeredBy;
     target.answeredAt = new Date().toISOString();
-    saveStore(store, 'questions');
+    await saveStore(store, 'questions');
     res.json({ question: target });
   });
 
@@ -1099,12 +1435,12 @@ export function registerStoreExtensions(params: {
     const id = clampStr(req.params.id, 64);
     const store = loadStore();
     store.questions = store.questions.filter((q) => q.id !== id);
-    saveStore(store, 'questions');
+    await saveStore(store, 'questions');
     res.json({ ok: true });
   });
 
   // Review Helpful votes & Admin Replies
-  app.post('/api/features/reviews/:reviewId/helpful', (req: Request, res: Response) => {
+  app.post('/api/features/reviews/:reviewId/helpful', async (req: Request, res: Response) => {
     const reviewId = clampStr(req.params.reviewId, 128);
     if (!reviewId) {
       res.status(400).json({ error: 'Thiếu mã đánh giá.' });
@@ -1113,7 +1449,7 @@ export function registerStoreExtensions(params: {
     const store = loadStore();
     const nextCount = (store.reviewMeta.helpfulByReview[reviewId] || 0) + 1;
     store.reviewMeta.helpfulByReview[reviewId] = nextCount;
-    saveStore(store, 'reviewMeta');
+    await saveStore(store, 'reviewMeta');
     res.json({ reviewId, helpfulCount: nextCount });
   });
 
@@ -1130,7 +1466,7 @@ export function registerStoreExtensions(params: {
     const store = loadStore();
     const entry = { text, repliedBy, repliedAt: new Date().toISOString() };
     store.reviewMeta.repliesByReview[reviewId] = entry;
-    saveStore(store, 'reviewMeta');
+    await saveStore(store, 'reviewMeta');
     res.json({ reviewId, reply: entry });
   });
 
@@ -1174,7 +1510,7 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.articles = [art, ...store.articles].slice(0, 50);
-    saveStore(store, 'articles');
+    await saveStore(store, 'articles');
     res.status(201).json({ article: art });
   });
 
@@ -1189,7 +1525,7 @@ export function registerStoreExtensions(params: {
     const id = clampStr(req.params.id, 64);
     const store = loadStore();
     store.articles = store.articles.filter((a) => a.id !== id);
-    saveStore(store, 'articles');
+    await saveStore(store, 'articles');
     res.json({ ok: true });
   });
 
@@ -1213,7 +1549,7 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.suppliers = [s, ...store.suppliers].slice(0, 100);
-    saveStore(store, 'suppliers');
+    await saveStore(store, 'suppliers');
     res.status(201).json({ supplier: s });
   });
 
@@ -1243,7 +1579,7 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.purchaseOrders = [po, ...store.purchaseOrders].slice(0, 200);
-    saveStore(store, 'purchaseOrders');
+    await saveStore(store, 'purchaseOrders');
     res.status(201).json({ purchaseOrder: po });
   });
 
@@ -1262,7 +1598,7 @@ export function registerStoreExtensions(params: {
       return;
     }
     target.status = status as PurchaseOrderRecord['status'];
-    saveStore(store, 'purchaseOrders');
+    await saveStore(store, 'purchaseOrders');
     res.json({ purchaseOrder: target });
   });
 
@@ -1317,7 +1653,7 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.posReceipts = [receipt, ...store.posReceipts].slice(0, 300);
-    saveStore(store, 'posReceipts');
+    await saveStore(store, 'posReceipts');
     if (notifyShopAlert) {
       void notifyShopAlert(
         'new_order',
@@ -1366,7 +1702,7 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.giftCards = [card, ...store.giftCards].slice(0, 300);
-    saveStore(store, 'giftCards');
+    await saveStore(store, 'giftCards');
     res.status(201).json({ giftCard: card });
   });
 
@@ -1387,7 +1723,7 @@ export function registerStoreExtensions(params: {
       return;
     }
     found.locked = locked;
-    saveStore(store, 'giftCards');
+    await saveStore(store, 'giftCards');
     res.json({ giftCard: found });
   });
 
@@ -1411,7 +1747,7 @@ export function registerStoreExtensions(params: {
     res.json({ giftCard: { ...safeCard, recipientEmail: '' } });
   });
 
-  app.post('/api/features/gift-cards/redeem', (req: Request, res: Response) => {
+  app.post('/api/features/gift-cards/redeem', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const code = clampStr(b.code, 32).toUpperCase();
     const useAmount = Math.round(clampNum(b.amount, 0, 1, 10000000));
@@ -1444,12 +1780,12 @@ export function registerStoreExtensions(params: {
     });
     found.history = found.history.slice(0, 50);
     if (found.balance === 0) found.active = false;
-    saveStore(store, 'giftCards');
+    await saveStore(store, 'giftCards');
     res.json({ deducted, remainingBalance: found.balance, giftCard: found });
   });
 
   // VAT Invoice requests
-  app.post('/api/features/vat-invoices', (req: Request, res: Response) => {
+  app.post('/api/features/vat-invoices', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const orderCode = clampStr(b.orderCode, 40).toUpperCase();
     const companyName = clampStr(b.companyName, 160);
@@ -1471,7 +1807,7 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.vatInvoices = [item, ...store.vatInvoices].slice(0, 300);
-    saveStore(store, 'vatInvoices');
+    await saveStore(store, 'vatInvoices');
     res.status(201).json({ vatInvoice: item });
   });
 
@@ -1485,12 +1821,12 @@ export function registerStoreExtensions(params: {
       return;
     }
     target.status = 'issued';
-    saveStore(store, 'vatInvoices');
+    await saveStore(store, 'vatInvoices');
     res.json({ vatInvoice: target });
   });
 
   // Loyalty Point Redemption -> Voucher Code
-  app.post('/api/features/redeem-points', (req: Request, res: Response) => {
+  app.post('/api/features/redeem-points', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const userId = clampStr(b.userId, 128);
     const rewardId = clampStr(b.rewardId, 40);
@@ -1522,7 +1858,7 @@ export function registerStoreExtensions(params: {
       createdAt: new Date().toISOString(),
     };
     store.redemptions = [redemption, ...store.redemptions].slice(0, 500);
-    saveStore(store, 'redemptions');
+    await saveStore(store, 'redemptions');
     res.status(201).json({ redemption });
   });
 
@@ -1536,7 +1872,7 @@ export function registerStoreExtensions(params: {
   });
 
   // Birthday gift claim (1 per calendar year during customer's birth month)
-  app.post('/api/features/birthday-gift', (req: Request, res: Response) => {
+  app.post('/api/features/birthday-gift', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const userId = clampStr(b.userId, 128);
     const birthDate = clampStr(b.birthDate, 20);
@@ -1574,7 +1910,7 @@ export function registerStoreExtensions(params: {
       createdAt: new Date().toISOString(),
     };
     store.redemptions = [redemption, ...store.redemptions].slice(0, 500);
-    saveStore(store, 'redemptions');
+    await saveStore(store, 'redemptions');
     res.status(201).json({ redemption, voucher: redemptionToVoucher(redemption), alreadyClaimed: false });
   });
 
@@ -1586,7 +1922,7 @@ export function registerStoreExtensions(params: {
   });
 
   // Affiliate / KOL click, registration, conversion, payout & admin management
-  app.post('/api/features/affiliate/click', (req: Request, res: Response) => {
+  app.post('/api/features/affiliate/click', async (req: Request, res: Response) => {
     const code = normalizeAffiliateCode(typeof (req.body as Record<string, unknown>).code === 'string' ? (req.body as Record<string, unknown>).code as string : '');
     if (!code) {
       res.status(400).json({ error: 'Thiếu mã giới thiệu.' });
@@ -1606,11 +1942,11 @@ export function registerStoreExtensions(params: {
     curr.clicks += 1;
     curr.updatedAt = nowIso;
     store.affiliates[code] = curr;
-    saveStore(store, 'affiliates');
+    await saveStore(store, 'affiliates');
     res.json({ affiliate: curr });
   });
 
-  app.post('/api/features/affiliates/register', (req: Request, res: Response) => {
+  app.post('/api/features/affiliates/register', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const rawCode = normalizeAffiliateCode(typeof b.code === 'string' ? b.code : '');
     const displayName = clampStr(b.displayName, 80);
@@ -1688,8 +2024,8 @@ export function registerStoreExtensions(params: {
     authData.passwords[rawCode] = hashAffiliatePassword(password);
     setVerifiersForAffiliate(authData, rawCode, resolvedEmail, password);
     authData.deletedCodes = authData.deletedCodes.filter((c) => c !== rawCode);
-    saveAffiliateAuth(authData);
-    saveStore(store, 'affiliates');
+    await saveAffiliateAuth(authData);
+    await saveStore(store, 'affiliates');
 
     const summary = computeAffiliateAvailableCommission(next, store.payoutRequests, rawCode);
     const payouts = store.payoutRequests.filter((p) => p.affiliateCode.toUpperCase() === rawCode);
@@ -1746,8 +2082,8 @@ export function registerStoreExtensions(params: {
         store.affiliates[recCode] = hydrated;
         authData.passwords[recCode] = hashAffiliatePassword(password);
         setVerifiersForAffiliate(authData, recCode, hydrated.email || '', password);
-        saveAffiliateAuth(authData);
-        saveStore(store, 'affiliates');
+        await saveAffiliateAuth(authData);
+        await saveStore(store, 'affiliates');
 
         matched = hydrated;
         storedHash = authData.passwords[recCode];
@@ -1784,7 +2120,7 @@ export function registerStoreExtensions(params: {
     });
   });
 
-  app.post('/api/features/affiliates/demo', (_req: Request, res: Response) => {
+  app.post('/api/features/affiliates/demo', async (_req: Request, res: Response) => {
     const store = loadStore();
     const authData = loadAffiliateAuth();
     const demoCode = 'KOL-LINHCHI';
@@ -1796,7 +2132,7 @@ export function registerStoreExtensions(params: {
     if (!demoAff) {
       demoAff = createDemoAffiliate();
       store.affiliates[demoCode] = demoAff;
-      saveStore(store, 'affiliate:demo-seed');
+      await saveStore(store, 'affiliate:demo-seed');
     } else if (
       (demoAff.commissionPaid || 0) > (demoAff.unlockedCommissionTotal ?? 0) &&
       (demoAff.orders || 0) <= 2 &&
@@ -1804,7 +2140,7 @@ export function registerStoreExtensions(params: {
     ) {
       demoAff = createDemoAffiliate();
       store.affiliates[demoCode] = demoAff;
-      saveStore(store, 'affiliate:demo-upgrade');
+      await saveStore(store, 'affiliate:demo-upgrade');
     }
     const summary = computeAffiliateAvailableCommission(demoAff, store.payoutRequests, demoCode);
     const payouts = store.payoutRequests.filter((p) => p.affiliateCode.toUpperCase() === demoCode);
@@ -1839,7 +2175,7 @@ export function registerStoreExtensions(params: {
     });
   });
 
-  app.patch('/api/features/affiliates/profile', (req: Request, res: Response) => {
+  app.patch('/api/features/affiliates/profile', async (req: Request, res: Response) => {
     const code = readBearerAffiliateCode(req);
     if (!code) {
       res.status(401).json({ error: 'Vui lòng đăng nhập lại tài khoản CTV / KOL.' });
@@ -1867,15 +2203,15 @@ export function registerStoreExtensions(params: {
       }
       authData.passwords[code] = hashAffiliatePassword(b.newPassword);
       setVerifiersForAffiliate(authData, code, aff.email || '', b.newPassword);
-      saveAffiliateAuth(authData);
+      await saveAffiliateAuth(authData);
     } else if ((aff.email || '').trim().toLowerCase() !== prevEmail && authData.verifiers[code]?.emailVerifierHash) {
       authData.verifiers[code] = {
         verifierHash: authData.verifiers[code]?.verifierHash,
       };
-      saveAffiliateAuth(authData);
+      await saveAffiliateAuth(authData);
     }
     aff.updatedAt = new Date().toISOString();
-    saveStore(store, 'affiliates');
+    await saveStore(store, 'affiliates');
     const summary = computeAffiliateAvailableCommission(aff, store.payoutRequests, code);
     const payouts = store.payoutRequests.filter((p) => p.affiliateCode.toUpperCase() === code);
     res.json({
@@ -1999,8 +2335,8 @@ export function registerStoreExtensions(params: {
 
     store.affiliates = mergedAffiliates;
     store.payoutRequests = mergedPayouts;
-    saveAffiliateAuth(authData);
-    saveStore(store, 'affiliates');
+    await saveAffiliateAuth(authData);
+    await saveStore(store, 'affiliates');
 
     const responseAffiliates: Record<string, AffiliateStat> = {};
     for (const [k, v] of Object.entries(store.affiliates)) {
@@ -2073,9 +2409,9 @@ export function registerStoreExtensions(params: {
       authData.passwords[rawCode] = hashAffiliatePassword(password);
       setVerifiersForAffiliate(authData, rawCode, email, password);
     }
-    saveAffiliateAuth(authData);
+    await saveAffiliateAuth(authData);
     store.affiliates[rawCode] = created;
-    saveStore(store, 'affiliates');
+    await saveStore(store, 'affiliates');
     res.status(201).json({
       affiliate: decorateAffiliate(created, authData.passwords),
       passwordHash: authData.passwords[rawCode] || '',
@@ -2232,7 +2568,7 @@ export function registerStoreExtensions(params: {
       aff.updatedAt = new Date().toISOString();
     }
     store.payoutRequests = [reqItem, ...store.payoutRequests].slice(0, 300);
-    saveStore(store, 'payoutRequests');
+    await saveStore(store, 'payoutRequests');
     res.status(201).json({
       payoutRequest: reqItem,
       summary: computeAffiliateAvailableCommission(aff, store.payoutRequests, code),
@@ -2270,12 +2606,12 @@ export function registerStoreExtensions(params: {
       }
       authData.passwords[code] = hashAffiliatePassword(newPw);
       setVerifiersForAffiliate(authData, code, aff.email || '', newPw);
-      saveAffiliateAuth(authData);
+      await saveAffiliateAuth(authData);
     } else if ((aff.email || '').trim().toLowerCase() !== prevEmail && authData.verifiers[code]?.emailVerifierHash) {
       authData.verifiers[code] = {
         verifierHash: authData.verifiers[code]?.verifierHash,
       };
-      saveAffiliateAuth(authData);
+      await saveAffiliateAuth(authData);
     }
 
     const nowIso = new Date().toISOString();
@@ -2285,7 +2621,7 @@ export function registerStoreExtensions(params: {
     }));
     aff = recomputeAffiliateStatFromOrders(aff, existingEntries, nowIso);
     store.affiliates[code] = aff;
-    saveStore(store, 'affiliates');
+    await saveStore(store, 'affiliates');
     res.json({ affiliate: decorateAffiliate(aff, authData.passwords) });
   });
 
@@ -2316,7 +2652,7 @@ export function registerStoreExtensions(params: {
       return p;
     });
     delete store.affiliates[code];
-    saveStore(store, 'affiliates');
+    await saveStore(store, 'affiliates');
 
     const authData = loadAffiliateAuth();
     const oldVerifiers = authData.verifiers[code] ? { ...authData.verifiers[code] } : null;
@@ -2325,7 +2661,7 @@ export function registerStoreExtensions(params: {
     if (!authData.deletedCodes.includes(code)) {
       authData.deletedCodes.push(code);
     }
-    saveAffiliateAuth(authData);
+    await saveAffiliateAuth(authData);
 
     res.json({
       deletedCode: code,
@@ -2374,7 +2710,7 @@ export function registerStoreExtensions(params: {
       const body = `Yêu cầu rút ${payout.amount.toLocaleString('vi-VN')}₫ không được duyệt. Vui lòng kiểm tra lại thông tin tài khoản hoặc số dư khả dụng.`;
       aff.notifications = appendKolNotification(aff, { title, body, type: 'payout' }, nowIso);
     }
-    saveStore(store, 'payoutRequests');
+    await saveStore(store, 'payoutRequests');
     res.json({ payoutRequest: payout, affiliate: aff || null });
   });
 
@@ -2420,7 +2756,7 @@ export function registerStoreExtensions(params: {
                 (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0),
               );
               store.kolMediaKit = items;
-              saveStore(store, 'kolMediaKit');
+              await saveStore(store, 'kolMediaKit');
             }
           }
         } catch {
@@ -2451,7 +2787,7 @@ export function registerStoreExtensions(params: {
       list.unshift(asset);
     }
     store.kolMediaKit = list.slice(0, 100);
-    saveStore(store, 'kolMediaKit');
+    await saveStore(store, 'kolMediaKit');
     res.json({ item: asset, items: store.kolMediaKit });
   });
 
@@ -2461,7 +2797,7 @@ export function registerStoreExtensions(params: {
     const store = loadStore();
     const list = Array.isArray(store.kolMediaKit) ? store.kolMediaKit : [];
     store.kolMediaKit = list.filter((x) => x.id !== id);
-    saveStore(store, 'kolMediaKit');
+    await saveStore(store, 'kolMediaKit');
     res.json({ ok: true, items: store.kolMediaKit });
   });
 
@@ -2482,7 +2818,7 @@ export function registerStoreExtensions(params: {
     store.kolMediaKit = Array.from(byId.values())
       .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
       .slice(0, 100);
-    saveStore(store, 'kolMediaKit');
+    await saveStore(store, 'kolMediaKit');
     res.json({ items: store.kolMediaKit });
   });
 
@@ -2546,7 +2882,7 @@ export function registerStoreExtensions(params: {
     } else {
       store.preOrderDrops = [drop, ...store.preOrderDrops].slice(0, 30);
     }
-    saveStore(store, 'preOrderDrops');
+    await saveStore(store, 'preOrderDrops');
     res.status(201).json({ drop });
   });
 
@@ -2576,7 +2912,7 @@ export function registerStoreExtensions(params: {
         if (rq[s] !== undefined) target.sizeQuotas[s] = Math.floor(clampNum(rq[s], target.sizeQuotas[s], 0, 1000));
       }
     }
-    saveStore(store, 'preOrderDrops');
+    await saveStore(store, 'preOrderDrops');
     res.json({ drop: target });
   });
 
@@ -2585,11 +2921,11 @@ export function registerStoreExtensions(params: {
     const id = clampStr(req.params.id, 64);
     const store = loadStore();
     store.preOrderDrops = store.preOrderDrops.filter((d) => d.id !== id);
-    saveStore(store, 'preOrderDrops');
+    await saveStore(store, 'preOrderDrops');
     res.json({ ok: true });
   });
 
-  app.post('/api/features/pre-orders', (req: Request, res: Response) => {
+  app.post('/api/features/pre-orders', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const dropId = clampStr(b.dropId, 64);
     const color = clampStr(b.color, 40) || 'Mặc định';
@@ -2642,7 +2978,7 @@ export function registerStoreExtensions(params: {
       createdAt: new Date().toISOString(),
     };
     store.preOrderReservations = [reservation, ...store.preOrderReservations].slice(0, 500);
-    saveStore(store, 'preOrders');
+    await saveStore(store, 'preOrders');
     res.status(201).json({ reservation, drop });
   });
 
@@ -2692,7 +3028,7 @@ export function registerStoreExtensions(params: {
       }
     }
     target.status = status as PreOrderReservation['status'];
-    saveStore(store, 'preOrders');
+    await saveStore(store, 'preOrders');
     res.json({ reservation: target, drop: drop || null });
   });
 
@@ -2725,12 +3061,12 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.shiftKpis = [record, ...store.shiftKpis].slice(0, 300);
-    saveStore(store, 'shiftKpis');
+    await saveStore(store, 'shiftKpis');
     res.status(201).json({ shiftKpi: record });
   });
 
   // Web Push notification opt-in registry
-  app.post('/api/features/push-subscribe', (req: Request, res: Response) => {
+  app.post('/api/features/push-subscribe', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const endpointHint = clampStr(b.endpointHint, 120) || `pwa-${Date.now()}`;
     const store = loadStore();
@@ -2739,7 +3075,7 @@ export function registerStoreExtensions(params: {
         { endpointHint, userId: clampStr(b.userId, 128) || undefined, createdAt: new Date().toISOString() },
         ...store.pushSubscribers,
       ].slice(0, 500);
-      saveStore(store, 'push');
+      await saveStore(store, 'push');
     }
     res.status(201).json({ ok: true, count: store.pushSubscribers.length });
   });
@@ -3039,7 +3375,7 @@ export function registerStoreExtensions(params: {
     };
     const store = loadStore();
     store.adminChecklist = [item, ...ensureChecklist(store)].slice(0, 120);
-    saveStore(store, 'adminChecklist');
+    await saveStore(store, 'adminChecklist');
     res.status(201).json({ item, items: store.adminChecklist });
   });
 
@@ -3058,7 +3394,7 @@ export function registerStoreExtensions(params: {
         ? { ...item, completed: false, completedBy: undefined, completedAt: undefined, updatedAt: nowIso }
         : item,
     );
-    saveStore(store, 'adminChecklist');
+    await saveStore(store, 'adminChecklist');
     res.json({ items: store.adminChecklist });
   });
 
@@ -3095,7 +3431,7 @@ export function registerStoreExtensions(params: {
     };
     list[idx] = updated;
     store.adminChecklist = list;
-    saveStore(store, 'adminChecklist');
+    await saveStore(store, 'adminChecklist');
     res.json({ item: updated, items: store.adminChecklist });
   });
 
@@ -3116,7 +3452,7 @@ export function registerStoreExtensions(params: {
       return;
     }
     store.adminChecklist = next;
-    saveStore(store, 'adminChecklist');
+    await saveStore(store, 'adminChecklist');
     res.json({ ok: true, items: store.adminChecklist });
   });
 
@@ -3137,7 +3473,7 @@ export function registerStoreExtensions(params: {
     res.json({ groupOrders: ensureGroupOrders(store) });
   });
 
-  app.post('/api/features/group-orders', (req: Request, res: Response) => {
+  app.post('/api/features/group-orders', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const productId = clampStr(b.productId, 128);
     const productName = clampStr(b.productName, 140);
@@ -3199,7 +3535,7 @@ export function registerStoreExtensions(params: {
       updatedAt: nowIso,
     };
     store.groupOrders = [room, ...list].slice(0, 150);
-    saveStore(store, 'groupOrders');
+    await saveStore(store, 'groupOrders');
     res.status(201).json({ room });
   });
 
@@ -3218,7 +3554,7 @@ export function registerStoreExtensions(params: {
     res.json({ room });
   });
 
-  app.post('/api/features/group-orders/:code/join', (req: Request, res: Response) => {
+  app.post('/api/features/group-orders/:code/join', async (req: Request, res: Response) => {
     const code = sanitizeGroupCode(clampStr(req.params.code, 30));
     const b = req.body as Record<string, unknown>;
     const name = clampStr(b.name, 80);
@@ -3257,7 +3593,7 @@ export function registerStoreExtensions(params: {
     };
     room.items = [...room.items, entry];
     room.updatedAt = nowIso;
-    saveStore(store, 'groupOrders');
+    await saveStore(store, 'groupOrders');
     res.status(201).json({ room, item: entry });
   });
 
@@ -3286,7 +3622,7 @@ export function registerStoreExtensions(params: {
     }
     room.items = room.items.filter((i) => i.id !== itemId);
     room.updatedAt = new Date().toISOString();
-    saveStore(store, 'groupOrders');
+    await saveStore(store, 'groupOrders');
     res.json({ room });
   });
 
@@ -3329,7 +3665,7 @@ export function registerStoreExtensions(params: {
     }
 
     room.updatedAt = new Date().toISOString();
-    saveStore(store, 'groupOrders');
+    await saveStore(store, 'groupOrders');
     res.json({ room });
   });
 
@@ -3346,7 +3682,7 @@ export function registerStoreExtensions(params: {
         changed = true;
       }
     }
-    if (changed) saveStore(store, 'liveHolds');
+    if (changed) void saveStore(store, 'liveHolds');
     return store.liveHolds;
   }
 
@@ -3403,7 +3739,7 @@ export function registerStoreExtensions(params: {
 
     holds.unshift(hold);
     if (holds.length > 200) holds.length = 200;
-    saveStore(store, 'liveHolds');
+    await saveStore(store, 'liveHolds');
     res.status(201).json({ hold, holds });
   });
 
@@ -3458,7 +3794,7 @@ export function registerStoreExtensions(params: {
         };
         store.posReceipts.unshift(receipt);
         if (store.posReceipts.length > 300) store.posReceipts.length = 300;
-        saveStore(store, 'liveHolds');
+        await saveStore(store, 'liveHolds');
         if (notifyShopAlert) {
           void notifyShopAlert(
             'new_order',
@@ -3478,11 +3814,11 @@ export function registerStoreExtensions(params: {
       hold.status = action === 'expire' ? 'expired' : 'cancelled';
       hold.cancelledAt = new Date().toISOString();
       hold.inventoryRestored = true;
-      saveStore(store, 'liveHolds');
+      await saveStore(store, 'liveHolds');
     } else if (action === 'mark_restored') {
       needsRestock = !hold.inventoryRestored;
       hold.inventoryRestored = true;
-      saveStore(store, 'liveHolds');
+      await saveStore(store, 'liveHolds');
     } else {
       res.status(400).json({ error: 'Hành động không hợp lệ.' });
       return;
@@ -3499,7 +3835,7 @@ export function registerStoreExtensions(params: {
     return store.abandonedCarts;
   }
 
-  app.post('/api/features/abandoned-carts', (req: Request, res: Response) => {
+  app.post('/api/features/abandoned-carts', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const sessionKey = clampStr(b.sessionKey, 64) || `sess-${Date.now()}`;
     const customerName = clampStr(b.customerName, 80) || 'Khách ghé thăm';
@@ -3559,7 +3895,7 @@ export function registerStoreExtensions(params: {
       existing.total = total;
       existing.updatedAt = nowIso;
       if (existing.status === 'dismissed') existing.status = 'abandoned';
-      saveStore(store, 'abandonedCarts');
+      await saveStore(store, 'abandonedCarts');
       res.json({ ok: true, id: existing.id });
       return;
     }
@@ -3580,11 +3916,11 @@ export function registerStoreExtensions(params: {
     };
     list.unshift(created);
     if (list.length > 200) list.length = 200;
-    saveStore(store, 'abandonedCarts');
+    await saveStore(store, 'abandonedCarts');
     res.status(201).json({ ok: true, id: created.id });
   });
 
-  app.post('/api/features/abandoned-carts/convert', (req: Request, res: Response) => {
+  app.post('/api/features/abandoned-carts/convert', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const sessionKey = clampStr(b.sessionKey, 64);
     const phone = normalizePhoneForLookup(clampStr(b.customerPhone, 24));
@@ -3607,7 +3943,7 @@ export function registerStoreExtensions(params: {
         updated += 1;
       }
     }
-    if (updated > 0) saveStore(store, 'abandonedCarts');
+    if (updated > 0) await saveStore(store, 'abandonedCarts');
     res.json({ ok: true, updated });
   });
 
@@ -3635,8 +3971,8 @@ export function registerStoreExtensions(params: {
     }
 
     const shopInfo = getShopInfo ? await getShopInfo() : ({ brandName: 'SỢI STORE', hotline: '' } as ShopInfo);
-    const origin = (process.env.APP_URL || '').trim().replace(/\/$/, '');
-    const emailPayload = buildAbandonedCartEmailContent(cart, shopInfo, voucherCode, origin || undefined);
+    const origin = resolvePublicStoreUrl(process.env.APP_URL);
+    const emailPayload = buildAbandonedCartEmailContent(cart, shopInfo, voucherCode, origin);
 
     let deliveryMode: 'live' | 'recorded' = 'recorded';
     if (dispatchAbandonedEmail) {
@@ -3654,7 +3990,7 @@ export function registerStoreExtensions(params: {
     cart.reminderCount = (cart.reminderCount || 0) + 1;
     cart.lastVoucherCode = voucherCode || cart.lastVoucherCode;
     cart.lastRemindedAt = new Date().toISOString();
-    saveStore(store, 'abandonedCarts');
+    await saveStore(store, 'abandonedCarts');
     res.json({ ok: true, cart, deliveryMode });
   });
 
@@ -3681,7 +4017,7 @@ export function registerStoreExtensions(params: {
       cart.lastRemindedAt = new Date().toISOString();
       if (voucherCode) cart.lastVoucherCode = voucherCode;
     }
-    saveStore(store, 'abandonedCarts');
+    await saveStore(store, 'abandonedCarts');
     res.json({ ok: true, cart });
   });
 }

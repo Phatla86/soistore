@@ -31,6 +31,17 @@ import {
   type ShiftAssignment,
   type ShiftSlot,
 } from './src/utils/hrWorkforce';
+import {
+  getCollectionDocs,
+  getServerStateDoc,
+  isFirestoreConnected,
+  registerFirestoreHydrator,
+  setCollectionDoc,
+  setServerStateDoc,
+  sha256Hex,
+  syncCollectionDocs,
+  toFirestoreTimestamp,
+} from './serverFirestoreStore';
 
 export interface AdminCheckResult {
   ok: boolean;
@@ -99,13 +110,9 @@ export function registerHrWorkforce(params: {
   fs.mkdirSync(dataDir, { recursive: true });
   const filePath = path.resolve(dataDir, 'hr-workforce.json');
 
-  function loadState(): HrWorkforceState {
+  function readLocalFallback(): HrWorkforceState {
     try {
-      if (!fs.existsSync(filePath)) {
-        const seed = sanitizeHrWorkforceState({});
-        saveState(seed, 'init', false);
-        return seed;
-      }
+      if (!fs.existsSync(filePath)) return sanitizeHrWorkforceState({});
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       return sanitizeHrWorkforceState(parsed);
     } catch {
@@ -113,21 +120,237 @@ export function registerHrWorkforce(params: {
     }
   }
 
+  let cachedState: HrWorkforceState = readLocalFallback();
   const revokedDeviceCache = new Set<string>();
-  const initialState = loadState();
-  for (const s of initialState.sessions) {
-    if (s.revoked && s.deviceId) revokedDeviceCache.add(s.deviceId);
-  }
 
-  function saveState(state: HrWorkforceState, reason: string, emit = true) {
-    state.updatedAt = new Date().toISOString();
+  function refreshRevokedCache(state: HrWorkforceState): void {
     revokedDeviceCache.clear();
     for (const s of state.sessions) {
       if (s.revoked && s.deviceId) revokedDeviceCache.add(s.deviceId);
     }
-    const tmp = `${filePath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmp, filePath);
+  }
+  refreshRevokedCache(cachedState);
+
+  function toHrEmployeeFirestoreDoc(emp: EmployeeCompProfile): { id: string; data: Record<string, unknown> } {
+    const cleanEmail = emp.email.trim().toLowerCase();
+    const emailHash = sha256Hex(cleanEmail);
+    const nowTs = toFirestoreTimestamp(new Date().toISOString());
+    return {
+      id: emailHash,
+      data: {
+        emailHash,
+        id: emp.id,
+        uid: emp.uid || '',
+        email: cleanEmail,
+        fullName: emp.fullName,
+        kpiRole: emp.kpiRole,
+        position: emp.position,
+        roleTitle: emp.roleTitle || 'staff',
+        allowedSections: Array.isArray(emp.allowedSections) ? emp.allowedSections : ['hr'],
+        lastLinkedAt: emp.lastLinkedAt || '',
+        baseMonthlySalary: emp.baseMonthlySalary,
+        hourlyRate: emp.hourlyRate,
+        mealAllowancePerDay: emp.mealAllowancePerDay,
+        overtimeMultiplier: emp.overtimeMultiplier,
+        latePenaltyPerMinute: emp.latePenaltyPerMinute,
+        salesCommissionPct: emp.salesCommissionPct,
+        gradeLevel: emp.gradeLevel,
+        active: emp.active !== false,
+        createdAt: toFirestoreTimestamp(emp.lastLinkedAt || new Date().toISOString()),
+        updatedAt: nowTs,
+      },
+    };
+  }
+
+  async function persistHrToFirestore(state: HrWorkforceState, reason: string): Promise<void> {
+    const nowTs = toFirestoreTimestamp(state.updatedAt || new Date().toISOString());
+    const jobs: Array<Promise<unknown>> = [];
+    const syncAll = reason === 'init' || reason === 'workforceCloudHydrate';
+
+    if (
+      syncAll ||
+      reason === 'employees' ||
+      reason === 'employeeLinked' ||
+      reason === 'employeeCloudHydrate' ||
+      reason === 'quarterlyReviews'
+    ) {
+      const entries = state.employees
+        .filter((e) => e.email && e.email.trim().includes('@'))
+        .map((e) => toHrEmployeeFirestoreDoc(e));
+      jobs.push(syncCollectionDocs('hrEmployees', entries, { pruneRemoved: true }));
+    }
+
+    if (syncAll || reason === 'config') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'config', {
+          sectionId: 'config',
+          config: state.config,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
+    if (syncAll || reason === 'shifts' || reason === 'leaveSwapDecision') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'shifts', {
+          sectionId: 'shifts',
+          items: state.shifts,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
+    if (syncAll || reason === 'attendance') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'attendance', {
+          sectionId: 'attendance',
+          items: state.attendance,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
+    if (syncAll || reason === 'leaveSwapRequests' || reason === 'leaveSwapDecision') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'leaveSwapRequests', {
+          sectionId: 'leaveSwapRequests',
+          items: state.leaveSwapRequests,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
+    if (syncAll || reason === 'advances') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'advances', {
+          sectionId: 'advances',
+          items: state.advances,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
+    if (syncAll || reason === 'payroll' || reason === 'payslipPublish' || reason === 'payslipAck') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'payslips', {
+          sectionId: 'payslips',
+          items: state.payslips,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
+    if (syncAll || reason === 'roleKpis') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'roleKpis', {
+          sectionId: 'roleKpis',
+          items: state.roleKpis,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
+    if (syncAll || reason === 'quarterlyReviews') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'quarterlyReviews', {
+          sectionId: 'quarterlyReviews',
+          items: state.quarterlyReviews,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
+    if (syncAll || reason === 'notices' || reason === 'noticesAck') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'notices', {
+          sectionId: 'notices',
+          items: state.notices,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
+    if (
+      syncAll ||
+      reason === 'sessions' ||
+      reason === 'sessionRevoked' ||
+      reason === 'sessionsRevokeOthers'
+    ) {
+      jobs.push(setServerStateDoc('hrSessions', { sessions: state.sessions }));
+    }
+
+    if (jobs.length > 0) {
+      await Promise.all(jobs);
+    }
+  }
+
+  registerFirestoreHydrator('hrWorkforce', async () => {
+    if (!isFirestoreConnected()) return;
+    const [empDocs, sectionDocs, sessionPayload] = await Promise.all([
+      getCollectionDocs<Record<string, unknown>>('hrEmployees', 500),
+      getCollectionDocs<Record<string, unknown>>('hrWorkforceData', 50),
+      getServerStateDoc<{ sessions?: AdminDeviceSession[] }>('hrSessions'),
+    ]);
+
+    const mergedRaw: Record<string, unknown> = {
+      ...cachedState,
+    };
+
+    const hasRemoteEmployees = empDocs.length > 0;
+    const hasRemoteSections = sectionDocs.length > 0;
+
+    if (hasRemoteEmployees) {
+      mergedRaw.employees = empDocs.map((d) => d.data);
+    }
+
+    for (const sec of sectionDocs) {
+      const id = sec.id;
+      const data = sec.data || {};
+      if (id === 'config' && data.config && typeof data.config === 'object') {
+        mergedRaw.config = { ...(cachedState.config || {}), ...(data.config as Record<string, unknown>) };
+      } else if (
+        (id === 'shifts' ||
+          id === 'attendance' ||
+          id === 'advances' ||
+          id === 'roleKpis' ||
+          id === 'quarterlyReviews' ||
+          id === 'payslips' ||
+          id === 'notices' ||
+          id === 'leaveSwapRequests') &&
+        Array.isArray(data.items)
+      ) {
+        mergedRaw[id] = data.items;
+      }
+    }
+
+    if (sessionPayload && Array.isArray(sessionPayload.sessions)) {
+      mergedRaw.sessions = sessionPayload.sessions;
+    }
+
+    cachedState = sanitizeHrWorkforceState(mergedRaw);
+    refreshRevokedCache(cachedState);
+
+    if (!hasRemoteEmployees && !hasRemoteSections) {
+      await persistHrToFirestore(cachedState, 'init');
+    }
+  });
+
+  function loadState(): HrWorkforceState {
+    return cachedState;
+  }
+
+  async function saveState(state: HrWorkforceState, reason: string, emit = true): Promise<void> {
+    state.updatedAt = new Date().toISOString();
+    cachedState = state;
+    refreshRevokedCache(state);
+    if (isFirestoreConnected()) {
+      await persistHrToFirestore(state, reason);
+    } else {
+      fs.mkdirSync(dataDir, { recursive: true });
+      const tmp = `${filePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, filePath);
+    }
     if (emit) {
       broadcast({
         type: 'product:updated',
@@ -196,7 +419,7 @@ export function registerHrWorkforce(params: {
       emp.uid = sanitizeStr(uid, 128);
       emp.lastLinkedAt = new Date().toISOString();
       st.employees[idx] = emp;
-      saveState(st, 'employeeLinked', false);
+      void saveState(st, 'employeeLinked', false);
     }
     const roleTitle: 'owner' | 'manager' | 'staff' =
       emp.roleTitle === 'owner' || emp.roleTitle === 'manager' || emp.roleTitle === 'staff'
@@ -305,7 +528,7 @@ export function registerHrWorkforce(params: {
     else st.employees.push(nextEmp);
 
     if (changed) {
-      saveState(st, 'employeeCloudHydrate', false);
+      void saveState(st, 'employeeCloudHydrate', false);
     }
     return nextEmp;
   }
@@ -511,7 +734,7 @@ export function registerHrWorkforce(params: {
         clampNum(b.defaultLatePenaltyPerMinute, st.config.defaultLatePenaltyPerMinute, 0, 100000),
       ),
     };
-    saveState(st, 'config');
+    await saveState(st, 'config');
     res.json({ config: st.config });
   });
 
@@ -618,7 +841,7 @@ export function registerHrWorkforce(params: {
     } else {
       st.employees.push(record);
     }
-    saveState(st, 'employees');
+    await saveState(st, 'employees');
     res.status(existingIdx >= 0 ? 200 : 201).json({ employee: record });
   });
 
@@ -696,7 +919,7 @@ export function registerHrWorkforce(params: {
       gradeLevel: Math.round(clampNum(b.gradeLevel, existing.gradeLevel, 1, 5)),
       active: typeof b.active === 'boolean' ? b.active : existing.active,
     };
-    saveState(st, 'employees');
+    await saveState(st, 'employees');
     res.json({ employee: st.employees[idx] });
   });
 
@@ -720,7 +943,7 @@ export function registerHrWorkforce(params: {
       return;
     }
     st.employees.splice(idx, 1);
-    saveState(st, 'employees');
+    await saveState(st, 'employees');
     res.json({ ok: true, deletedId: empId });
   });
 
@@ -819,7 +1042,7 @@ export function registerHrWorkforce(params: {
       openRecord.workedHours = timing.workedHours;
       openRecord.overtimeHours = timing.overtimeHours;
       if (distanceMeters !== undefined) openRecord.distanceMeters = distanceMeters;
-      saveState(st, 'attendance');
+      await saveState(st, 'attendance');
       res.json({ record: openRecord });
       return;
     }
@@ -845,7 +1068,7 @@ export function registerHrWorkforce(params: {
       note: sanitizeStr(b.note, 160),
     };
     st.attendance = [record, ...st.attendance].slice(0, 2000);
-    saveState(st, 'attendance');
+    await saveState(st, 'attendance');
     res.status(201).json({ record });
   });
 
@@ -901,7 +1124,7 @@ export function registerHrWorkforce(params: {
       note: sanitizeStr(b.note, 140),
     };
     st.shifts.push(item);
-    saveState(st, 'shifts');
+    await saveState(st, 'shifts');
     res.status(201).json({ shift: item });
   });
 
@@ -911,7 +1134,7 @@ export function registerHrWorkforce(params: {
     const id = sanitizeStr(req.params.id, 80);
     const st = loadState();
     st.shifts = st.shifts.filter((s) => s.id !== id);
-    saveState(st, 'shifts');
+    await saveState(st, 'shifts');
     res.json({ ok: true });
   });
 
@@ -969,7 +1192,7 @@ export function registerHrWorkforce(params: {
       createdAt: new Date().toISOString(),
     };
     st.leaveSwapRequests = [item, ...st.leaveSwapRequests].slice(0, 500);
-    saveState(st, 'leaveSwapRequests');
+    await saveState(st, 'leaveSwapRequests');
     res.status(201).json({ request: item });
   });
 
@@ -995,7 +1218,7 @@ export function registerHrWorkforce(params: {
     if (decision === 'approved') {
       st.shifts = applyApprovedLeaveOrSwapToShifts(st.shifts, target);
     }
-    saveState(st, 'leaveSwapDecision');
+    await saveState(st, 'leaveSwapDecision');
     res.json({ request: target, shifts: st.shifts });
   });
 
@@ -1030,7 +1253,7 @@ export function registerHrWorkforce(params: {
       createdAt: new Date().toISOString(),
     };
     st.advances = [item, ...st.advances].slice(0, 500);
-    saveState(st, 'advances');
+    await saveState(st, 'advances');
     res.status(201).json({ advance: item });
   });
 
@@ -1075,7 +1298,7 @@ export function registerHrWorkforce(params: {
       ...st.payslips.filter((p) => p.month !== month),
       ...nextPayslips,
     ].slice(0, 1000);
-    saveState(st, 'payroll');
+    await saveState(st, 'payroll');
     res.json({ payslips: nextPayslips });
   });
 
@@ -1092,7 +1315,7 @@ export function registerHrWorkforce(params: {
     p.status = 'published';
     p.publishedAt = new Date().toISOString();
     p.sentToEmail = p.employeeEmail;
-    saveState(st, 'payslipPublish');
+    await saveState(st, 'payslipPublish');
     res.json({ payslip: p });
   });
 
@@ -1118,7 +1341,7 @@ export function registerHrWorkforce(params: {
     }
     p.acknowledgedAt = new Date().toISOString();
     p.acknowledgedBy = auth.email || p.employeeEmail;
-    saveState(st, 'payslipAck');
+    await saveState(st, 'payslipAck');
     res.json({ payslip: p });
   });
 
@@ -1188,7 +1411,7 @@ export function registerHrWorkforce(params: {
     };
 
     st.roleKpis = [record, ...st.roleKpis.filter((k) => k.id !== record.id)].slice(0, 500);
-    saveState(st, 'roleKpis');
+    await saveState(st, 'roleKpis');
     res.status(201).json({ kpi: record });
   });
 
@@ -1248,7 +1471,7 @@ export function registerHrWorkforce(params: {
       createdAt: new Date().toISOString(),
     };
     st.quarterlyReviews = [record, ...st.quarterlyReviews].slice(0, 500);
-    saveState(st, 'quarterlyReviews');
+    await saveState(st, 'quarterlyReviews');
     res.status(201).json({ review: record, employee: emp });
   });
 
@@ -1284,7 +1507,7 @@ export function registerHrWorkforce(params: {
       acknowledgedEmails: [],
     };
     st.notices = [notice, ...st.notices].slice(0, 200);
-    saveState(st, 'notices');
+    await saveState(st, 'notices');
     res.status(201).json({ notice });
   });
 
@@ -1300,7 +1523,7 @@ export function registerHrWorkforce(params: {
       return;
     }
     if (typeof b.pinned === 'boolean') n.pinned = b.pinned;
-    saveState(st, 'notices');
+    await saveState(st, 'notices');
     res.json({ notice: n });
   });
 
@@ -1310,7 +1533,7 @@ export function registerHrWorkforce(params: {
     const id = sanitizeStr(req.params.id, 80);
     const st = loadState();
     st.notices = st.notices.filter((item) => item.id !== id);
-    saveState(st, 'notices');
+    await saveState(st, 'notices');
     res.json({ ok: true });
   });
 
@@ -1327,7 +1550,7 @@ export function registerHrWorkforce(params: {
     const email = (auth.email || 'staff@soistudio.vn').toLowerCase();
     if (!n.acknowledgedEmails.includes(email)) {
       n.acknowledgedEmails.push(email);
-      saveState(st, 'noticesAck');
+      await saveState(st, 'noticesAck');
     }
     res.json({ notice: n });
   });
@@ -1375,7 +1598,7 @@ export function registerHrWorkforce(params: {
       nextSession,
       ...st.sessions.filter((s) => s.deviceId !== deviceId),
     ].slice(0, 120);
-    saveState(st, 'sessions', false);
+    await saveState(st, 'sessions', false);
     res.json({ session: nextSession });
   });
 
@@ -1406,7 +1629,7 @@ export function registerHrWorkforce(params: {
     target.revoked = true;
     target.revokedAt = new Date().toISOString();
     target.revokedBy = auth.email || 'admin';
-    saveState(st, 'sessionRevoked', false);
+    await saveState(st, 'sessionRevoked', false);
 
     broadcast({
       type: 'admin:session_revoked',
@@ -1439,7 +1662,7 @@ export function registerHrWorkforce(params: {
         revokedIds.push(s.deviceId);
       }
     }
-    saveState(st, 'sessionsRevokeOthers', false);
+    await saveState(st, 'sessionsRevokeOthers', false);
     for (const devId of revokedIds) {
       broadcast({
         type: 'admin:session_revoked',
@@ -1526,7 +1749,7 @@ export function registerHrWorkforce(params: {
         }
       }
       st.employees = nextList;
-      saveState(st, 'employees', false);
+      await saveState(st, 'employees', false);
     }
     res.json({ ok: true, count: st.employees.length, employees: st.employees });
   });
@@ -1586,7 +1809,7 @@ export function registerHrWorkforce(params: {
       }
     }
 
-    saveState(st, 'workforceCloudHydrate', false);
+    await saveState(st, 'workforceCloudHydrate', false);
     res.json({
       ok: true,
       config: st.config,

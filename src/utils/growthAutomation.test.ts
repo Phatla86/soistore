@@ -206,20 +206,26 @@ test('computeNextSimulatedCarrierCheckpoint progresses carrier tracking states c
   assert.equal(sFinal.carrierStatusCode, 'delivered');
 });
 
-test('resolveResendFromEmail falls back to onboarding@resend.dev for unset, free, and unverified domains', () => {
-  assert.equal(resolveResendFromEmail('').email, 'onboarding@resend.dev');
-  assert.equal(resolveResendFromEmail('').usedFallback, true);
-  assert.equal(resolveResendFromEmail('shop@gmail.com').email, 'onboarding@resend.dev');
-  assert.equal(resolveResendFromEmail('shop@yahoo.com').email, 'onboarding@resend.dev');
-  assert.equal(resolveResendFromEmail('shop@outlook.com').email, 'onboarding@resend.dev');
-  assert.equal(resolveResendFromEmail('no-reply@soistudio.vn').email, 'onboarding@resend.dev');
+test('resolveResendFromEmail defaults to SỢI STORE <donhang@soistore.id.vn> for unset, sandbox, free, and unverified domains', () => {
+  assert.equal(resolveResendFromEmail('').email, 'donhang@soistore.id.vn');
+  assert.equal(resolveResendFromEmail('').fromHeader, 'SỢI STORE <donhang@soistore.id.vn>');
+  assert.equal(resolveResendFromEmail('onboarding@resend.dev').email, 'donhang@soistore.id.vn');
+  assert.equal(resolveResendFromEmail('onboarding@resend.dev').fromHeader, 'SỢI STORE <donhang@soistore.id.vn>');
+  assert.equal(resolveResendFromEmail('shop@gmail.com').email, 'donhang@soistore.id.vn');
+  assert.equal(resolveResendFromEmail('shop@yahoo.com').email, 'donhang@soistore.id.vn');
+  assert.equal(resolveResendFromEmail('no-reply@soistudio.vn').email, 'donhang@soistore.id.vn');
 
-  const verified = resolveResendFromEmail('orders@soistore.com');
-  assert.equal(verified.email, 'orders@soistore.com');
+  const verified = resolveResendFromEmail('SỢI STORE <cskh@soistore.id.vn>');
+  assert.equal(verified.email, 'cskh@soistore.id.vn');
+  assert.equal(verified.fromHeader, 'SỢI STORE <cskh@soistore.id.vn>');
   assert.equal(verified.usedFallback, false);
+
+  const fallbackChain = resolveResendFromEmail('onboarding@resend.dev', ['donhang@soistore.id.vn']);
+  assert.equal(fallbackChain.email, 'donhang@soistore.id.vn');
+  assert.equal(fallbackChain.fromHeader, 'SỢI STORE <donhang@soistore.id.vn>');
 });
 
-test('buildBrandedOrderEmailHtml escapes untrusted inputs and includes order items and totals', () => {
+test('buildBrandedOrderEmailHtml escapes untrusted inputs, includes items, totals, and https://soistore.id.vn tracking link', () => {
   const html = buildBrandedOrderEmailHtml({
     shopInfo: DEFAULT_SHOP_INFO,
     subject: '[SỢI STORE] Xác nhận đơn SOI-999',
@@ -236,6 +242,7 @@ test('buildBrandedOrderEmailHtml escapes untrusted inputs and includes order ite
   assert.ok(html.includes('SOI-999'));
   assert.ok(html.includes('Áo Heavy 280GSM'));
   assert.ok(html.includes('598.000'));
+  assert.ok(html.includes('https://soistore.id.vn/?track=SOI-999'));
 });
 
 test('buildPosTelegramLines formats cashier, payment method, items, discount, total, and phone', () => {
@@ -260,38 +267,37 @@ test('buildPosTelegramLines formats cashier, payment method, items, discount, to
   assert.ok(joined.includes('0901234567'));
 });
 
-test('resolveActiveEmailProvider prioritizes Gmail SMTP over Resend and falls back cleanly', () => {
-  // Both configured -> Gmail SMTP wins
+test('resolveActiveEmailProvider selects verified Resend soistore.id.vn first and supports Gmail SMTP fallback', () => {
+  // Both configured -> Resend on verified soistore.id.vn primary, Gmail ready as backup
   const both = resolveActiveEmailProvider({
     gmailUser: 'shop.soistore@gmail.com',
     gmailAppPassword: 'abcd efgh ijkl mnop',
     resendApiKey: 're_test_123',
-    notifyFromEmail: 'orders@soistore.com',
+    resendFromEmail: 'onboarding@resend.dev',
   });
   assert.equal(both.emailConfigured, true);
-  assert.equal(both.emailProvider, 'gmail');
-  assert.equal(both.providerLabel, 'Gmail SMTP');
-  assert.equal(both.fromEmail, 'shop.soistore@gmail.com');
+  assert.equal(both.emailProvider, 'resend');
+  assert.equal(both.fromEmail, 'donhang@soistore.id.vn');
+  assert.equal(both.fromHeader, 'SỢI STORE <donhang@soistore.id.vn>');
   assert.equal(both.gmailConfigured, true);
   assert.equal(both.resendConfigured, true);
 
-  // Only Resend configured -> Resend fallback
-  const resendOnly = resolveActiveEmailProvider({
+  // Only Gmail configured -> Gmail SMTP active
+  const gmailOnly = resolveActiveEmailProvider({
     gmailUser: 'shop.soistore@gmail.com',
-    gmailAppPassword: '',
-    resendApiKey: 're_test_123',
-    notifyFromEmail: '',
+    gmailAppPassword: 'abcd efgh ijkl mnop',
+    resendApiKey: '',
   });
-  assert.equal(resendOnly.emailConfigured, true);
-  assert.equal(resendOnly.emailProvider, 'resend');
-  assert.equal(resendOnly.providerLabel, 'Resend');
-  assert.equal(resendOnly.fromEmail, 'onboarding@resend.dev');
+  assert.equal(gmailOnly.emailConfigured, true);
+  assert.equal(gmailOnly.emailProvider, 'gmail');
+  assert.equal(gmailOnly.providerLabel, 'Gmail SMTP');
+  assert.equal(gmailOnly.fromEmail, 'shop.soistore@gmail.com');
 
   // Neither configured -> none
   const none = resolveActiveEmailProvider({});
   assert.equal(none.emailConfigured, false);
   assert.equal(none.emailProvider, 'none');
-  assert.equal(none.fromEmail, '');
+  assert.equal(none.fromHeader, 'SỢI STORE <donhang@soistore.id.vn>');
 });
 
 test('formatSafeFromHeader strips CRLF and dangerous header characters', () => {

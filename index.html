@@ -19,6 +19,38 @@
     <meta name="apple-mobile-web-app-title" content="SỢI STORE" />
     <link rel="icon" type="image/png" href="/assets/branding/icon-social.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <!--SOI_BOOTSTRAP_INJECT-->
+    <script>
+      (function () {
+        var VALID = { editorial: 1, social: 1, y2k: 1, vintage: 1, varsity: 1 };
+        try {
+          var brand = window.__INITIAL_BRAND_SETTINGS__ || {};
+          var allowSwitch = brand.allowCustomerThemeSwitch !== false;
+          var serverTheme = typeof window.__INITIAL_SHOP_THEME__ === 'string' && VALID[window.__INITIAL_SHOP_THEME__]
+            ? window.__INITIAL_SHOP_THEME__
+            : '';
+          var saved = '';
+          if (allowSwitch) {
+            var raw = localStorage.getItem('soi_store_theme') || localStorage.getItem('soi_genz_theme_v1') || '';
+            if (VALID[raw]) saved = raw;
+          }
+          var active = saved || serverTheme || document.documentElement.getAttribute('data-genz-theme') || 'y2k';
+          if (!VALID[active]) active = 'y2k';
+          document.documentElement.dataset.genzTheme = active;
+          if (!window.__INITIAL_SHOP_THEME__) window.__INITIAL_SHOP_THEME__ = active;
+        } catch (e) {
+          if (!document.documentElement.dataset.genzTheme) {
+            document.documentElement.dataset.genzTheme = 'y2k';
+          }
+        }
+        window.__DEFERRED_PWA_PROMPT__ = null;
+        window.addEventListener('beforeinstallprompt', function (ev) {
+          ev.preventDefault();
+          window.__DEFERRED_PWA_PROMPT__ = ev;
+        });
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -28,4 +60,3 @@
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

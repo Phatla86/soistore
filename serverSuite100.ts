@@ -14,6 +14,12 @@ import {
   type SuiteGenericRecord,
 } from './src/utils/suite100';
 import type { SizeOption } from './src/types';
+import {
+  getServerStateDoc,
+  isFirestoreConnected,
+  registerFirestoreHydrator,
+  setServerStateDoc,
+} from './serverFirestoreStore';
 
 function clampStr(v: unknown, max = 240): string {
   return typeof v === 'string' ? v.trim().slice(0, max) : '';
@@ -52,7 +58,7 @@ export function registerSuite100(params: {
   fs.mkdirSync(dataDir, { recursive: true });
   const filePath = path.resolve(dataDir, 'suite-100.json');
 
-  function loadState(): Suite100State {
+  function readLocalFallback(): Suite100State {
     try {
       if (!fs.existsSync(filePath)) return sanitizeSuite100State({});
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -62,11 +68,33 @@ export function registerSuite100(params: {
     }
   }
 
-  function saveState(state: Suite100State, reason: string) {
+  let cachedState: Suite100State = readLocalFallback();
+
+  registerFirestoreHydrator('suite100', async () => {
+    if (!isFirestoreConnected()) return;
+    const remote = await getServerStateDoc<Suite100State>('suite100');
+    if (remote && typeof remote === 'object') {
+      cachedState = sanitizeSuite100State(remote);
+    } else if (fs.existsSync(filePath)) {
+      await setServerStateDoc('suite100', cachedState);
+    }
+  });
+
+  function loadState(): Suite100State {
+    return cachedState;
+  }
+
+  async function saveState(state: Suite100State, reason: string): Promise<void> {
     state.updatedAt = new Date().toISOString();
-    const tmp = `${filePath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
-    fs.renameSync(tmp, filePath);
+    cachedState = state;
+    if (isFirestoreConnected()) {
+      await setServerStateDoc('suite100', state);
+    } else {
+      fs.mkdirSync(dataDir, { recursive: true });
+      const tmp = `${filePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
+      fs.renameSync(tmp, filePath);
+    }
     broadcast({
       type: 'product:updated',
       payload: { suite100Sync: reason },
@@ -127,7 +155,7 @@ export function registerSuite100(params: {
   });
 
   // Branded short link redirect / click counter (#64)
-  app.get('/api/suite/short/:slug', (req: Request, res: Response) => {
+  app.get('/api/suite/short/:slug', async (req: Request, res: Response) => {
     const slug = clampStr(req.params.slug, 40).toLowerCase();
     const st = loadState();
     const link = st.shortLinks.find((l) => l.slug.toLowerCase() === slug);
@@ -136,12 +164,12 @@ export function registerSuite100(params: {
       return;
     }
     link.clicks += 1;
-    saveState(st, 'shortLinks');
+    await saveState(st, 'shortLinks');
     res.json({ link });
   });
 
   // Customer poll vote (#41)
-  app.post('/api/suite/polls/:id/vote', (req: Request, res: Response) => {
+  app.post('/api/suite/polls/:id/vote', async (req: Request, res: Response) => {
     const pollId = clampStr(req.params.id, 60);
     const optionId = clampStr((req.body as Record<string, unknown>).optionId, 60);
     const st = loadState();
@@ -156,12 +184,12 @@ export function registerSuite100(params: {
       return;
     }
     opt.votes += 1;
-    saveState(st, 'polls');
+    await saveState(st, 'polls');
     res.json({ poll });
   });
 
   // Customer UGC submission (#11)
-  app.post('/api/suite/ugc', (req: Request, res: Response) => {
+  app.post('/api/suite/ugc', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const authorName = clampStr(b.authorName, 60);
     const productName = clampStr(b.productName, 100);
@@ -186,12 +214,12 @@ export function registerSuite100(params: {
       createdAt: new Date().toISOString(),
     };
     st.ugcGallery = [entry, ...st.ugcGallery].slice(0, 200);
-    saveState(st, 'ugcGallery');
+    await saveState(st, 'ugcGallery');
     res.status(201).json({ entry });
   });
 
   // NPS / CSAT Survey (#12)
-  app.post('/api/suite/surveys', (req: Request, res: Response) => {
+  app.post('/api/suite/surveys', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const orderCode = clampStr(b.orderCode, 40).toUpperCase();
     const customerName = clampStr(b.customerName, 80) || 'Khách hàng';
@@ -207,12 +235,12 @@ export function registerSuite100(params: {
       createdAt: new Date().toISOString(),
     };
     st.surveys = [entry, ...st.surveys].slice(0, 500);
-    saveState(st, 'surveys');
+    await saveState(st, 'surveys');
     res.status(201).json({ entry });
   });
 
   // Backorder priority queue (#26)
-  app.post('/api/suite/backorders', (req: Request, res: Response) => {
+  app.post('/api/suite/backorders', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const customerName = clampStr(b.customerName, 80);
     const contact = clampStr(b.contact, 80);
@@ -233,12 +261,12 @@ export function registerSuite100(params: {
       createdAt: new Date().toISOString(),
     };
     st.backorders = [entry, ...st.backorders].slice(0, 300);
-    saveState(st, 'backorders');
+    await saveState(st, 'backorders');
     res.status(201).json({ entry });
   });
 
   // Trade-in recycling (#44)
-  app.post('/api/suite/trade-in', (req: Request, res: Response) => {
+  app.post('/api/suite/trade-in', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const customerName = clampStr(b.customerName, 80);
     const contact = clampStr(b.contact, 80);
@@ -259,12 +287,12 @@ export function registerSuite100(params: {
       createdAt: new Date().toISOString(),
     };
     st.tradeIns = [entry, ...st.tradeIns].slice(0, 200);
-    saveState(st, 'tradeIns');
+    await saveState(st, 'tradeIns');
     res.status(201).json({ entry });
   });
 
   // Student ambassador application (#43)
-  app.post('/api/suite/ambassadors', (req: Request, res: Response) => {
+  app.post('/api/suite/ambassadors', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const fullName = clampStr(b.fullName, 80);
     const school = clampStr(b.school, 120);
@@ -286,12 +314,12 @@ export function registerSuite100(params: {
       createdAt: new Date().toISOString(),
     };
     st.ambassadors = [entry, ...st.ambassadors].slice(0, 200);
-    saveState(st, 'ambassadors');
+    await saveState(st, 'ambassadors');
     res.status(201).json({ entry });
   });
 
   // Limited Edition COA verification (#47)
-  app.post('/api/suite/coa/verify', (req: Request, res: Response) => {
+  app.post('/api/suite/coa/verify', async (req: Request, res: Response) => {
     const serialCode = clampStr((req.body as Record<string, unknown>).serialCode, 40).toUpperCase();
     if (!serialCode) {
       res.status(400).json({ error: 'Vui lòng nhập mã serial trên tem COA.' });
@@ -304,12 +332,12 @@ export function registerSuite100(params: {
       return;
     }
     found.verifiedCount += 1;
-    saveState(st, 'coaSerials');
+    await saveState(st, 'coaSerials');
     res.json({ coa: found });
   });
 
   // Group buy join (#38)
-  app.post('/api/suite/group-buy/join', (req: Request, res: Response) => {
+  app.post('/api/suite/group-buy/join', async (req: Request, res: Response) => {
     const id = clampStr((req.body as Record<string, unknown>).id, 60);
     const st = loadState();
     const room = st.groupBuys.find((g) => g.id === id);
@@ -319,13 +347,13 @@ export function registerSuite100(params: {
     }
     if (room.currentMembers < room.targetMembers) {
       room.currentMembers += 1;
-      saveState(st, 'groupBuys');
+      await saveState(st, 'groupBuys');
     }
     res.json({ room });
   });
 
   // Mystery box order reserve (#4)
-  app.post('/api/suite/mystery-box/order', (req: Request, res: Response) => {
+  app.post('/api/suite/mystery-box/order', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const boxId = clampStr(b.boxId, 60);
     const customerName = clampStr(b.customerName, 80);
@@ -353,12 +381,12 @@ export function registerSuite100(params: {
       createdAt: new Date().toISOString(),
     };
     st.backorders = [bo, ...st.backorders].slice(0, 300);
-    saveState(st, 'mysteryBoxes');
+    await saveState(st, 'mysteryBoxes');
     res.status(201).json({ box, reservation: bo });
   });
 
   // Subscription Basic Pack (#9)
-  app.post('/api/suite/subscriptions', (req: Request, res: Response) => {
+  app.post('/api/suite/subscriptions', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const customerName = clampStr(b.customerName, 80);
     const contact = clampStr(b.contact, 80);
@@ -381,7 +409,7 @@ export function registerSuite100(params: {
       createdAt: new Date().toISOString(),
     };
     st.subscriptions = [entry, ...st.subscriptions].slice(0, 200);
-    saveState(st, 'subscriptions');
+    await saveState(st, 'subscriptions');
     res.status(201).json({ entry });
   });
 
@@ -393,7 +421,7 @@ export function registerSuite100(params: {
     res.json({ profile: found });
   });
 
-  app.post('/api/suite/fit-profile', (req: Request, res: Response) => {
+  app.post('/api/suite/fit-profile', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const userId = clampStr(b.userId, 80);
     if (!userId) {
@@ -410,12 +438,12 @@ export function registerSuite100(params: {
     const idx = st.fitProfiles.findIndex((f) => f.userId === userId);
     if (idx >= 0) st.fitProfiles[idx] = rec;
     else st.fitProfiles = [rec, ...st.fitProfiles].slice(0, 500);
-    saveState(st, 'fitProfiles');
+    await saveState(st, 'fitProfiles');
     res.json({ profile: rec });
   });
 
   // Shareable wishlist (#14)
-  app.post('/api/suite/wishlist/share', (req: Request, res: Response) => {
+  app.post('/api/suite/wishlist/share', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const productIds = Array.isArray(b.productIds)
       ? b.productIds.map((x) => clampStr(x, 80)).filter(Boolean).slice(0, 30)
@@ -433,7 +461,7 @@ export function registerSuite100(params: {
       createdAt: new Date().toISOString(),
     };
     st.sharedWishlists = [rec, ...st.sharedWishlists].slice(0, 300);
-    saveState(st, 'sharedWishlists');
+    await saveState(st, 'sharedWishlists');
     res.status(201).json({ wishlist: rec });
   });
 
@@ -463,7 +491,7 @@ export function registerSuite100(params: {
   });
 
   // Abandoned cart tracker (#16)
-  app.post('/api/suite/abandoned', (req: Request, res: Response) => {
+  app.post('/api/suite/abandoned', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
     const contact = clampStr(b.contact, 120);
     const total = Math.round(clampNum(b.total, 0, 0, 500_000_000));
@@ -482,7 +510,7 @@ export function registerSuite100(params: {
       createdAt: new Date().toISOString(),
     };
     st.abandonedCarts = [rec, ...st.abandonedCarts].slice(0, 200);
-    saveState(st, 'abandonedCarts');
+    await saveState(st, 'abandonedCarts');
     res.status(201).json({ record: rec });
   });
 
@@ -497,7 +525,7 @@ export function registerSuite100(params: {
     if (!(await requireAdmin(req, res))) return;
     const st = loadState();
     st.settings = sanitizeSuite100Settings(st.settings, req.body);
-    saveState(st, 'settings');
+    await saveState(st, 'settings');
     res.json({ settings: st.settings });
   });
 
@@ -513,7 +541,7 @@ export function registerSuite100(params: {
     const enabled = Boolean((req.body as Record<string, unknown>).enabled);
     const st = loadState();
     st.enabledFeatures[code] = enabled;
-    saveState(st, 'enabledFeatures');
+    await saveState(st, 'enabledFeatures');
     res.json({ code, enabled });
   });
 
@@ -527,7 +555,7 @@ export function registerSuite100(params: {
     }
     const st = loadState();
     st.rbacMatrix = sanitizeSuite100RbacMatrix(st.rbacMatrix, matrix);
-    saveState(st, 'rbacMatrix');
+    await saveState(st, 'rbacMatrix');
     res.json({ rbacMatrix: st.rbacMatrix });
   });
 
@@ -560,7 +588,7 @@ export function registerSuite100(params: {
       { id: `wh-${crypto.randomBytes(3).toString('hex')}`, amount, reason, createdAt: new Date().toISOString() },
       ...wallet.history,
     ].slice(0, 50);
-    saveState(st, 'wallets');
+    await saveState(st, 'wallets');
     res.json({ wallet });
   });
 
@@ -582,7 +610,7 @@ export function registerSuite100(params: {
     const arr = Array.isArray(st[key]) ? [...(st[key] as unknown[])] : [];
     arr.unshift(record);
     (st as unknown as Record<string, unknown>)[key] = arr.slice(0, 300);
-    saveState(st, String(key));
+    await saveState(st, String(key));
     res.status(201).json({ record });
   });
 
@@ -603,7 +631,7 @@ export function registerSuite100(params: {
     }
     arr[idx] = { ...arr[idx], ...stripUnsafeObjectKeys(req.body), id };
     (st as unknown as Record<string, unknown>)[key] = arr;
-    saveState(st, String(key));
+    await saveState(st, String(key));
     res.json({ record: arr[idx] });
   });
 
@@ -623,7 +651,7 @@ export function registerSuite100(params: {
       return;
     }
     (st as unknown as Record<string, unknown>)[key] = next;
-    saveState(st, String(key));
+    await saveState(st, String(key));
     res.json({ deletedId: id });
   });
 
@@ -642,7 +670,7 @@ export function registerSuite100(params: {
     }
     const merged = sanitizeSuite100State(incoming);
     merged.updatedAt = new Date().toISOString();
-    saveState(merged, 'restore');
+    await saveState(merged, 'restore');
     res.json({ restored: true, updatedAt: merged.updatedAt });
   });
 }

@@ -14,6 +14,8 @@ import {
   STORE_DOCUMENT_TITLE,
   type AppRoute,
 } from './utils/routing';
+import { resolvePwaPortalMeta } from './utils/pwaAndTheme';
+import type { GenZThemeId } from './utils/genzThemes';
 
 const AdminPortal = lazy(() =>
   import('./components/AdminPortal').then((m) => ({ default: m.AdminPortal })),
@@ -39,6 +41,43 @@ function RouteLoadingFallback() {
   );
 }
 
+function syncPortalHeadTags(pathname: string) {
+  if (typeof document === 'undefined') return;
+  const activeTheme = (document.documentElement.dataset.genzTheme || 'y2k') as GenZThemeId;
+  const meta = resolvePwaPortalMeta(pathname, { activeTheme });
+
+  const setMeta = (name: string, content: string) => {
+    let el = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+    if (!el) {
+      el = document.createElement('meta');
+      el.name = name;
+      document.head.appendChild(el);
+    }
+    if (el.getAttribute('content') !== content) el.setAttribute('content', content);
+  };
+
+  const setLink = (rel: string, href: string, extra?: Record<string, string>) => {
+    let el = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+    if (!el) {
+      el = document.createElement('link');
+      el.rel = rel;
+      document.head.appendChild(el);
+    }
+    if (el.getAttribute('href') !== href) el.setAttribute('href', href);
+    if (extra) {
+      for (const [k, v] of Object.entries(extra)) {
+        if (el.getAttribute(k) !== v) el.setAttribute(k, v);
+      }
+    }
+  };
+
+  setMeta('theme-color', meta.themeColor);
+  setMeta('apple-mobile-web-app-title', meta.shortName);
+  setLink('manifest', meta.manifestPath);
+  setLink('apple-touch-icon', meta.appleTouchIcon, { sizes: '180x180' });
+  setLink('icon', meta.favicon, { type: 'image/png' });
+}
+
 function AppRouter() {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname);
   const route: AppRoute = resolveAppRoute(pathname);
@@ -52,6 +91,7 @@ function AppRouter() {
   }, []);
 
   useEffect(() => {
+    syncPortalHeadTags(pathname);
     document.title =
       route === 'admin'
         ? ADMIN_DOCUMENT_TITLE
@@ -64,7 +104,7 @@ function AppRouter() {
               : route === 'care'
                 ? CARE_DOCUMENT_TITLE
                 : STORE_DOCUMENT_TITLE;
-  }, [route]);
+  }, [route, pathname]);
 
   const navigateTo = (next: AppRoute) => {
     const targetPath = getPathForRoute(next);

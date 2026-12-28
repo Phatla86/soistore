@@ -50,14 +50,30 @@ import {
   normalizeCarrier,
 } from './src/utils/shipping';
 import {
+  deleteCollectionDoc,
+  ensureHydratedFromFirestore,
+  getCollectionDoc,
+  getServerStateDoc,
+  getStorageHealth,
+  isFirestoreConnected,
+  registerFirestoreHydrator,
+  setCollectionDoc,
+  setServerStateDoc,
+  syncCollectionDocs,
+} from './serverFirestoreStore';
+import {
   buildBrandedOrderEmailHtml,
   computeNextSimulatedCarrierCheckpoint,
   formatSafeFromHeader,
   resolveActiveEmailProvider,
+  resolvePublicStoreUrl,
   resolveResendFromEmail,
   type BrandedEmailItem,
   type EmailProviderId,
 } from './src/utils/growthAutomation';
+import {
+  injectRoutePwaAndThemeHtml,
+} from './src/utils/pwaAndTheme';
 import {
   sanitizeAttributionField,
 } from './src/utils/attribution';
@@ -155,6 +171,20 @@ function readFirebaseApiKey(): string {
 }
 
 let cachedShopInfo: { value: ShopInfo; expiresAt: number } | null = null;
+const SHOP_INFO_CACHE_TTL_MS = 30_000;
+
+function invalidateShopInfoCache(nextOverride?: Partial<ShopInfo>): ShopInfo | null {
+  if (nextOverride && typeof nextOverride === 'object') {
+    const merged = mergeShopInfo({
+      ...(cachedShopInfo?.value || DEFAULT_SHOP_INFO),
+      ...nextOverride,
+    });
+    cachedShopInfo = { value: merged, expiresAt: Date.now() + SHOP_INFO_CACHE_TTL_MS };
+    return merged;
+  }
+  cachedShopInfo = null;
+  return null;
+}
 
 function parseFirestoreField(val: Record<string, unknown> | undefined): unknown {
   if (!val) return undefined;
@@ -165,20 +195,36 @@ function parseFirestoreField(val: Record<string, unknown> | undefined): unknown 
   return undefined;
 }
 
-async function getAuthoritativeShopInfo(): Promise<ShopInfo> {
-  if (cachedShopInfo && cachedShopInfo.expiresAt > Date.now()) {
+async function getAuthoritativeShopInfo(forceRefresh = false): Promise<ShopInfo> {
+  if (!forceRefresh && cachedShopInfo && cachedShopInfo.expiresAt > Date.now()) {
     return cachedShopInfo.value;
   }
+
+  // 1. Prefer Cloud Firestore Admin SDK directly when connected
+  if (isFirestoreConnected()) {
+    try {
+      const adminDoc = await getCollectionDoc<Partial<ShopInfo>>('settings', 'shop');
+      if (adminDoc && typeof adminDoc === 'object') {
+        const merged = mergeShopInfo(adminDoc);
+        cachedShopInfo = { value: merged, expiresAt: Date.now() + SHOP_INFO_CACHE_TTL_MS };
+        return merged;
+      }
+    } catch {
+      // fall through to REST lookup
+    }
+  }
+
+  // 2. Fallback to Firestore REST API (works even without Admin SDK IAM on public read settings/shop)
   const cfg = readFirebaseConfig();
   const projectId = typeof cfg.projectId === 'string' ? cfg.projectId.trim() : '';
   const dbId = typeof cfg.firestoreDatabaseId === 'string' && cfg.firestoreDatabaseId.trim()
     ? cfg.firestoreDatabaseId.trim()
     : 'ai-studio-e96c9445-480e-40aa-a2d9-a490ff3bbde7';
-  if (!projectId) return { ...DEFAULT_SHOP_INFO };
+  if (!projectId) return cachedShopInfo?.value || { ...DEFAULT_SHOP_INFO };
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/settings/shop`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 3000);
     const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
     if (resp.ok) {
       const json = (await resp.json()) as { fields?: Record<string, Record<string, unknown>> };
@@ -188,7 +234,7 @@ async function getAuthoritativeShopInfo(): Promise<ShopInfo> {
           raw[k] = parseFirestoreField(v);
         }
         const merged = mergeShopInfo(raw as Partial<ShopInfo>);
-        cachedShopInfo = { value: merged, expiresAt: Date.now() + 5000 };
+        cachedShopInfo = { value: merged, expiresAt: Date.now() + SHOP_INFO_CACHE_TTL_MS };
         return merged;
       }
     }
@@ -196,11 +242,11 @@ async function getAuthoritativeShopInfo(): Promise<ShopInfo> {
     // Graceful fallback to defaults when unreachable or doc missing
   }
   const fallback = cachedShopInfo?.value || { ...DEFAULT_SHOP_INFO };
-  cachedShopInfo = { value: fallback, expiresAt: Date.now() + 5000 };
+  cachedShopInfo = { value: fallback, expiresAt: Date.now() + 8000 };
   return fallback;
 }
 
-function readStoredPasscode(): StoredPasscodeRecord | null {
+function readStoredPasscodeFromFile(): StoredPasscodeRecord | null {
   try {
     if (!fs.existsSync(passcodeFilePath)) return null;
     const raw = fs.readFileSync(passcodeFilePath, 'utf8');
@@ -219,8 +265,29 @@ function readStoredPasscode(): StoredPasscodeRecord | null {
   }
 }
 
-function writeStoredPasscode(passcode: string, updatedByEmail: string): StoredPasscodeRecord {
+let cachedPasscodeRecord: StoredPasscodeRecord | null = readStoredPasscodeFromFile();
+
+function readStoredPasscode(): StoredPasscodeRecord | null {
+  return cachedPasscodeRecord;
+}
+
+async function persistStoredPasscodeRecord(record: StoredPasscodeRecord): Promise<void> {
+  cachedPasscodeRecord = record;
+  passcodeRevokedBefore = record.updatedAt;
+  if (isFirestoreConnected()) {
+    await setCollectionDoc('adminConfig', 'passcode', {
+      salt: record.salt,
+      hash: record.hash,
+      updatedAt: record.updatedAt,
+      updatedByEmail: record.updatedByEmail,
+    });
+    return;
+  }
   fs.mkdirSync(passcodeDir, { recursive: true });
+  fs.writeFileSync(passcodeFilePath, JSON.stringify(record, null, 2), { mode: 0o600 });
+}
+
+function writeStoredPasscode(passcode: string, updatedByEmail: string): StoredPasscodeRecord {
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(passcode, salt, 64).toString('hex');
   const record: StoredPasscodeRecord = {
@@ -229,8 +296,7 @@ function writeStoredPasscode(passcode: string, updatedByEmail: string): StoredPa
     updatedAt: Date.now(),
     updatedByEmail,
   };
-  fs.writeFileSync(passcodeFilePath, JSON.stringify(record, null, 2), { mode: 0o600 });
-  passcodeRevokedBefore = record.updatedAt;
+  void persistStoredPasscodeRecord(record);
   return record;
 }
 
@@ -650,8 +716,34 @@ function readGuestOrders(): StoredGuestOrderRecord[] {
 }
 
 function writeGuestOrders(list: StoredGuestOrderRecord[]): void {
+  const trimmed = list.slice(0, 500);
+  if (isFirestoreConnected()) {
+    void setServerStateDoc('guestOrders', trimmed);
+    const latest = trimmed[0];
+    if (latest?.order?.id) {
+      void setCollectionDoc(
+        'orders',
+        latest.order.id,
+        {
+          ...latest.order,
+          isGuest: true,
+          guestPhoneHash: latest.phoneHash,
+        } as unknown as Record<string, unknown>,
+        true,
+      );
+    }
+    return;
+  }
   fs.mkdirSync(passcodeDir, { recursive: true });
-  fs.writeFileSync(guestOrdersFilePath, JSON.stringify(list.slice(0, 500), null, 2), { mode: 0o600 });
+  fs.writeFileSync(guestOrdersFilePath, JSON.stringify(trimmed, null, 2), { mode: 0o600 });
+}
+
+function resolveStateKeyForFile(filePath: string): string | null {
+  if (filePath === uniformRequestsFilePath) return 'uniformRequests';
+  if (filePath === returnRequestsFilePath) return 'returnRequests';
+  if (filePath === restockAlertsFilePath) return 'restockAlerts';
+  if (filePath === customerNotificationsFilePath) return 'customerNotifications';
+  return null;
 }
 
 function readJsonList<T>(filePath: string): T[] {
@@ -666,8 +758,22 @@ function readJsonList<T>(filePath: string): T[] {
 }
 
 function writeJsonList<T>(filePath: string, list: T[], maxItems = 500): void {
+  const trimmed = list.slice(0, maxItems);
+  const stateKey = resolveStateKeyForFile(filePath);
+  if (stateKey && isFirestoreConnected()) {
+    void setServerStateDoc(stateKey, trimmed);
+    if (stateKey === 'returnRequests') {
+      void syncCollectionDocs(
+        'returnRequests',
+        (trimmed as unknown as ReturnRequest[])
+          .filter((r) => Boolean(r?.id))
+          .map((r) => ({ id: r.id, data: r as unknown as Record<string, unknown> })),
+      );
+    }
+    return;
+  }
   fs.mkdirSync(passcodeDir, { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(list.slice(0, maxItems), null, 2), { mode: 0o600 });
+  fs.writeFileSync(filePath, JSON.stringify(trimmed, null, 2), { mode: 0o600 });
 }
 
 const guestOrdersStore: StoredGuestOrderRecord[] = readGuestOrders();
@@ -677,6 +783,49 @@ const restockAlertsStore: RestockAlert[] = readJsonList<RestockAlert>(restockAle
 const customerNotificationsStore: CustomerNotificationLog[] = readJsonList<CustomerNotificationLog>(
   customerNotificationsFilePath,
 );
+
+registerFirestoreHydrator('coreServer', async () => {
+  if (!isFirestoreConnected()) return;
+
+  // 1. Hydrate adminConfig/passcode
+  const remotePasscode = await getCollectionDoc<Partial<StoredPasscodeRecord>>('adminConfig', 'passcode');
+  if (remotePasscode && typeof remotePasscode.salt === 'string' && typeof remotePasscode.hash === 'string') {
+    cachedPasscodeRecord = {
+      salt: remotePasscode.salt,
+      hash: remotePasscode.hash,
+      updatedAt: typeof remotePasscode.updatedAt === 'number' ? remotePasscode.updatedAt : Date.now(),
+      updatedByEmail: typeof remotePasscode.updatedByEmail === 'string' ? remotePasscode.updatedByEmail : '',
+    };
+  } else if (cachedPasscodeRecord) {
+    await setCollectionDoc('adminConfig', 'passcode', {
+      salt: cachedPasscodeRecord.salt,
+      hash: cachedPasscodeRecord.hash,
+      updatedAt: cachedPasscodeRecord.updatedAt,
+      updatedByEmail: cachedPasscodeRecord.updatedByEmail,
+    });
+  }
+
+  // 2. Hydrate serverState collections (guestOrders, uniformRequests, returnRequests, restockAlerts, customerNotifications)
+  const hydrateArray = async <T>(key: string, target: T[], maxItems: number) => {
+    const remote = await getServerStateDoc<T[]>(key);
+    if (Array.isArray(remote)) {
+      target.splice(0, target.length, ...remote.slice(0, maxItems));
+    } else if (target.length > 0) {
+      await setServerStateDoc(key, target.slice(0, maxItems));
+    }
+  };
+
+  await Promise.all([
+    hydrateArray<StoredGuestOrderRecord>('guestOrders', guestOrdersStore, 500),
+    hydrateArray<UniformRequest>('uniformRequests', uniformRequestsStore, 300),
+    hydrateArray<ReturnRequest>('returnRequests', guestReturnRequestsStore, 300),
+    hydrateArray<RestockAlert>('restockAlerts', restockAlertsStore, 500),
+    hydrateArray<CustomerNotificationLog>('customerNotifications', customerNotificationsStore, 400),
+  ]);
+
+  // Warm authoritative shopInfo/theme in RAM for instant Zero-FOUC HTML injection
+  await getAuthoritativeShopInfo(true);
+});
 
 async function lookupFirestoreOrderIndexByCode(orderCode: string): Promise<{
   orderId: string;
@@ -728,6 +877,8 @@ function getServerEmailConfig() {
     gmailUser: process.env.GMAIL_USER,
     gmailAppPassword: process.env.GMAIL_APP_PASSWORD,
     resendApiKey: process.env.RESEND_API_KEY,
+    resendFromEmail: process.env.RESEND_FROM_EMAIL,
+    emailFrom: process.env.EMAIL_FROM,
     notifyFromEmail: process.env.NOTIFY_FROM_EMAIL,
   });
 }
@@ -918,6 +1069,49 @@ async function sendTransactionalEmail(params: {
   const safeTo = params.to.replace(/[\r\n]/g, '').trim();
   const safeSubject = params.subject.replace(/[\r\n]+/g, ' ').trim();
 
+  if (cfg.emailProvider === 'resend') {
+    const resendRes = await sendEmailViaResend({
+      to: safeTo,
+      subject: safeSubject,
+      text: params.text,
+      html: params.html,
+      brandName: params.brandName,
+      fromEmail: cfg.fromEmail,
+      fromFallbackReason: cfg.fromFallbackReason,
+    });
+    if (resendRes.ok) {
+      return resendRes;
+    }
+
+    // Automatic failover to Gmail SMTP if configured alongside Resend
+    if (cfg.gmailConfigured) {
+      const gmailRes = await sendEmailViaGmailSmtp({
+        to: safeTo,
+        subject: safeSubject,
+        text: params.text,
+        html: params.html,
+        brandName: params.brandName,
+      });
+      if (gmailRes.ok) {
+        return {
+          ...gmailRes,
+          providerLabel: 'Gmail SMTP (dự phòng sau Resend)',
+          fromFallbackReason: resendRes.error || '',
+        };
+      }
+      return {
+        ok: false,
+        provider: 'resend',
+        providerLabel: 'Resend & Gmail SMTP',
+        fromEmail: resendRes.fromEmail,
+        fromFallbackReason: resendRes.fromFallbackReason,
+        error: `${resendRes.error || 'Resend thất bại'} | Dự phòng Gmail SMTP thất bại: ${gmailRes.error || 'Lỗi không xác định'}`,
+      };
+    }
+
+    return resendRes;
+  }
+
   if (cfg.emailProvider === 'gmail') {
     const gmailRes = await sendEmailViaGmailSmtp({
       to: safeTo,
@@ -933,9 +1127,11 @@ async function sendTransactionalEmail(params: {
       };
     }
 
-    // Automatic failover to Resend if configured alongside Gmail SMTP
     if (cfg.resendConfigured) {
-      const resolvedResend = resolveResendFromEmail(process.env.NOTIFY_FROM_EMAIL);
+      const resolvedResend = resolveResendFromEmail(process.env.RESEND_FROM_EMAIL, [
+        process.env.EMAIL_FROM,
+        process.env.NOTIFY_FROM_EMAIL,
+      ]);
       const resendRes = await sendEmailViaResend({
         to: safeTo,
         subject: safeSubject,
@@ -968,25 +1164,13 @@ async function sendTransactionalEmail(params: {
     };
   }
 
-  if (cfg.emailProvider === 'resend') {
-    return sendEmailViaResend({
-      to: safeTo,
-      subject: safeSubject,
-      text: params.text,
-      html: params.html,
-      brandName: params.brandName,
-      fromEmail: cfg.fromEmail,
-      fromFallbackReason: cfg.fromFallbackReason,
-    });
-  }
-
   return {
     ok: false,
     provider: 'none',
     providerLabel: 'Chưa cấu hình',
-    fromEmail: '',
-    fromFallbackReason: '',
-    error: 'Chưa cấu hình Gmail SMTP (GMAIL_USER & GMAIL_APP_PASSWORD) hoặc RESEND_API_KEY trên máy chủ.',
+    fromEmail: cfg.fromEmail,
+    fromFallbackReason: cfg.fromFallbackReason,
+    error: 'Chưa cấu hình RESEND_API_KEY hoặc Gmail SMTP (GMAIL_USER & GMAIL_APP_PASSWORD) trên máy chủ.',
   };
 }
 
@@ -1091,6 +1275,7 @@ async function dispatchCustomerNotification(params: {
         total: params.total,
         items: params.items,
         message: params.message,
+        appUrl: resolvePublicStoreUrl(process.env.APP_URL),
       });
     const emailResult = await sendTransactionalEmail({
       to: email,
@@ -1359,6 +1544,78 @@ async function startServer() {
   app.use('/api/uploads', express.json({ limit: '6mb' }));
   app.use('/api/ai/visual-search', express.json({ limit: '6mb' }));
   app.use(express.json({ limit: '256kb' }));
+
+  // Ensure Cloud Firestore is probed and all backend stores hydrated before any API route runs
+  app.use('/api', async (_req, _res, next) => {
+    try {
+      await ensureHydratedFromFirestore();
+    } catch {
+      // storage fallback already logged inside serverFirestoreStore
+    }
+    next();
+  });
+
+  // Never let CDN/browser cache PWA manifests or the Service Worker script
+  app.use((req, res, next) => {
+    if (
+      req.path === '/sw.js' ||
+      req.path === '/manifest.json' ||
+      req.path === '/manifest-admin.json' ||
+      req.path === '/manifest-staff.json' ||
+      req.path === '/manifest-kol.json'
+    ) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
+  });
+
+  // Public storage & email health diagnostic (no secrets exposed)
+  app.get('/api/system/storage-health', async (_req, res) => {
+    await ensureHydratedFromFirestore();
+    const health = getStorageHealth();
+    const emailCfg = getServerEmailConfig();
+    const shopInfo = await getAuthoritativeShopInfo();
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({
+      storageMode: health.storageMode,
+      firestoreConnected: health.firestoreConnected,
+      projectId: health.projectId,
+      databaseId: health.databaseId,
+      resendConfigured: emailCfg.resendConfigured,
+      resendFrom: emailCfg.fromHeader,
+      resendFromEmail: emailCfg.fromEmail,
+      emailConfigured: emailCfg.emailConfigured,
+      emailProvider: emailCfg.emailProvider,
+      activeTheme: shopInfo.defaultTheme || 'y2k',
+      brandName: shopInfo.brandName || 'SỢI STORE',
+      lastError: health.lastError,
+    });
+  });
+
+  // Immediate server RAM cache refresh whenever Admin updates settings/shop (Zero-FOUC guarantee)
+  app.post('/api/system/refresh-theme-cache', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Chỉ quản trị viên mới được phép làm mới bộ nhớ đệm theme.' });
+      return;
+    }
+    const body = (req.body || {}) as { shopInfo?: Partial<ShopInfo> };
+    let refreshed: ShopInfo;
+    if (body.shopInfo && typeof body.shopInfo === 'object') {
+      refreshed = invalidateShopInfoCache(body.shopInfo) || (await getAuthoritativeShopInfo(true));
+    } else {
+      invalidateShopInfoCache();
+      refreshed = await getAuthoritativeShopInfo(true);
+    }
+    res.json({
+      ok: true,
+      activeTheme: refreshed.defaultTheme || 'y2k',
+      brandName: refreshed.brandName || 'SỢI STORE',
+      allowCustomerThemeSwitch: refreshed.allowCustomerThemeSwitch !== false,
+    });
+  });
 
   // Lightweight sliding-window IP rate limiter for sensitive & costly API routes
   const createRateLimiter = (windowMs: number, maxRequests: number, label: string) => {
@@ -1709,15 +1966,13 @@ async function startServer() {
       res.status(400).json({ error: 'Dữ liệu khôi phục mật khẩu cổng quản trị không hợp lệ.' });
       return;
     }
-    fs.mkdirSync(passcodeDir, { recursive: true });
     const record: StoredPasscodeRecord = {
       salt,
       hash,
       updatedAt: Number.isFinite(updatedAtMs) && updatedAtMs > 0 ? updatedAtMs : Date.now(),
       updatedByEmail: updatedByEmail || ownerCheck.email,
     };
-    fs.writeFileSync(passcodeFilePath, JSON.stringify(record, null, 2), { mode: 0o600 });
-    passcodeRevokedBefore = record.updatedAt;
+    await persistStoredPasscodeRecord(record);
     const { token, expiresAt } = signAdminGateToken();
     res.json({ ok: true, restored: true, gateToken: token, expiresAt });
   });
@@ -2331,6 +2586,7 @@ async function startServer() {
         },
       ],
       message,
+      appUrl: resolvePublicStoreUrl(process.env.APP_URL),
     });
 
     const result = await sendTransactionalEmail({
@@ -2358,6 +2614,8 @@ async function startServer() {
     res.json({
       ok: true,
       sent: true,
+      id: result.messageId || '',
+      from: formatSafeFromHeader(brandLabel, result.fromEmail),
       provider: result.provider,
       providerLabel: result.providerLabel,
       fromEmail: result.fromEmail,
@@ -2365,6 +2623,95 @@ async function startServer() {
       toEmail,
       messageId: result.messageId || '',
       resendId: result.provider === 'resend' ? result.messageId || '' : '',
+    });
+  });
+
+  app.post('/api/admin/test-email', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(401).json({
+        ok: false,
+        error: adminCheck.error || 'Chỉ quản trị viên mới được phép gửi email thử.',
+      });
+      return;
+    }
+    const body = (req.body || {}) as { to?: unknown; toEmail?: unknown };
+    const shopInfo = await getAuthoritativeShopInfo();
+    const candidate =
+      (typeof body.to === 'string' && body.to.trim()) ||
+      (typeof body.toEmail === 'string' && body.toEmail.trim()) ||
+      (adminCheck.email && adminCheck.email.includes('@') ? adminCheck.email : '') ||
+      shopInfo.email ||
+      '';
+    const toEmail = candidate.trim().slice(0, 160);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      res.status(400).json({ ok: false, error: 'Vui lòng nhập địa chỉ email người nhận hợp lệ.' });
+      return;
+    }
+
+    const emailCfg = getServerEmailConfig();
+    if (!emailCfg.emailConfigured) {
+      res.status(400).json({
+        ok: false,
+        from: emailCfg.fromHeader,
+        error: 'Chưa cấu hình RESEND_API_KEY hoặc Gmail SMTP trên máy chủ.',
+      });
+      return;
+    }
+
+    const brandLabel = (shopInfo.brandName || 'SỢI STORE').replace(/[\r\n<>"]/g, '');
+    const subject = `[${brandLabel}] Kiểm tra gửi Email (${emailCfg.providerLabel}) — soistore.id.vn`;
+    const message = `Email thử nghiệm gửi thành công lúc ${new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} bởi ${adminCheck.email || 'Admin'}.\nKênh gửi: ${emailCfg.providerLabel}\nNgười gửi: ${emailCfg.fromHeader}`;
+    const html = buildBrandedOrderEmailHtml({
+      shopInfo,
+      subject,
+      recipientName: adminCheck.email || 'Quản trị viên',
+      orderCode: 'TEST-SOI',
+      paymentMethodLabel: `Kiểm tra hệ thống Email (${emailCfg.providerLabel})`,
+      total: 299000,
+      items: [
+        {
+          name: 'Áo Thun Heavyweight 280GSM (Mẫu thử)',
+          color: 'Đen Obsidian',
+          size: 'L',
+          quantity: 1,
+          price: 299000,
+        },
+      ],
+      message,
+      appUrl: resolvePublicStoreUrl(process.env.APP_URL),
+    });
+
+    const result = await sendTransactionalEmail({
+      to: toEmail,
+      subject,
+      text: message,
+      html,
+      brandName: brandLabel,
+    });
+
+    const fromFormatted = formatSafeFromHeader(brandLabel, result.fromEmail || emailCfg.fromEmail);
+    if (!result.ok) {
+      res.status(502).json({
+        ok: false,
+        id: '',
+        from: fromFormatted,
+        provider: result.provider,
+        providerLabel: result.providerLabel,
+        to: toEmail,
+        error: result.error || `Không thể gửi email qua ${result.providerLabel}.`,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      id: result.messageId || '',
+      from: fromFormatted,
+      provider: result.provider,
+      providerLabel: result.providerLabel,
+      to: toEmail,
     });
   });
 
@@ -4119,6 +4466,7 @@ async function startServer() {
       inventoryApplied?: unknown;
     };
     const target = guestOrdersStore[idx].order;
+    const prevStatus = target.status;
     if (
       body.status === 'pending' ||
       body.status === 'confirmed' ||
@@ -4156,6 +4504,70 @@ async function startServer() {
     const updatedIso = new Date().toISOString();
     target.updatedAt = updatedIso;
     writeGuestOrders(guestOrdersStore);
+    if (isFirestoreConnected() && target.id) {
+      void setCollectionDoc(
+        'orders',
+        target.id,
+        {
+          ...target,
+          isGuest: true,
+          guestPhoneHash: guestOrdersStore[idx].phoneHash,
+        } as unknown as Record<string, unknown>,
+        true,
+      );
+    }
+
+    // Automatically email customer on meaningful order status transitions
+    if (target.status !== prevStatus && target.customerEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target.customerEmail)) {
+      const statusMessages: Record<string, { subject: string; message: string; event: CustomerNotificationEvent }> = {
+        confirmed: {
+          event: 'order_confirmed',
+          subject: `Đơn hàng ${target.orderCode} đã được xác nhận`,
+          message: `Đơn hàng ${target.orderCode} của bạn đã được SỢI STORE xác nhận và đang chuẩn bị đóng gói.`,
+        },
+        shipping: {
+          event: 'shipping_waybill',
+          subject: `Đơn hàng ${target.orderCode} đang trên đường giao`,
+          message: `Đơn hàng ${target.orderCode} đã bàn giao đơn vị vận chuyển${target.waybillCode ? ` (mã vận đơn: ${target.waybillCode})` : ''}. Bạn nhớ chú ý điện thoại nhận hàng nhé!`,
+        },
+        delivered: {
+          event: 'order_delivered',
+          subject: `Đơn hàng ${target.orderCode} đã giao thành công`,
+          message: `Cảm ơn bạn đã mua sắm tại SỢI STORE! Đơn ${target.orderCode} đã giao thành công. Shop hỗ trợ đổi size trong 30 ngày nếu cần.`,
+        },
+        cancelled: {
+          event: 'order_confirmed',
+          subject: `Cập nhật hủy đơn hàng ${target.orderCode}`,
+          message: `Đơn hàng ${target.orderCode} đã được cập nhật trạng thái hủy${target.trackingNote ? `: ${target.trackingNote}` : ''}. Liên hệ hotline nếu bạn cần hỗ trợ đặt lại.`,
+        },
+      };
+      const meta = statusMessages[target.status];
+      if (meta) {
+        void getAuthoritativeShopInfo().then((shopInfo) =>
+          dispatchCustomerNotification({
+            shopInfo,
+            event: meta.event,
+            recipientPhone: target.customerPhone,
+            recipientEmail: target.customerEmail,
+            recipientName: target.customerName,
+            orderCode: target.orderCode,
+            waybillCode: target.waybillCode,
+            shippingAddress: target.shippingAddress,
+            total: target.total,
+            items: (target.items || []).map((it) => ({
+              name: it.name,
+              color: it.color,
+              size: it.size,
+              quantity: it.quantity,
+              price: it.price,
+            })),
+            subject: `[${shopInfo.brandName || 'SỢI STORE'}] ${meta.subject}`,
+            message: meta.message,
+          }),
+        );
+      }
+    }
+
     syncAffiliateOrderStatusInDisk(passcodeDir, (event) => broadcast(event as RealtimeEvent), {
       orderCode: target.orderCode,
       referralCode: target.referralCode,
@@ -4188,6 +4600,9 @@ async function startServer() {
     }
     const [removed] = guestOrdersStore.splice(idx, 1);
     writeGuestOrders(guestOrdersStore);
+    if (isFirestoreConnected() && removed.order.id) {
+      void deleteCollectionDoc('orders', removed.order.id);
+    }
     syncAffiliateOrderStatusInDisk(passcodeDir, (event) => broadcast(event as RealtimeEvent), {
       orderCode: removed.order.orderCode,
       referralCode: removed.order.referralCode,
@@ -4533,8 +4948,29 @@ async function startServer() {
   upsertHydratedEmployeeFn = hrReg.upsertHydratedEmployee;
   lookupActiveEmployeeByEmailFn = hrReg.lookupActiveEmployeeByEmail;
 
+  const renderRouteInjectedHtml = async (rawHtml: string, pathname: string): Promise<string> => {
+    try {
+      await ensureHydratedFromFirestore();
+    } catch {
+      // non-blocking
+    }
+    const shopInfo = await getAuthoritativeShopInfo();
+    return injectRoutePwaAndThemeHtml(rawHtml, {
+      pathname,
+      activeTheme: shopInfo.defaultTheme || 'y2k',
+      brandSettings: {
+        brandName: shopInfo.brandName,
+        defaultTheme: shopInfo.defaultTheme,
+        allowCustomerThemeSwitch: shopInfo.allowCustomerThemeSwitch,
+      },
+    });
+  };
+
   if (IS_PROD) {
     const distDir = path.resolve(__dirname);
+    const prodIndexPath = path.join(distDir, 'index.html');
+    const cachedProdHtmlTemplate = fs.existsSync(prodIndexPath) ? fs.readFileSync(prodIndexPath, 'utf8') : '';
+
     app.use((req, res, next) => {
       if (req.path === '/server.mjs' || req.path === '/server.mjs.map') {
         res.status(404).end();
@@ -4542,22 +4978,82 @@ async function startServer() {
       }
       next();
     });
-    app.use(express.static(distDir));
-    app.get('*', (req, res) => {
-      if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
+
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (
+            normalized.endsWith('/sw.js') ||
+            /\/manifest(-[a-z]+)?\.json$/i.test(normalized) ||
+            normalized.endsWith('/index.html')
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            return;
+          }
+          if (normalized.includes('/assets/') && !normalized.includes('/assets/branding/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            return;
+          }
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        },
+      }),
+    );
+
+    app.get('*', async (req, res) => {
+      const cleanPath = (req.originalUrl || req.path || '/').split('?')[0].split('#')[0] || '/';
+      if (cleanPath.startsWith('/api/') || cleanPath.startsWith('/uploads/')) {
         res.status(404).json({ error: 'Không tìm thấy endpoint.' });
         return;
       }
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      const template = cachedProdHtmlTemplate || fs.readFileSync(prodIndexPath, 'utf8');
+      const html = await renderRouteInjectedHtml(template, cleanPath);
+      res.status(200).send(html);
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+
+    const devIndexPath = path.resolve(process.cwd(), 'index.html');
+    app.use('*', async (req, res, next) => {
+      const cleanPath = (req.originalUrl || '/').split('?')[0].split('#')[0] || '/';
+      if (
+        req.method !== 'GET' ||
+        cleanPath.startsWith('/api/') ||
+        cleanPath.startsWith('/uploads/') ||
+        cleanPath === '/ws' ||
+        /\.[a-zA-Z0-9]{1,8}$/.test(cleanPath)
+      ) {
+        next();
+        return;
+      }
+      try {
+        const rawTemplate = fs.readFileSync(devIndexPath, 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
+        const injected = await renderRouteInjectedHtml(transformed, cleanPath);
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.status(200).send(injected);
+      } catch (err) {
+        if (err instanceof Error) vite.ssrFixStacktrace(err);
+        next(err);
+      }
+    });
   }
+
+  // Kick off background Cloud Firestore hydration + activeTheme RAM warmup immediately on boot
+  void ensureHydratedFromFirestore().then(() => getAuthoritativeShopInfo(true));
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`SỢI Studio server listening on http://localhost:${PORT}`);

@@ -43,6 +43,34 @@ import { computeUnifiedSlowStock } from '../utils/slowStock';
 import { MobileSheet } from './MobileSheet';
 
 /* ── 1. Daily Revenue Digest & Instant Telegram/Zalo Alerts ── */
+interface DailySummaryStatusPayload {
+  enabled: boolean;
+  dailyReportEnabled?: boolean;
+  dailyReportTime?: string;
+  lastDailyReportDate: string;
+  lastSentAt?: string;
+  lastTrigger?: 'auto_22h' | 'cron' | 'manual';
+  alreadySentToday?: boolean;
+  telegramConfigured?: boolean;
+  currentVietnamDate?: string;
+  currentVietnamTime?: string;
+  metrics?: {
+    onlineOrdersCount: number;
+    onlineRevenue: number;
+    posOrdersCount: number;
+    posRevenue: number;
+    totalOrdersCount: number;
+    totalRevenue: number;
+    estimatedNetProfit: number;
+    pendingOrdersCount: number;
+    processingOrdersCount: number;
+    pendingReturnsCount: number;
+    staffCheckedInCount: number;
+    approvedOtHours: number;
+    lowStockCount: number;
+  };
+}
+
 interface DailyDigestCardProps {
   brandName: string;
   todayOrdersCount: number;
@@ -55,6 +83,10 @@ interface DailyDigestCardProps {
   lowStockVariantCount: number;
   onSendDigest: (kind: 'daily_digest' | 'cod_risk' | 'low_stock', title: string, lines: string[]) => Promise<void>;
   onCopyText: (text: string) => void;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
+  initialAutoEnabled?: boolean;
+  initialLastReportDate?: string;
+  onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 export function DailyDigestCard({
@@ -69,8 +101,60 @@ export function DailyDigestCard({
   lowStockVariantCount,
   onSendDigest,
   onCopyText,
+  getAuthHeaders,
+  initialAutoEnabled = true,
+  initialLastReportDate = '',
+  onNotify,
 }: DailyDigestCardProps) {
-  const [sendingKind, setSendingKind] = useState<'daily_digest' | 'cod_risk' | 'low_stock' | null>(null);
+  const [sendingKind, setSendingKind] = useState<'daily_digest' | 'cod_risk' | 'low_stock' | 'eod_server' | null>(null);
+  const [togglingAuto, setTogglingAuto] = useState(false);
+  const [summaryStatus, setSummaryStatus] = useState<DailySummaryStatusPayload | null>(null);
+  const [statusFeedback, setStatusFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const autoEnabled = summaryStatus
+    ? (typeof summaryStatus.dailyReportEnabled === 'boolean'
+        ? summaryStatus.dailyReportEnabled
+        : summaryStatus.enabled)
+    : initialAutoEnabled;
+  const lastReportDate = summaryStatus ? summaryStatus.lastDailyReportDate : initialLastReportDate;
+
+  useEffect(() => {
+    if (!getAuthHeaders) return;
+    let active = true;
+    const loadStatus = async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const resp = await fetch('/api/admin/daily-summary/status', {
+          headers,
+          credentials: 'same-origin',
+        });
+        if (!resp.ok || !active) return;
+        const json = (await resp.json().catch(() => null)) as DailySummaryStatusPayload | null;
+        if (!active || !json) return;
+        const resolvedEnabled =
+          typeof json.dailyReportEnabled === 'boolean'
+            ? json.dailyReportEnabled
+            : typeof json.enabled === 'boolean'
+              ? json.enabled
+              : null;
+        if (resolvedEnabled !== null) {
+          setSummaryStatus({
+            ...json,
+            enabled: resolvedEnabled,
+            dailyReportEnabled: resolvedEnabled,
+            lastDailyReportDate: typeof json.lastDailyReportDate === 'string' ? json.lastDailyReportDate : '',
+          });
+        }
+      } catch {
+        return;
+      }
+    };
+    void loadStatus();
+    return () => {
+      active = false;
+    };
+  }, [getAuthHeaders]);
+
   const dateLabel = new Date().toLocaleDateString('vi-VN');
   const digestText = useMemo(
     () =>
@@ -116,15 +200,159 @@ export function DailyDigestCard({
     }
   };
 
+  const handleToggleAuto22h = async (nextEnabled: boolean) => {
+    if (!getAuthHeaders) return;
+    const previousState = summaryStatus;
+    setTogglingAuto(true);
+    setStatusFeedback(null);
+    try {
+      const headers = await getAuthHeaders();
+      const resp = await fetch('/api/admin/daily-summary/settings', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: nextEnabled,
+          dailyReportEnabled: nextEnabled,
+          dailyReportTime: '22:00',
+        }),
+      });
+      const json = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        dailyReportEnabled?: boolean;
+        enabled?: boolean;
+        dailyReportTime?: string;
+        lastDailyReportDate?: string;
+        lastSentAt?: string;
+        lastTrigger?: 'auto_22h' | 'cron' | 'manual';
+        alreadySentToday?: boolean;
+        telegramConfigured?: boolean;
+        currentVietnamDate?: string;
+        currentVietnamTime?: string;
+        metrics?: DailySummaryStatusPayload['metrics'];
+        state?: {
+          enabled?: boolean;
+          dailyReportEnabled?: boolean;
+          lastDailyReportDate?: string;
+          lastSentAt?: string;
+          lastTrigger?: 'auto_22h' | 'cron' | 'manual';
+        };
+      };
+      const resolvedEnabled =
+        typeof json.dailyReportEnabled === 'boolean'
+          ? json.dailyReportEnabled
+          : typeof json.enabled === 'boolean'
+            ? json.enabled
+            : typeof json.state?.dailyReportEnabled === 'boolean'
+              ? json.state.dailyReportEnabled
+              : typeof json.state?.enabled === 'boolean'
+                ? json.state.enabled
+                : null;
+      if (!resp.ok || !json.ok || resolvedEnabled === null) {
+        setSummaryStatus(previousState);
+        const msg = json.error || 'Không thể lưu cấu hình báo cáo tự động 22:00.';
+        setStatusFeedback({ ok: false, text: msg });
+        onNotify?.(msg, 'error');
+        return;
+      }
+      const resolvedDate =
+        typeof json.lastDailyReportDate === 'string'
+          ? json.lastDailyReportDate
+          : typeof json.state?.lastDailyReportDate === 'string'
+            ? json.state.lastDailyReportDate
+            : previousState?.lastDailyReportDate || initialLastReportDate;
+      setSummaryStatus((prev) => ({
+        ...(prev || { enabled: resolvedEnabled, lastDailyReportDate: resolvedDate }),
+        enabled: resolvedEnabled,
+        dailyReportEnabled: resolvedEnabled,
+        dailyReportTime: json.dailyReportTime || '22:00',
+        lastDailyReportDate: resolvedDate,
+        lastSentAt: json.lastSentAt ?? json.state?.lastSentAt ?? prev?.lastSentAt,
+        lastTrigger: json.lastTrigger ?? json.state?.lastTrigger ?? prev?.lastTrigger,
+        ...(typeof json.alreadySentToday === 'boolean' ? { alreadySentToday: json.alreadySentToday } : {}),
+        ...(typeof json.telegramConfigured === 'boolean' ? { telegramConfigured: json.telegramConfigured } : {}),
+        ...(json.currentVietnamDate ? { currentVietnamDate: json.currentVietnamDate } : {}),
+        ...(json.currentVietnamTime ? { currentVietnamTime: json.currentVietnamTime } : {}),
+        ...(json.metrics ? { metrics: json.metrics } : {}),
+      }));
+      const okMsg = resolvedEnabled
+        ? 'Đã bật tự động gửi báo cáo tổng kết lúc 22:00 (giờ VN).'
+        : 'Đã tạm tắt tự động gửi báo cáo lúc 22:00.';
+      setStatusFeedback({ ok: true, text: okMsg });
+      onNotify?.(okMsg, 'success');
+    } catch (err) {
+      setSummaryStatus(previousState);
+      const msg = err instanceof Error ? err.message : 'Lỗi kết nối khi cập nhật cài đặt.';
+      setStatusFeedback({ ok: false, text: msg });
+      onNotify?.(msg, 'error');
+    } finally {
+      setTogglingAuto(false);
+    }
+  };
+
+  const handleSendEndOfDayNow = async () => {
+    if (!getAuthHeaders) {
+      await triggerSend('daily_digest');
+      return;
+    }
+    setSendingKind('eod_server');
+    setStatusFeedback(null);
+    try {
+      const headers = await getAuthHeaders();
+      const resp = await fetch('/api/cron/daily-summary', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: true }),
+      });
+      const json = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        sent?: boolean;
+        warning?: string;
+        error?: string;
+        metrics?: DailySummaryStatusPayload['metrics'];
+        state?: { enabled: boolean; lastDailyReportDate: string; lastSentAt?: string; lastTrigger?: 'auto_22h' | 'cron' | 'manual' };
+      };
+      if (json.state) {
+        setSummaryStatus((prev) => ({
+          ...(prev || { enabled: json.state!.enabled, lastDailyReportDate: json.state!.lastDailyReportDate }),
+          enabled: json.state!.enabled,
+          lastDailyReportDate: json.state!.lastDailyReportDate,
+          lastSentAt: json.state!.lastSentAt,
+          lastTrigger: json.state!.lastTrigger,
+          alreadySentToday: json.state!.lastDailyReportDate === prev?.currentVietnamDate || Boolean(json.sent),
+          ...(json.metrics ? { metrics: json.metrics } : {}),
+        }));
+      }
+      if (!resp.ok || !json.sent) {
+        const msg = json.warning || json.error || 'Chưa gửi được báo cáo về Telegram. Kiểm tra TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID.';
+        setStatusFeedback({ ok: false, text: msg });
+        onNotify?.(msg, 'error');
+        return;
+      }
+      const okMsg = 'Đã gửi báo cáo tổng kết cuối ngày (Online + POS + Nhân sự + Tồn kho) về Telegram!';
+      setStatusFeedback({ ok: true, text: okMsg });
+      onNotify?.(okMsg, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Lỗi kết nối khi gửi báo cáo cuối ngày.';
+      setStatusFeedback({ ok: false, text: msg });
+      onNotify?.(msg, 'error');
+    } finally {
+      setSendingKind(null);
+    }
+  };
+
+  const serverMetrics = summaryStatus?.metrics;
+
   return (
     <section className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="font-display text-base font-bold text-slate-900">
-            Báo cáo nhanh &amp; Cảnh báo Telegram / Zalo
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
+          <h2 className="font-display text-base font-bold text-slate-900 break-words">
+            Báo cáo tổng kết cuối ngày (22:00 VN) &amp; Cảnh báo Telegram
           </h2>
-          <p className="mt-0.5 text-xs text-slate-600">
-            Tổng hợp doanh thu hôm nay, lãi ròng thực, đơn chờ duyệt, COD rủi ro và size sắp hết hàng.
+          <p className="mt-0.5 text-xs text-slate-600 break-words">
+            Tự động tách Online / POS, lãi ròng ước tính, đơn &amp; đổi trả chờ duyệt, nhân sự đi làm / OT và size sắp hết (≤ 5).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -139,22 +367,72 @@ export function DailyDigestCard({
           <button
             type="button"
             disabled={sendingKind !== null}
-            onClick={() => void triggerSend('daily_digest')}
+            onClick={() => void handleSendEndOfDayNow()}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
-            {sendingKind === 'daily_digest' ? 'Đang gửi...' : 'Gửi báo cáo Telegram'}
+            {sendingKind === 'eod_server' || sendingKind === 'daily_digest'
+              ? 'Đang gửi...'
+              : 'Gửi báo cáo cuối ngày ngay'}
           </button>
         </div>
       </div>
 
+      {getAuthHeaders && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200/80 bg-white/90 px-3 py-2 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 font-semibold text-slate-800">
+            <input
+              type="checkbox"
+              checked={autoEnabled}
+              disabled={togglingAuto}
+              onChange={(e) => void handleToggleAuto22h(e.target.checked)}
+              className="h-4 w-4 accent-[#1D4ED8]"
+            />
+            <span>Tự động gửi lúc 22:00 mỗi ngày (giờ VN)</span>
+          </label>
+          <span className="text-[11px] font-medium text-slate-600">
+            {summaryStatus?.alreadySentToday
+              ? `Đã gửi hôm nay (${lastReportDate})`
+              : lastReportDate
+                ? `Lần gửi gần nhất: ${lastReportDate}`
+                : 'Chưa gửi báo cáo nào'}
+            {summaryStatus?.telegramConfigured === false ? ' · Chưa cấu hình Telegram' : ''}
+          </span>
+        </div>
+      )}
+
+      {statusFeedback && (
+        <div
+          className={`mt-2.5 rounded-lg border px-3 py-2 text-xs font-medium ${
+            statusFeedback.ok
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          {statusFeedback.text}
+        </div>
+      )}
+
       <div className="mt-3 flex flex-wrap gap-2 text-xs">
         <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700">
-          Hôm nay: <strong className="font-mono text-slate-900">{todayOrdersCount}</strong> đơn ·{' '}
-          <strong className="font-mono text-[#1D4ED8]">{formatVND(todayRevenue)}</strong>
+          Hôm nay: <strong className="font-mono text-slate-900">{serverMetrics ? serverMetrics.totalOrdersCount : todayOrdersCount}</strong> đơn ·{' '}
+          <strong className="font-mono text-[#1D4ED8]">{formatVND(serverMetrics ? serverMetrics.totalRevenue : todayRevenue)}</strong>
         </span>
+        {serverMetrics && (
+          <>
+            <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700">
+              Online: <strong className="font-mono text-slate-900">{serverMetrics.onlineOrdersCount}</strong> ({formatVND(serverMetrics.onlineRevenue)}) · POS:{' '}
+              <strong className="font-mono text-slate-900">{serverMetrics.posOrdersCount}</strong> ({formatVND(serverMetrics.posRevenue)})
+            </span>
+            <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700">
+              Đổi trả chờ: <strong className="font-mono text-slate-900">{serverMetrics.pendingReturnsCount}</strong> · NV đi làm:{' '}
+              <strong className="font-mono text-slate-900">{serverMetrics.staffCheckedInCount}</strong> · OT:{' '}
+              <strong className="font-mono text-slate-900">{serverMetrics.approvedOtHours}h</strong>
+            </span>
+          </>
+        )}
         <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700">
-          Lãi thực: <strong className={`font-mono ${trueNetProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{formatVND(trueNetProfit)}</strong>
+          Lãi thực: <strong className={`font-mono ${(serverMetrics ? serverMetrics.estimatedNetProfit : trueNetProfit) >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{formatVND(serverMetrics ? serverMetrics.estimatedNetProfit : trueNetProfit)}</strong>
         </span>
         {highRiskCodCount > 0 && (
           <button
@@ -231,15 +509,15 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
 
   return (
     <>
-      <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-            <h3 className="font-display text-sm font-bold text-amber-950">
+      <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 sm:p-5 overflow-hidden">
+        <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+            <h3 className="min-w-0 flex-1 break-words font-display text-sm font-bold leading-snug text-amber-950">
               Cảnh báo tồn kho theo từng size ({items.length} biến thể ≤ 5)
             </h3>
           </div>
-          <span className="text-[11px] font-medium text-amber-800">
+          <span className="break-words text-[11px] font-medium text-amber-800">
             Chạm &ldquo;+ Nhập nhanh&rdquo; để cộng kho tức thì
           </span>
         </div>
@@ -248,11 +526,11 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
           {items.slice(0, 18).map((item) => (
             <div
               key={`${item.productId}-${item.variantKey}`}
-              className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-3 py-2"
+              className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-3 py-2.5 overflow-hidden"
             >
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold text-slate-900">{item.productName}</p>
-                <p className="text-[11px] text-slate-600">
+                <p className="truncate text-[11px] text-slate-600">
                   {item.color} · Size <strong className="font-mono text-slate-900">{item.size}</strong> · Còn{' '}
                   <strong className={`font-mono ${item.stock <= 0 ? 'text-red-600' : 'text-amber-700'}`}>
                     {item.stock}
@@ -262,9 +540,9 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
               <button
                 type="button"
                 onClick={() => setTarget(item)}
-                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#141413] px-3 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#141413] px-3 text-[11px] font-semibold text-white whitespace-nowrap hover:bg-[#1D4ED8]"
               >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 Nhập nhanh
               </button>
             </div>
@@ -327,18 +605,18 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
               className="h-10 w-full rounded-lg border border-slate-200 px-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
             />
           </div>
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="grid grid-cols-2 gap-2.5 pt-2">
             <button
               type="button"
               onClick={() => setTarget(null)}
-              className="h-10 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700"
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#1D4ED8] px-3 text-center text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
             >
               {saving ? 'Đang lưu...' : 'Xác nhận nhập kho'}
             </button>
@@ -415,13 +693,13 @@ export function ExpensesAndStaffPanel({
     <div className="space-y-6">
       {/* True Net Profit & Operating Expenses */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-              <TrendingUp className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-              Chi phí quảng cáo, vận hành &amp; Lãi ròng thực tế
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div className="w-full min-w-0 flex-1">
+            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
+              <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+              <span className="min-w-0 flex-1">Chi phí quảng cáo, vận hành &amp; Lãi ròng thực tế</span>
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-500 break-words">
               Công thức: Doanh thu thuần − Giá vốn hàng bán (COGS) − Tổng chi phí vận hành.
             </p>
           </div>
@@ -487,7 +765,7 @@ export function ExpensesAndStaffPanel({
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 aria-label="Ngày phát sinh chi phí"
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs lg:col-span-2"
+                className="h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 bg-white px-2.5 text-xs lg:col-span-2"
               />
               <select
                 value={category}
@@ -577,13 +855,13 @@ export function ExpensesAndStaffPanel({
 
       {/* Staff Performance Table & Chart */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-              <Users className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-              Hiệu quả xử lý đơn theo nhân viên
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div className="w-full min-w-0 flex-1">
+            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
+              <Users className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+              <span className="min-w-0 flex-1">Hiệu quả xử lý đơn theo nhân viên</span>
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-500 break-words">
               Tự động ghi nhận người cập nhật trạng thái đơn hàng.
             </p>
           </div>
@@ -749,18 +1027,18 @@ export function OrderNoteModal({ order, meta, onClose, onSave }: OrderNoteModalP
           <Pin className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
           Ghim đơn này lên đầu danh sách xử lý
         </label>
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="grid grid-cols-2 gap-2.5 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="h-10 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700"
+            className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
           >
             Đóng
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+            className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#1D4ED8] px-3 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
           >
             {saving ? 'Đang lưu...' : 'Lưu ghi chú'}
           </button>
@@ -905,18 +1183,18 @@ export function CustomerNoteModal({ customer, noteData, onClose, onSave }: Custo
           Ghim nổi bật khách hàng này trong CRM
         </label>
 
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="grid grid-cols-2 gap-2.5 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="h-10 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700"
+            className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
           >
             Đóng
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="h-10 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+            className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#1D4ED8] px-3 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
           >
             {saving ? 'Đang lưu...' : 'Lưu ghi chú'}
           </button>
@@ -954,12 +1232,12 @@ export function InventoryVelocityPanel({
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="font-display text-base font-bold text-slate-900">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
+          <h3 className="font-display text-base font-bold text-slate-900 break-words">
             Phân tích Vòng quay &amp; Vốn tồn kho (30 ngày)
           </h3>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-slate-500 break-words">
             Theo dõi SKU bán chạy sắp hết hàng và nhóm hàng tồn chậm đang đọng vốn để chủ động nhập hoặc xả kho.
           </p>
         </div>

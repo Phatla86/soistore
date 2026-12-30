@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { BodyPortal } from './BodyPortal';
 import {
   Award,
   Users,
@@ -483,13 +484,13 @@ export function AdminKolManagementTab({
   return (
     <div className="space-y-6">
       {/* Top Banner / Title */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900 sm:text-2xl flex items-center gap-2">
-            <Award className="h-6 w-6 text-[#1D4ED8]" />
-            Quản lý Đối tác KOL & Tiếp thị liên kết (Affiliate)
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
+          <h2 className="flex items-start gap-2 text-xl font-bold text-slate-900 break-words sm:text-2xl">
+            <Award className="mt-0.5 h-6 w-6 shrink-0 text-[#1D4ED8]" />
+            <span className="min-w-0 flex-1">Quản lý Đối tác KOL & Tiếp thị liên kết (Affiliate)</span>
           </h2>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm text-slate-500 break-words">
             Giữ hoa hồng 7 ngày tránh đổi trả · Bậc thang tự động theo doanh số · Bảng xếp hạng & Thưởng nóng
           </p>
         </div>
@@ -681,11 +682,11 @@ export function AdminKolManagementTab({
 
           {/* Leaderboard Table */}
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-            <div className="border-b border-slate-100 px-5 py-3.5 bg-slate-50 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+            <div className="flex flex-col gap-1 border-b border-slate-100 bg-slate-50 px-5 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-600 break-words">
                 Bảng xếp hạng KOL tháng này
               </span>
-              <span className="text-xs text-slate-500">
+              <span className="self-start text-xs text-slate-500 sm:shrink-0">
                 Tự động cập nhật theo doanh số chốt
               </span>
             </div>
@@ -949,11 +950,11 @@ export function AdminKolManagementTab({
       {activeSubTab === 'payouts' && (
         <div className="space-y-4">
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-            <div className="border-b border-slate-100 px-5 py-3.5 bg-slate-50 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+            <div className="flex flex-col gap-1 border-b border-slate-100 bg-slate-50 px-5 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-600 break-words">
                 Danh sách yêu cầu rút hoa hồng
               </span>
-              <span className="text-xs text-slate-500">
+              <span className="self-start text-xs text-slate-500 sm:shrink-0">
                 Tự động gửi thông báo khi xác nhận chuyển khoản
               </span>
             </div>
@@ -1049,11 +1050,11 @@ export function AdminKolManagementTab({
       {/* Tab 4: Order Ledger & Anti-Self-Referral Audit */}
       {activeSubTab === 'ledger' && (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-          <div className="border-b border-slate-100 px-5 py-3.5 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+          <div className="flex flex-col gap-1 border-b border-slate-100 bg-slate-50 px-5 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-600 break-words">
               Chi tiết đối soát giữ 7 ngày & Chặn tự đặt đơn
             </span>
-            <span className="text-xs text-slate-500">
+            <span className="self-start text-xs text-slate-500 sm:shrink-0">
               Tự động về 0₫ nếu SĐT/Email người mua trùng KOL
             </span>
           </div>
@@ -1311,7 +1312,8 @@ export function AdminKolManagementTab({
 
       {/* Modal: Add new KOL */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <BodyPortal>
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -1443,6 +1445,7 @@ export function AdminKolManagementTab({
             </form>
           </div>
         </div>
+        </BodyPortal>
       )}
     </div>
   );

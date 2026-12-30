@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, Clock, X } from 'lucide-react';
 import type { JournalArticle } from '../utils/features';
+import { BodyPortal } from './BodyPortal';
 
 interface JournalModalProps {
   open: boolean;
@@ -25,8 +26,9 @@ export function JournalModal({ open, articles, onClose }: JournalModalProps) {
   const selected = articles.find((a) => a.id === selectedId) || null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="Tạp chí SỢI STORE"
@@ -112,5 +114,6 @@ export function JournalModal({ open, articles, onClose }: JournalModalProps) {
         )}
       </div>
     </div>
+    </BodyPortal>
   );
 }

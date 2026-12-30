@@ -84,6 +84,7 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'id', 'sku', 'name', 'category', 'price', 'costPrice', 'compareAtPrice',
           'description', 'material', 'fit', 'imageUrl', 'secondaryImageUrl',
+          'modelInfo', 'videoUrl',
           'colors', 'sizes', 'stock', 'variantStock', 'ratingAvg', 'ratingCount',
           'featured', 'active', 'createdAt', 'updatedAt'
         ])
@@ -99,6 +100,8 @@ service cloud.firestore {
         && d.fit is string && d.fit.size() >= 1 && d.fit.size() <= 80
         && d.imageUrl is string && d.imageUrl.size() >= 1 && d.imageUrl.size() <= 500
         && (!('secondaryImageUrl' in d) || (d.secondaryImageUrl is string && d.secondaryImageUrl.size() <= 500))
+        && (!('modelInfo' in d) || (d.modelInfo is string && d.modelInfo.size() <= 200))
+        && (!('videoUrl' in d) || (d.videoUrl is string && d.videoUrl.size() <= 500))
         && d.colors is list && d.colors.size() >= 1 && d.colors.size() <= 8 && d.colors[0] is map
         && d.sizes is list && d.sizes.size() >= 1 && d.sizes.size() <= 6 && d.sizes[0] is string
         && d.stock is number && d.stock >= 0 && d.stock <= 100000
@@ -150,12 +153,15 @@ service cloud.firestore {
           'comment', 'sizePurchased', 'visible', 'createdAt', 'updatedAt'
         ])
         && d.keys().hasOnly([
-          'id', 'productId', 'userId', 'userName', 'rating',
+          'id', 'productId', 'productName', 'userId', 'userName', 'rating',
           'comment', 'sizePurchased', 'imageUrl', 'shopReply', 'shopRepliedAt',
-          'visible', 'createdAt', 'updatedAt'
+          'visible', 'status', 'moderatedBy', 'moderatedAt',
+          'telegramChatId', 'telegramMessageId',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(d.id)
         && isValidId(d.productId)
+        && (!('productName' in d) || (d.productName is string && d.productName.size() <= 140))
         && d.userId is string && d.userId.size() >= 1 && d.userId.size() <= 128
         && d.userName is string && d.userName.size() >= 1 && d.userName.size() <= 80
         && d.rating is number && d.rating >= 1 && d.rating <= 5
@@ -165,6 +171,11 @@ service cloud.firestore {
         && (!('shopReply' in d) || (d.shopReply is string && d.shopReply.size() <= 600))
         && (!('shopRepliedAt' in d) || (d.shopRepliedAt is string && d.shopRepliedAt.size() <= 64))
         && d.visible is bool
+        && (!('status' in d) || d.status in ['pending', 'approved', 'hidden'])
+        && (!('moderatedBy' in d) || (d.moderatedBy is string && d.moderatedBy.size() <= 160))
+        && (!('moderatedAt' in d) || (d.moderatedAt is string && d.moderatedAt.size() <= 40))
+        && (!('telegramChatId' in d) || (d.telegramChatId is string && d.telegramChatId.size() <= 64))
+        && (!('telegramMessageId' in d) || d.telegramMessageId is number)
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -177,7 +188,7 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'uid', 'displayName', 'email', 'phone', 'address',
           'photoURL', 'bonusPoints', 'referralCode', 'referredBy',
-          'birthDate', 'birthdayClaimedYear',
+          'birthDate', 'birthday', 'birthdayClaimedYear', 'lastBirthdaySentYear',
           'createdAt', 'updatedAt'
         ])
         && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
@@ -190,7 +201,9 @@ service cloud.firestore {
         && (!('referralCode' in d) || (d.referralCode is string && d.referralCode.size() <= 32))
         && (!('referredBy' in d) || (d.referredBy is string && d.referredBy.size() <= 32))
         && (!('birthDate' in d) || (d.birthDate is string && d.birthDate.size() <= 16))
+        && (!('birthday' in d) || (d.birthday is string && d.birthday.size() <= 20))
         && (!('birthdayClaimedYear' in d) || (d.birthdayClaimedYear is number && d.birthdayClaimedYear >= 2020 && d.birthdayClaimedYear <= 2100))
+        && (!('lastBirthdaySentYear' in d) || (d.lastBirthdaySentYear is number && d.lastBirthdaySentYear >= 2020 && d.lastBirthdaySentYear <= 2100))
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -231,9 +244,10 @@ service cloud.firestore {
           'discount', 'shippingFee', 'total', 'voucherCode',
           'referralCode', 'paymentMethod', 'paymentStatus', 'paymentRef',
           'status', 'trackingNote', 'packingProofUrl', 'packingProofAt', 'packedBy',
-          'isGuest', 'shippingCarrier', 'shippingProvince',
+          'isGuest', 'source', 'shippingCarrier', 'shippingProvince',
           'shippingDistrict', 'waybillCode', 'giftWrap', 'giftFee', 'giftMessage',
-          'attribution', 'inventoryApplied',
+          'attribution', 'inventoryApplied', 'stockRestored', 'statusHistory', 'updatedBy', 'emailLogs',
+          'telegramChatId', 'telegramMessageId',
           'createdAt', 'updatedAt'
         ])
         && isValidId(d.id)
@@ -251,7 +265,7 @@ service cloud.firestore {
         && (!('memberTier' in d) || (d.memberTier is string && d.memberTier.size() <= 32))
         && (!('memberDiscount' in d) || (d.memberDiscount is number && d.memberDiscount >= 0 && d.memberDiscount <= 500000000))
         && (!('pointsUsed' in d) || (d.pointsUsed is number && d.pointsUsed >= 0 && d.pointsUsed <= 1000000))
-        && (!('pointsDiscount' in d) || (d.pointsDiscount is number && d.pointsDiscount >= 0 && d.pointsDiscount <= 50000000))
+        && (!('pointsDiscount' in d) || (d.pointsDiscount is number && d.pointsDiscount >= 0 && d.pointsDiscount <= 500000000))
         && (!('codDepositRequired' in d) || (d.codDepositRequired is number && d.codDepositRequired >= 0 && d.codDepositRequired <= 500000000))
         && d.discount is number && d.discount >= 0 && d.discount <= 500000000
         && d.shippingFee is number && d.shippingFee >= 0 && d.shippingFee <= 5000000
@@ -267,6 +281,7 @@ service cloud.firestore {
         && (!('packingProofAt' in d) || (d.packingProofAt is string && d.packingProofAt.size() <= 40))
         && (!('packedBy' in d) || (d.packedBy is string && d.packedBy.size() <= 80))
         && (!('isGuest' in d) || d.isGuest is bool)
+        && (!('source' in d) || d.source in ['online', 'pos', 'guest', 'kol'])
         && (!('shippingCarrier' in d) || d.shippingCarrier in ['standard', 'ghn', 'ghtk', 'vtp'])
         && (!('shippingProvince' in d) || (d.shippingProvince is string && d.shippingProvince.size() <= 80))
         && (!('shippingDistrict' in d) || (d.shippingDistrict is string && d.shippingDistrict.size() <= 80))
@@ -276,6 +291,12 @@ service cloud.firestore {
         && (!('giftMessage' in d) || (d.giftMessage is string && d.giftMessage.size() <= 240))
         && (!('attribution' in d) || (d.attribution is map && d.attribution.keys().hasOnly(['utmSource', 'utmMedium', 'utmCampaign', 'referrer'])))
         && (!('inventoryApplied' in d) || d.inventoryApplied is bool)
+        && (!('stockRestored' in d) || d.stockRestored is bool)
+        && (!('statusHistory' in d) || (d.statusHistory is list && d.statusHistory.size() <= 100 && (d.statusHistory.size() == 0 || d.statusHistory[0] is map)))
+        && (!('updatedBy' in d) || (d.updatedBy is string && d.updatedBy.size() <= 120))
+        && (!('emailLogs' in d) || (d.emailLogs is list && d.emailLogs.size() <= 30 && (d.emailLogs.size() == 0 || d.emailLogs[0] is map)))
+        && (!('telegramChatId' in d) || (d.telegramChatId is string && d.telegramChatId.size() <= 64))
+        && (!('telegramMessageId' in d) || d.telegramMessageId is number)
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -372,12 +393,13 @@ service cloud.firestore {
           'shippingFee', 'freeShipThreshold', 'shippingNote',
           'enableCarrierShipping', 'defaultCarrier',
           'enableOrderAlerts', 'alertOnNewOrder', 'alertOnPaymentConfirmed', 'alertOnReturnRequest',
-          'telegramChatId', 'facebookPixelId', 'tiktokPixelId',
+          'telegramChatId', 'facebookPixelId', 'tiktokPixelId', 'gaMeasurementId',
           'combo2DiscountPct', 'combo3DiscountPct',
           'wholesale5DiscountPct', 'wholesale10DiscountPct', 'wholesale20DiscountPct',
           'enableAutoCustomerNotify', 'notifyViaEmail', 'notifyViaZaloZns',
           'returnDays', 'returnPolicy', 'invoiceFooter',
           'defaultTheme', 'allowCustomerThemeSwitch', 'codDepositThreshold', 'codDepositPct',
+          'enableAutoDailyReport', 'lastDailyReportDate',
           'updatedAt'
         ])
         && d.brandName is string && d.brandName.size() >= 1 && d.brandName.size() <= 60
@@ -386,10 +408,13 @@ service cloud.firestore {
         && d.combo2DiscountPct is number && d.combo2DiscountPct >= 0 && d.combo2DiscountPct <= 50
         && d.combo3DiscountPct is number && d.combo3DiscountPct >= 0 && d.combo3DiscountPct <= 50
         && d.returnDays is number && d.returnDays >= 0 && d.returnDays <= 365
+        && (!('gaMeasurementId' in d) || (d.gaMeasurementId is string && d.gaMeasurementId.size() <= 32 && (d.gaMeasurementId == '' || d.gaMeasurementId.matches('^G-[A-Z0-9]{6,16}$'))))
         && (!('defaultTheme' in d) || (d.defaultTheme is string && d.defaultTheme in ['y2k', 'editorial', 'social', 'vintage', 'varsity']))
         && (!('allowCustomerThemeSwitch' in d) || d.allowCustomerThemeSwitch is bool)
         && (!('codDepositThreshold' in d) || (d.codDepositThreshold is number && d.codDepositThreshold >= 0 && d.codDepositThreshold <= 50000000))
         && (!('codDepositPct' in d) || (d.codDepositPct is number && d.codDepositPct >= 0 && d.codDepositPct <= 100))
+        && (!('enableAutoDailyReport' in d) || d.enableAutoDailyReport is bool)
+        && (!('lastDailyReportDate' in d) || (d.lastDailyReportDate is string && d.lastDailyReportDate.size() <= 16))
         && d.enableVietQR is bool
         && d.enableCard is bool
         && d.enableCOD is bool
@@ -424,6 +449,7 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'id', 'orderId', 'orderCode', 'userId', 'customerName', 'customerPhone',
           'type', 'reason', 'requestedSize', 'itemSummary', 'imageUrl', 'status', 'adminNote',
+          'telegramChatId', 'telegramMessageId',
           'createdAt', 'updatedAt'
         ])
         && isValidId(d.id)
@@ -439,6 +465,8 @@ service cloud.firestore {
         && (!('imageUrl' in d) || (d.imageUrl is string && d.imageUrl.size() <= 500))
         && d.status in ['pending', 'approved', 'rejected', 'completed']
         && d.adminNote is string && d.adminNote.size() <= 300
+        && (!('telegramChatId' in d) || (d.telegramChatId is string && d.telegramChatId.size() <= 64))
+        && (!('telegramMessageId' in d) || d.telegramMessageId is number)
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -545,7 +573,8 @@ service cloud.firestore {
           'active', 'createdAt', 'updatedAt'
         ])
         && d.keys().hasOnly([
-          'emailHash', 'id', 'uid', 'email', 'fullName', 'kpiRole', 'position', 'roleTitle',
+          'emailHash', 'id', 'uid', 'email', 'fullName', 'birthday', 'lastBirthdaySentYear',
+          'kpiRole', 'position', 'roleTitle',
           'allowedSections', 'lastLinkedAt', 'baseMonthlySalary', 'hourlyRate',
           'mealAllowancePerDay', 'overtimeMultiplier', 'latePenaltyPerMinute',
           'salesCommissionPct', 'gradeLevel', 'active', 'createdAt', 'updatedAt'
@@ -555,6 +584,8 @@ service cloud.firestore {
         && (!('uid' in d) || (d.uid is string && d.uid.size() <= 128))
         && d.email is string && d.email.size() >= 3 && d.email.size() <= 160
         && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 80
+        && (!('birthday' in d) || (d.birthday is string && d.birthday.size() <= 20))
+        && (!('lastBirthdaySentYear' in d) || (d.lastBirthdaySentYear is number && d.lastBirthdaySentYear >= 2020 && d.lastBirthdaySentYear <= 2100))
         && d.kpiRole in ['warehouse', 'cskh', 'manager']
         && d.position in ['cashier', 'packer', 'support', 'manager']
         && d.roleTitle in ['owner', 'manager', 'staff']
@@ -680,7 +711,7 @@ service cloud.firestore {
     function isValidHrWorkforceSection(d) {
       return d.keys().hasAll(['sectionId', 'updatedAt'])
         && d.keys().hasOnly(['sectionId', 'items', 'config', 'updatedAt'])
-        && d.sectionId in ['config', 'shifts', 'attendance', 'advances', 'roleKpis', 'quarterlyReviews', 'payslips', 'notices', 'leaveSwapRequests']
+        && d.sectionId in ['config', 'shifts', 'attendance', 'advances', 'roleKpis', 'quarterlyReviews', 'payslips', 'notices', 'leaveSwapRequests', 'otRequests']
         && (!('items' in d) || (d.items is list && d.items.size() <= 1000 && (d.items.size() == 0 || d.items[0] is map)))
         && (!('config' in d) || (d.config is map && d.config.size() <= 20))
         && d.updatedAt is timestamp;
@@ -728,12 +759,12 @@ service cloud.firestore {
         && (
           (hasAdminSection('products') && incoming().diff(existing()).affectedKeys().hasOnly([
             'sku', 'name', 'category', 'price', 'costPrice', 'compareAtPrice', 'description',
-            'material', 'fit', 'imageUrl', 'secondaryImageUrl', 'colors', 'sizes',
-            'stock', 'variantStock', 'ratingAvg', 'ratingCount', 'featured', 'active', 'updatedAt'
+            'material', 'fit', 'imageUrl', 'secondaryImageUrl', 'modelInfo', 'videoUrl',
+            'colors', 'sizes', 'stock', 'variantStock', 'ratingAvg', 'ratingCount', 'featured', 'active', 'updatedAt'
           ])) ||
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'variantStock', 'updatedAt']))
         );
-      allow delete: if isValidId(productId) && hasAdminSection('products');
+      allow delete: if isValidId(productId) && isManagerOrOwner();
     }
 
     // ─── /vouchers/{voucherId} ───
@@ -769,7 +800,8 @@ service cloud.firestore {
         && isValidReview(incoming())
         && incoming().id == reviewId
         && incoming().userId == request.auth.uid
-        && incoming().visible == true
+        && incoming().visible == false
+        && (!('status' in incoming()) || incoming().status == 'pending')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/products/$(incoming().productId));
@@ -781,7 +813,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (hasAdminSection('reviews') && incoming().diff(existing()).affectedKeys().hasOnly(['visible', 'shopReply', 'shopRepliedAt', 'updatedAt'])) ||
+          (hasAdminSection('reviews') && incoming().diff(existing()).affectedKeys().hasOnly([
+            'visible', 'status', 'moderatedBy', 'moderatedAt',
+            'telegramChatId', 'telegramMessageId',
+            'shopReply', 'shopRepliedAt', 'updatedAt'
+          ])) ||
           (isOwner(existing().userId) && incoming().visible == existing().visible
             && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'sizePurchased', 'imageUrl', 'updatedAt']))
         );
@@ -807,7 +843,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'email', 'phone', 'address', 'photoURL',
               'bonusPoints', 'referralCode', 'referredBy',
-              'birthDate', 'birthdayClaimedYear', 'updatedAt'
+              'birthDate', 'birthday', 'birthdayClaimedYear', 'updatedAt'
             ])
             && (
               !incoming().diff(existing()).affectedKeys().hasAny(['bonusPoints']) ||
@@ -889,14 +925,16 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'paymentStatus', 'trackingNote', 'packingProofUrl', 'packingProofAt', 'packedBy',
-            'shippingCarrier', 'waybillCode', 'shippingFee', 'inventoryApplied', 'updatedAt'
+            'shippingCarrier', 'waybillCode', 'shippingFee', 'inventoryApplied', 'stockRestored',
+            'statusHistory', 'updatedBy', 'source', 'emailLogs',
+            'telegramChatId', 'telegramMessageId', 'updatedAt'
           ])) ||
           (isOwner(existing().userId)
             && existing().status == 'pending'
             && incoming().status == 'cancelled'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
-      allow delete: if isValidId(orderId) && isAdmin();
+      allow delete: if isValidId(orderId) && isManagerOrOwner();
     }
 
     // ─── /orderCodeIndex/{orderCode} (No PII, single-doc lookup by exact code) ───
@@ -1019,7 +1057,7 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'telegramChatId', 'telegramMessageId', 'updatedAt']);
     }
 
     // ─── /inventoryLogs/{logId} ───
@@ -1155,7 +1193,7 @@ service cloud.firestore {
           )
         )
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'uid', 'fullName', 'kpiRole', 'position', 'roleTitle', 'allowedSections',
+          'uid', 'fullName', 'birthday', 'lastBirthdaySentYear', 'kpiRole', 'position', 'roleTitle', 'allowedSections',
           'lastLinkedAt', 'baseMonthlySalary', 'hourlyRate', 'mealAllowancePerDay',
           'overtimeMultiplier', 'latePenaltyPerMinute', 'salesCommissionPct',
           'gradeLevel', 'active', 'updatedAt'
@@ -1273,6 +1311,35 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && hasAdminSection('kol');
       allow delete: if isValidId(assetId) && hasAdminSection('kol');
+    }
+
+    // ─── /staffAuditActions/{logId} (Server-written staff stock/paid-cancel alerts for owner/manager) ───
+    match /staffAuditActions/{logId} {
+      allow get, list: if isValidId(logId) && isManagerOrOwner();
+      allow write: if false;
+    }
+
+    // ─── /notifications/{notifId} (Real-time in-app notifications synced from Telegram/Backend to /admin & /staff) ───
+    match /notifications/{notifId} {
+      allow get, list: if isAdmin();
+      allow update: if isValidId(notifId) && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt', 'updatedAt'])
+        && incoming().read is bool;
+      allow create, delete: if false;
+    }
+
+    // ─── /dailyTraffic/{dateYmd} (Server-written daily storefront traffic counter, 1 doc/day Asia/Ho_Chi_Minh) ───
+    match /dailyTraffic/{dateYmd} {
+      allow get: if isValidId(dateYmd)
+        && dateYmd.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /siteConfig/{docId} {
+      allow get: if isValidId(docId) && docId == 'homepage';
+      allow list, write: if false;
     }
   }
 }

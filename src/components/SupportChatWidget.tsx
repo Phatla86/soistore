@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Headphones, MessageCircle, RefreshCw, Send, X } from 'lucide-react';
+import { ArrowUp, Bot, Headphones, MessageCircle, RefreshCw, Send, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 
 const GUEST_CHAT_KEY = 'soi_studio_chat_guest_id_v1';
@@ -23,7 +23,13 @@ interface BotMessage {
   suggestHandoff?: boolean;
 }
 
-export function SupportChatWidget({ hasMobileBuyBar = false }: { hasMobileBuyBar?: boolean }) {
+export function SupportChatWidget({
+  hasMobileBuyBar = false,
+  showBackToTop = false,
+}: {
+  hasMobileBuyBar?: boolean;
+  showBackToTop?: boolean;
+}) {
   const {
     user,
     profile,
@@ -179,12 +185,24 @@ export function SupportChatWidget({ hasMobileBuyBar = false }: { hasMobileBuyBar
 
   return (
     <div
-      className={`fixed right-3.5 z-40 md:bottom-5 md:right-5 ${
+      className={`fixed right-3 flex flex-col items-center gap-2 md:bottom-5 md:right-5 md:items-end ${
+        open ? 'z-40' : 'z-30'
+      } ${
         hasMobileBuyBar
           ? 'bottom-[calc(8.4rem+env(safe-area-inset-bottom,0px))]'
-          : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
+          : 'bottom-[calc(80px+env(safe-area-inset-bottom,0px))]'
       }`}
     >
+      {!open && showBackToTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Quay về đầu trang"
+          className="soi-toast-in inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#E3DDD2] bg-[#FAF8F4]/95 text-[#141413] shadow-sm backdrop-blur-xs transition-colors hover:border-[#141413] hover:text-[#1D4ED8]"
+        >
+          <ArrowUp className="h-4 w-4" aria-hidden="true" />
+        </button>
+      )}
       {open ? (
         <section
           aria-label={`Hỗ trợ trực tuyến ${brandName}`}

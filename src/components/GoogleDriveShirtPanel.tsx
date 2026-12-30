@@ -3,6 +3,7 @@ import { Check, Copy, ExternalLink, FolderOpen, RefreshCw, Trash2, UploadCloud }
 import {
   buildDriveProxyFallbackUrl,
   buildDriveThumbnailFallbackUrl,
+  preloadGoogleDriveGis,
   type DriveFileItem,
   type DriveFolderInfo,
 } from '../lib/googleDrive';
@@ -93,6 +94,10 @@ export function GoogleDriveShirtPanel({
   const [deleting, setDeleting] = useState(false);
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
 
+  useEffect(() => {
+    preloadGoogleDriveGis();
+  }, []);
+
   const handleConfirmDelete = async () => {
     if (!confirmDeleteFile) return;
     setDeleting(true);
@@ -117,23 +122,23 @@ export function GoogleDriveShirtPanel({
   return (
     <>
       <section className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex w-full min-w-0 flex-1 items-start gap-3">
             <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-blue-100 bg-white text-[#1D4ED8] shadow-xs">
               <FolderOpen className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <h3 className="font-display text-sm font-bold text-slate-900">
+            <div className="min-w-0 flex-1">
+              <h3 className="font-display text-sm font-bold text-slate-900 break-words">
                 Thư mục Google Drive chứa ảnh áo
               </h3>
-              <p className="mt-0.5 text-xs text-slate-600">
+              <p className="mt-0.5 text-xs text-slate-600 break-words">
                 {connected && folder ? (
                   <>
                     Đang kết nối thư mục <strong>{folder.name}</strong>
                     {userEmail ? ` (${userEmail})` : ''}. Ảnh tải lên sẽ tự bật công khai và đổi thành link ảnh cố định trên web.
                   </>
                 ) : (
-                  'Kết nối Google Drive để tự động tạo thư mục "SỢI STORE - Ảnh Áo", lưu ảnh lên Drive và tự đổi thành link ảnh cố định mỗi khi tải ảnh.'
+                  'Kết nối Google Drive (GIS độc lập) để tự động lưu ảnh vào thư mục "ảnh áo", bật công khai và gắn link ảnh ổn định trên iOS & mọi trình duyệt.'
                 )}
               </p>
             </div>
@@ -158,7 +163,7 @@ export function GoogleDriveShirtPanel({
                 <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
                 <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
               </svg>
-              <span>{connecting ? 'Đang kết nối...' : 'Sign in with Google'}</span>
+              <span>{connecting ? 'Đang kết nối...' : 'Kết nối Google Drive'}</span>
             </button>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
@@ -194,9 +199,18 @@ export function GoogleDriveShirtPanel({
         </div>
 
         {error && (
-          <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-            {error}
-          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <span className="min-w-0 flex-1">{error}</span>
+            <button
+              type="button"
+              disabled={connecting}
+              onClick={() => void onConnect()}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-red-300 bg-white px-2.5 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3 w-3 ${connecting ? 'animate-spin' : ''}`} aria-hidden="true" />
+              Kết nối lại Google Drive
+            </button>
+          </div>
         )}
 
         {connected && folder && (

@@ -1,13 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Award, Bell, Cake, Camera, Check, Copy, Flame, Gift, Heart, ImagePlus, LogOut, MapPin, Package, Plus, RotateCcw, ShieldCheck, ShoppingBag, Ticket, Trash2, Upload, UserRound, X } from 'lucide-react';
+import { Bell, Cake, Camera, Check, Copy, Flame, Gift, Heart, ImagePlus, LogOut, MapPin, Package, Plus, RotateCcw, ShieldCheck, ShoppingBag, Ticket, Trash2, Upload, UserRound, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { computeLoyaltyStatus, formatVND, getTierBenefits, isBirthdayWindow, isSafeImageUrl, ORDER_STATUS_LABELS } from '../utils/commerce';
+import { BodyPortal } from './BodyPortal';
+import {
+  canCustomerCancelOrder,
+  CUSTOMER_CANCEL_LOCKED_NOTE,
+  formatVND,
+  getTierBenefits,
+  isBirthdayWindow,
+  isSafeImageUrl,
+  ORDER_STATUS_LABELS,
+  shouldShowOrderConfirmedLockNote,
+} from '../utils/commerce';
 import { computeCheckinBonus, LOYALTY_REWARD_OPTIONS, type LoyaltyRedemption } from '../utils/features';
 import { prepareImageDataUrlForUpload, uploadImageDataUrl } from '../utils/mediaUpload';
-import type { Order, Product, ReturnRequestStatus, SizeOption } from '../types';
-import { MobileSheet } from './MobileSheet';
+import type { LoyaltyTier, Order, Product, ReturnRequestStatus, SizeOption } from '../types';
 import { ProductImage } from './ProductImage';
 import { AccountSuiteSection } from './AccountSuiteSection';
+import { computeMemberTierFromOrders } from '../utils/memberTier';
+import { MemberTierCard } from '../features/loyalty/MemberTierCard';
 
 interface CustomerAccountViewProps {
   onSelectProduct?: (productId: string) => void;
@@ -79,7 +90,8 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
   const [rmaUploading, setRmaUploading] = useState(false);
   const [rmaSubmitting, setRmaSubmitting] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
-  const [mobilePanel, setMobilePanel] = useState<'none' | 'orders' | 'profile' | 'rewards' | 'saved'>('none');
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'support' | 'profile'>('overview');
   const rmaFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -102,11 +114,28 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
     bonusPoints: 0,
   });
 
-  const loyalty = useMemo(
-    () => computeLoyaltyStatus(myOrders, (profile?.bonusPoints || 0) + checkinState.bonusPoints),
-    [myOrders, profile?.bonusPoints, checkinState.bonusPoints],
-  );
-  const spendablePoints = Math.max(0, loyalty.points - redeemedPointsSpent);
+  // Single authoritative Member Tier source: completed (delivered) orders on Firestore
+  const memberTierSummary = useMemo(() => {
+    const base = computeMemberTierFromOrders(myOrders, {
+      phone: profile?.phone,
+      email: user?.email || profile?.email,
+      userId: user?.uid,
+    });
+    const extraBonus = Math.max(0, Number(profile?.bonusPoints || 0)) + Math.max(0, checkinState.bonusPoints);
+    return {
+      ...base,
+      points: base.points + extraBonus,
+    };
+  }, [myOrders, profile?.phone, profile?.email, profile?.bonusPoints, user?.email, user?.uid, checkinState.bonusPoints]);
+
+  const unifiedLoyaltyTier: LoyaltyTier =
+    memberTierSummary.tier === 'gold'
+      ? 'Vàng'
+      : memberTierSummary.tier === 'silver'
+        ? 'Bạc'
+        : 'Thành viên';
+
+  const spendablePoints = Math.max(0, memberTierSummary.points - redeemedPointsSpent);
 
   useEffect(() => {
     if (!user) return;
@@ -166,7 +195,7 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
           userId: user.uid,
           userEmail: user.email || '',
           rewardId,
-          availablePoints: loyalty.points,
+          availablePoints: memberTierSummary.points,
         }),
       });
       const data = (await resp.json().catch(() => ({}))) as { redemption?: LoyaltyRedemption; error?: string };
@@ -220,7 +249,7 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
     setDisplayName(profile?.displayName || user?.displayName || '');
     setPhone(profile?.phone || '');
     setAddress(profile?.address || '');
-    setBirthDate(profile?.birthDate || '');
+    setBirthDate(profile?.birthday || profile?.birthDate || '');
     setAddrRecipient(profile?.displayName || user?.displayName || '');
     setAddrPhone(profile?.phone || '');
   }, [profile, user]);
@@ -269,8 +298,8 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
     }
   };
 
-  const tierBenefits = getTierBenefits(loyalty.tier, 0);
-  const effectiveBirthDate = (birthDate || profile?.birthDate || '').trim();
+  const tierBenefits = getTierBenefits(unifiedLoyaltyTier, 0);
+  const effectiveBirthDate = (birthDate || profile?.birthday || profile?.birthDate || '').trim();
   const inBirthMonth = isBirthdayWindow(effectiveBirthDate);
   const currentYear = new Date().getFullYear();
   const existingBirthdayVoucher = redemptions.find((r) => r.rewardId === `birthday-${currentYear}`);
@@ -279,10 +308,11 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
     if (claimingBirthday) return;
     setClaimingBirthday(true);
     try {
-      if (birthDate.trim() && birthDate.trim() !== (profile?.birthDate || '').trim()) {
+      const savedBirth = (profile?.birthday || profile?.birthDate || '').trim();
+      if (birthDate.trim() && birthDate.trim() !== savedBirth) {
         await saveUserProfile({ displayName, phone, address, birthDate: birthDate.trim() });
       }
-      const res = await claimBirthdayGift(birthDate.trim() || profile?.birthDate);
+      const res = await claimBirthdayGift(birthDate.trim() || savedBirth);
       if (res.ok && res.voucher) {
         await refreshPersonalVouchers();
         fetch(`/api/features/redemptions/${encodeURIComponent(user.uid)}`)
@@ -377,38 +407,10 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
   };
 
   const renderLoyaltySection = (compact = false) => (
-    <section className={`rounded-xl border border-[#E4E4E0] bg-white lg:col-span-7 ${compact ? 'p-4' : 'p-6'}`}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1D4ED8]/10 text-[#1D4ED8] sm:h-11 sm:w-11">
-            <Award className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div>
-            <p className="text-xs text-[#5C5C58]">Hạng thành viên SỢI STORE</p>
-            <p className="font-display text-lg font-bold text-[#141413] sm:text-xl">
-              {loyalty.tier} · <span className="font-mono text-[#1D4ED8] tabular-nums">{loyalty.points} điểm</span>
-            </p>
-          </div>
-        </div>
-        <div className="text-left sm:text-right">
-          <p className="text-xs text-[#5C5C58]">Tổng chi tiêu</p>
-          <p className="font-mono text-sm font-bold text-[#141413] tabular-nums sm:text-base">
-            {formatVND(loyalty.totalSpent)}
-          </p>
-        </div>
-      </div>
-      <div className="mt-3 sm:mt-4">
-        <div className="h-2 w-full overflow-hidden rounded-full bg-[#ECECE8]">
-          <div className="h-full bg-[#1D4ED8] transition-all" style={{ width: `${loyalty.progressPct}%` }} />
-        </div>
-        <p className="mt-1.5 text-xs text-[#5C5C58] tabular-nums sm:mt-2">
-          {loyalty.nextTier
-            ? `Còn ${formatVND(loyalty.remainingForNext)} để lên hạng ${loyalty.nextTier}${compact ? '.' : ' (1 điểm = 10.000₫ chi tiêu, +20 điểm/đánh giá).'}`
-            : 'Bạn đã đạt hạng cao nhất Kim cương. Cảm ơn đã đồng hành cùng SỢI STORE!'}
-        </p>
-      </div>
+    <section className={`space-y-4 rounded-xl border border-[#E4E4E0] bg-white lg:col-span-7 ${compact ? 'p-4' : 'p-5 sm:p-6'}`}>
+      <MemberTierCard summary={memberTierSummary} />
 
-      <div className="mt-3 flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5">
         {tierBenefits.perks.map((perk) => (
           <span
             key={perk}
@@ -419,14 +421,14 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
         ))}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3.5 py-2.5 sm:mt-4 sm:px-4 sm:py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3.5 py-2.5 sm:px-4 sm:py-3">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-pink-100 text-pink-700 sm:h-9 sm:w-9">
             <Cake className="h-4 w-4" aria-hidden="true" />
           </div>
           <div>
             <p className="text-xs font-bold text-[#141413]">
-              Quà sinh nhật hạng {loyalty.tier} · {formatVND(tierBenefits.birthdayGiftAmount)}
+              Quà sinh nhật hạng {memberTierSummary.label} · {formatVND(tierBenefits.birthdayGiftAmount)}
             </p>
             <p className="text-[11px] text-[#5C5C58]">
               {!effectiveBirthDate
@@ -671,7 +673,7 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
             type="date"
             value={birthDate}
             onChange={(e) => setBirthDate(e.target.value)}
-            className="mt-1.5 h-11 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3.5 text-sm text-[#141413] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+            className="mt-1.5 h-11 w-full max-w-full min-w-0 box-border rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3.5 text-sm text-[#141413] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
           />
         </div>
         <button
@@ -785,128 +787,194 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
     </section>
   );
 
-  const renderOrdersAndRma = () => (
-    <div className="space-y-6">
-      <div>
-        <div className="mb-4 flex items-center gap-2">
+  const openRmaModalForOrder = (order: Order) => {
+    setRmaOrder(order);
+    setRmaType('exchange');
+    setRmaSize('L');
+    setRmaItemSummary(
+      order.items[0]
+        ? `${order.items[0].name} (${order.items[0].color} · ${order.items[0].size})`
+        : 'Toàn bộ đơn hàng',
+    );
+    setRmaImageUrl('');
+    setRmaReason('');
+  };
+
+  const renderOrdersList = () => (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
           <Package className="h-5 w-5 text-[#141413]" aria-hidden="true" />
           <h2 className="font-display text-lg font-bold text-[#141413]">
             Lịch sử đơn hàng ({myOrders.length})
           </h2>
         </div>
+      </div>
 
-        {myOrders.length === 0 ? (
-          <div className="rounded-xl border border-[#E4E4E0] bg-white p-8 text-center text-sm text-[#5C5C58]">
-            Bạn chưa có đơn hàng nào. Đơn mới sẽ tự động cập nhật trực tiếp tại đây.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {myOrders.map((order) => (
-              <article key={order.id} className="rounded-xl border border-[#E4E4E0] bg-white p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E4E0] pb-3">
-                  <div>
-                    <span className="font-mono text-sm font-bold text-[#141413]">{order.orderCode}</span>
-                    <span className="mx-2 text-[#C4C4BF]">·</span>
-                    <span className="text-xs font-medium text-[#1D4ED8]">
-                      {ORDER_STATUS_LABELS[order.status]}
-                    </span>
-                  </div>
-                  <span className="font-mono text-sm font-bold text-[#141413] tabular-nums">
-                    {formatVND(order.total)}
+      {myOrders.length === 0 ? (
+        <div className="rounded-xl border border-[#E4E4E0] bg-white p-8 text-center text-sm text-[#5C5C58]">
+          Bạn chưa có đơn hàng nào. Đơn mới sẽ tự động cập nhật trực tiếp tại đây.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {myOrders.map((order) => (
+            <article key={order.id} className="rounded-xl border border-[#E4E4E0] bg-white p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E4E0] pb-3">
+                <div>
+                  <span className="font-mono text-sm font-bold text-[#141413]">{order.orderCode}</span>
+                  <span className="mx-2 text-[#C4C4BF]">·</span>
+                  <span className="text-xs font-medium text-[#1D4ED8]">
+                    {ORDER_STATUS_LABELS[order.status]}
                   </span>
                 </div>
+                <span className="font-mono text-sm font-bold text-[#141413] tabular-nums">
+                  {formatVND(order.total)}
+                </span>
+              </div>
 
-                <ul className="mt-3 space-y-1.5 text-sm text-[#3F3F3C]">
-                  {order.items.map((item, idx) => (
-                    <li key={idx} className="flex justify-between gap-3">
-                      <span className="truncate">
-                        {item.name} · {item.color} · {item.size} × {item.quantity}
-                      </span>
-                      <span className="font-mono text-xs text-[#5C5C58] tabular-nums">
-                        {formatVND(item.price * item.quantity)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+              <ul className="mt-3 space-y-1.5 text-sm text-[#3F3F3C]">
+                {order.items.map((item, idx) => (
+                  <li key={idx} className="flex justify-between gap-3">
+                    <span className="truncate">
+                      {item.name} · {item.color} · {item.size} × {item.quantity}
+                    </span>
+                    <span className="font-mono text-xs text-[#5C5C58] tabular-nums">
+                      {formatVND(item.price * item.quantity)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
 
-                {order.packingProofUrl && isSafeImageUrl(order.packingProofUrl) && (
-                  <div className="mt-3 flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-xs">
-                    <img
-                      src={order.packingProofUrl}
-                      alt={`Ảnh đóng gói đơn ${order.orderCode}`}
-                      className="h-14 w-14 shrink-0 rounded-md border border-emerald-200 object-cover"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-1 font-semibold text-emerald-800">
-                        <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        Đã chụp ảnh đóng gói kiểm đủ mẫu/size tại kho
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-emerald-700">
-                        {order.packedBy ? `Nhân viên: ${order.packedBy}` : 'Kho SỢI STORE'}
-                        {order.packingProofAt ? ` · ${new Date(order.packingProofAt).toLocaleString('vi-VN')}` : ''}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5C58]">
-                  <span>{order.trackingNote || 'Đang xử lý đơn hàng'}</span>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void handleReorder(order)}
-                      className="inline-flex items-center gap-1 font-semibold text-[#141413] hover:text-[#1D4ED8]"
-                    >
-                      <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
-                      Đặt lại đơn cũ
-                    </button>
-                    {order.status === 'delivered' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobilePanel('none');
-                          setRmaOrder(order);
-                          setRmaType('exchange');
-                          setRmaSize('L');
-                          setRmaItemSummary(
-                            order.items[0]
-                              ? `${order.items[0].name} (${order.items[0].color} · ${order.items[0].size})`
-                              : 'Toàn bộ đơn hàng',
-                          );
-                          setRmaImageUrl('');
-                          setRmaReason('');
-                        }}
-                        className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                        Đổi size / Trả hàng
-                      </button>
-                    )}
-                    {order.status === 'pending' && (
-                      <button
-                        type="button"
-                        onClick={() => cancelOrder(order.id)}
-                        className="font-semibold text-red-600 hover:underline"
-                      >
-                        Hủy đơn
-                      </button>
-                    )}
+              {order.packingProofUrl && isSafeImageUrl(order.packingProofUrl) && (
+                <div className="mt-3 flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-xs">
+                  <img
+                    src={order.packingProofUrl}
+                    alt={`Ảnh đóng gói đơn ${order.orderCode}`}
+                    className="h-14 w-14 shrink-0 rounded-md border border-emerald-200 object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-center gap-1 font-semibold text-emerald-800">
+                      <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      Đã chụp ảnh đóng gói kiểm đủ mẫu/size tại kho
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-emerald-700">
+                      {order.packedBy ? `Nhân viên: ${order.packedBy}` : 'Kho SỢI STORE'}
+                      {order.packingProofAt ? ` · ${new Date(order.packingProofAt).toLocaleString('vi-VN')}` : ''}
+                    </p>
                   </div>
                 </div>
-              </article>
+              )}
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5C58]">
+                <span>{order.trackingNote || 'Đang xử lý đơn hàng'}</span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleReorder(order)}
+                    className="inline-flex items-center gap-1 font-semibold text-[#141413] hover:text-[#1D4ED8]"
+                  >
+                    <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
+                    Đặt lại đơn cũ
+                  </button>
+                  {order.status === 'delivered' && (
+                    <button
+                      type="button"
+                      onClick={() => openRmaModalForOrder(order)}
+                      className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Đổi size / Trả hàng
+                    </button>
+                  )}
+                  {canCustomerCancelOrder(order.status) && (
+                    <button
+                      type="button"
+                      disabled={cancellingOrderId === order.id}
+                      onClick={async () => {
+                        setCancellingOrderId(order.id);
+                        try {
+                          await cancelOrder(order.id, { orderCode: order.orderCode });
+                        } finally {
+                          setCancellingOrderId(null);
+                        }
+                      }}
+                      className="font-semibold text-red-600 hover:underline disabled:opacity-50"
+                    >
+                      {cancellingOrderId === order.id ? 'Đang hủy...' : 'Hủy đơn'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {shouldShowOrderConfirmedLockNote(order.status) && (
+                <p className="mt-2.5 rounded-lg border border-amber-200/80 bg-amber-50/80 px-3 py-1.5 text-[11px] font-medium text-amber-900">
+                  {CUSTOMER_CANCEL_LOCKED_NOTE}
+                </p>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const deliveredOrdersForRma = useMemo(
+    () => myOrders.filter((o) => o.status === 'delivered'),
+    [myOrders],
+  );
+
+  const renderSupportAndRmaTab = () => (
+    <div className="space-y-6">
+      <section className="rounded-xl border border-[#E4E4E0] bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <RotateCcw className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
+            <h2 className="font-display text-base font-bold text-[#141413]">
+              Gửi yêu cầu Đổi size / Trả hàng nhanh
+            </h2>
+          </div>
+          <span className="text-xs text-[#5C5C58]">Hỗ trợ miễn phí trong 7 ngày còn nguyên tem mác</span>
+        </div>
+
+        {deliveredOrdersForRma.length === 0 ? (
+          <p className="mt-3 rounded-lg border border-dashed border-[#E4E4E0] bg-[#F7F7F5] p-4 text-xs text-[#5C5C58]">
+            Chưa có đơn hàng đã giao hoàn tất đủ điều kiện đổi size / trả hàng. Khi đơn giao thành công, bạn có thể tạo yêu cầu đổi size 1 chạm ngay tại đây.
+          </p>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {deliveredOrdersForRma.slice(0, 6).map((ord) => (
+              <div
+                key={ord.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] px-3.5 py-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-mono font-bold text-[#141413]">{ord.orderCode}</p>
+                  <p className="mt-0.5 truncate text-[11px] text-[#5C5C58]">
+                    {ord.items.map((it) => `${it.name} (${it.size})`).join(', ')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openRmaModalForOrder(ord)}
+                  className="shrink-0 rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1E40AF]"
+                >
+                  Đổi / Trả
+                </button>
+              </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
 
-      {myReturnRequests.length > 0 && (
-        <section className="rounded-xl border border-[#E4E4E0] bg-white p-5">
-          <div className="mb-3 flex items-center gap-2">
-            <RotateCcw className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-            <h2 className="font-display text-base font-bold text-[#141413]">
-              Yêu cầu đổi / trả của tôi ({myReturnRequests.length})
-            </h2>
-          </div>
+      <section className="rounded-xl border border-[#E4E4E0] bg-white p-5 sm:p-6">
+        <div className="mb-3 flex items-center gap-2">
+          <RotateCcw className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
+          <h2 className="font-display text-base font-bold text-[#141413]">
+            Yêu cầu đổi / trả của tôi ({myReturnRequests.length})
+          </h2>
+        </div>
+        {myReturnRequests.length === 0 ? (
+          <p className="text-xs text-[#5C5C58]">Bạn chưa gửi yêu cầu đổi size hoặc trả hàng nào.</p>
+        ) : (
           <ul className="divide-y divide-[#E4E4E0] text-xs">
             {myReturnRequests.map((req) => {
               const steps: Array<{ key: ReturnRequestStatus; label: string }> = [
@@ -966,8 +1034,10 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
               );
             })}
           </ul>
-        </section>
-      )}
+        )}
+      </section>
+
+      <AccountSuiteSection />
     </div>
   );
 
@@ -1117,155 +1187,92 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
         </div>
       </div>
 
-      {/* Mobile Compact Loyalty + Latest Order + 2x2 Popup Grid (md:hidden) */}
-      <div className="mt-5 space-y-3 md:hidden">
-        {renderLoyaltySection(true)}
-
-        {myOrders[0] && (
-          <button
-            type="button"
-            onClick={() => setMobilePanel('orders')}
-            className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#E4E4E0] bg-white px-4 py-3 text-left"
-          >
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[#5C5C58]">Đơn hàng gần nhất</p>
-              <p className="truncate text-xs font-bold text-[#141413]">
-                <span className="font-mono">{myOrders[0].orderCode}</span> · {ORDER_STATUS_LABELS[myOrders[0].status]}
-              </p>
-            </div>
-            <span className="shrink-0 font-mono text-xs font-bold text-[#1D4ED8] tabular-nums">
-              {formatVND(myOrders[0].total)}
-            </span>
-          </button>
-        )}
-
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => setMobilePanel('orders')}
-            className="flex items-start gap-2.5 rounded-xl border border-[#E4E4E0] bg-white p-3.5 text-left hover:border-[#141413]"
-          >
-            <Package className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-[#141413]">Đơn hàng ({myOrders.length})</p>
-              <p className="mt-0.5 truncate text-[11px] text-[#5C5C58]">Theo dõi · Đổi trả</p>
-            </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobilePanel('profile')}
-            className="flex items-start gap-2.5 rounded-xl border border-[#E4E4E0] bg-white p-3.5 text-left hover:border-[#141413]"
-          >
-            <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-[#141413]">Hồ sơ &amp; Địa chỉ</p>
-              <p className="mt-0.5 truncate text-[11px] text-[#5C5C58]">{savedAddresses.length} địa chỉ đã lưu</p>
-            </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobilePanel('rewards')}
-            className="flex items-start gap-2.5 rounded-xl border border-[#1D4ED8]/25 bg-[#EFF6FF]/60 p-3.5 text-left hover:border-[#1D4ED8]"
-          >
-            <Ticket className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-[#141413]">Đổi điểm &amp; Giới thiệu</p>
-              <p className="mt-0.5 truncate text-[11px] text-[#5C5C58]">{spendablePoints}đ khả dụng</p>
-            </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobilePanel('saved')}
-            className="flex items-start gap-2.5 rounded-xl border border-[#E4E4E0] bg-white p-3.5 text-left hover:border-[#141413]"
-          >
-            <Heart className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-[#141413]">Yêu thích ({wishlistProducts.length})</p>
-              <p className="mt-0.5 truncate text-[11px] text-[#5C5C58]">&amp; Đã xem ({recentProducts.length})</p>
-            </div>
-          </button>
-        </div>
-      </div>
-
-      {/* Desktop Loyalty & Referral Grid */}
-      <div className="mt-6 hidden grid-cols-1 gap-6 md:grid lg:grid-cols-12">
-        {renderLoyaltySection(false)}
-        {renderReferralSection()}
-      </div>
-
-      {/* Desktop Loyalty Rewards Center */}
-      <div className="mt-6 hidden md:block">
-        {renderRewardsSection()}
-      </div>
-
-      {/* Desktop Profile & Orders Grid */}
-      <div className="mt-8 hidden grid-cols-1 gap-8 md:grid lg:grid-cols-12">
-        <div className="space-y-6 lg:col-span-5">
-          {renderProfileForm('')}
-          {renderAddressBook()}
-        </div>
-
-        <section className="lg:col-span-7">
-          {renderOrdersAndRma()}
-        </section>
-      </div>
-
-      {/* Desktop Wishlist & Recently Viewed */}
-      <div className="mt-10 hidden grid-cols-1 gap-8 border-t border-[#E4E4E0] pt-8 md:grid lg:grid-cols-2">
-        {renderWishlistSection()}
-        {renderRecentSection()}
-      </div>
-
-      {/* Mobile Bottom-Sheet Popups */}
-      <MobileSheet
-        open={mobilePanel === 'orders'}
-        onClose={() => setMobilePanel('none')}
-        title={`Đơn hàng của tôi (${myOrders.length})`}
-        subtitle="Theo dõi vận đơn, đặt lại & đổi trả"
+      {/* Unified 4-Tab Navigation (Mobile & Desktop) */}
+      <div
+        role="tablist"
+        aria-label="Mục tài khoản thành viên"
+        className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] p-1.5 sm:grid-cols-4"
+        data-testid="account-tabs"
       >
-        {renderOrdersAndRma()}
-      </MobileSheet>
+        {(
+          [
+            { id: 'overview', label: 'Tổng quan & Hạng', badge: null },
+            { id: 'orders', label: 'Đơn hàng', badge: myOrders.length },
+            { id: 'support', label: 'Đổi size / Hỗ trợ', badge: myReturnRequests.length || null },
+            { id: 'profile', label: 'Hồ sơ', badge: null },
+          ] as const
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex h-10 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+                active
+                  ? 'bg-[#141413] text-white shadow-xs'
+                  : 'text-[#5C5C58] hover:bg-white hover:text-[#141413]'
+              }`}
+            >
+              <span className="truncate">{tab.label}</span>
+              {tab.badge !== null && tab.badge > 0 && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none ${
+                    active ? 'bg-white/20 text-white' : 'bg-[#E4E4E0] text-[#141413]'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
-      <MobileSheet
-        open={mobilePanel === 'profile'}
-        onClose={() => setMobilePanel('none')}
-        title="Hồ sơ & Sổ địa chỉ"
-        subtitle="Quản lý thông tin liên hệ & địa chỉ giao nhanh"
-      >
-        <div className="space-y-4">
-          {renderProfileForm('-mob')}
-          {renderAddressBook()}
-        </div>
-      </MobileSheet>
-
-      <MobileSheet
-        open={mobilePanel === 'rewards'}
-        onClose={() => setMobilePanel('none')}
-        title="Đổi điểm & Giới thiệu bạn bè"
-        subtitle={`Điểm khả dụng: ${spendablePoints} điểm`}
-      >
-        <div className="space-y-4">
+      {/* Tab 1: Tổng quan & Hạng */}
+      {activeTab === 'overview' && (
+        <div className="mt-6 space-y-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {renderLoyaltySection(false)}
+            {renderReferralSection()}
+          </div>
           {renderRewardsSection()}
-          {renderReferralSection()}
+          <div className="grid grid-cols-1 gap-6 border-t border-[#E4E4E0] pt-6 lg:grid-cols-2">
+            {renderWishlistSection()}
+            {renderRecentSection()}
+          </div>
         </div>
-      </MobileSheet>
+      )}
 
-      <MobileSheet
-        open={mobilePanel === 'saved'}
-        onClose={() => setMobilePanel('none')}
-        title="Yêu thích & Đã xem gần đây"
-        subtitle={`${wishlistProducts.length} mẫu yêu thích · ${recentProducts.length} vừa xem`}
-      >
-        <div className="space-y-6">
-          {renderWishlistSection(() => setMobilePanel('none'))}
-          {renderRecentSection(() => setMobilePanel('none'))}
+      {/* Tab 2: Đơn hàng */}
+      {activeTab === 'orders' && (
+        <div className="mt-6">
+          {renderOrdersList()}
         </div>
-      </MobileSheet>
+      )}
+
+      {/* Tab 3: Đổi size / Hỗ trợ */}
+      {activeTab === 'support' && (
+        <div className="mt-6">
+          {renderSupportAndRmaTab()}
+        </div>
+      )}
+
+      {/* Tab 4: Hồ sơ */}
+      {activeTab === 'profile' && (
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-6">{renderProfileForm('')}</div>
+          <div className="lg:col-span-6">{renderAddressBook()}</div>
+        </div>
+      )}
 
       {/* Return / Exchange RMA Modal */}
       {rmaOrder && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        <BodyPortal>
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Gửi yêu cầu đổi size hoặc trả hàng"
@@ -1383,9 +1390,8 @@ export function CustomerAccountView({ onSelectProduct }: CustomerAccountViewProp
             </div>
           </form>
         </div>
+        </BodyPortal>
       )}
-
-      <AccountSuiteSection />
     </div>
   );
 }

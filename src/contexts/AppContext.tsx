@@ -11,6 +11,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   increment,
   limit,
@@ -38,12 +39,12 @@ import { clearWorkspaceAccessToken } from '../lib/googleWorkspace';
 import { syncHrEmployeesCloudBridge, syncHrWorkforceDataCloudBridge } from '../lib/hrFirestore';
 import { syncAffiliatesCloudBridge } from '../lib/affiliateFirestore';
 import { mergeChatMessages } from '../utils/chat';
+import { shouldShowToast } from '../utils/toastDedupe';
 import {
   calculateOrderTotals,
   canAccessAdminSection,
   computeLoyaltyStatus,
   computeOrderInventoryTransition,
-  computeOrderRestockUpdates,
   computePhoneLookupHash,
   countCartQuantity,
   evaluateVoucher,
@@ -81,6 +82,7 @@ import type {
   CustomerNotificationEvent,
   CustomerNotificationLog,
   FlashSaleSettings,
+  InAppNotification,
   InventoryLog,
   Lang,
   NotificationChannel,
@@ -113,6 +115,7 @@ import type {
 } from '../types';
 import { DEFAULT_SHOP_INFO, mergeShopInfo, validateShopInfoPayload } from '../utils/shopInfo';
 import { buildDefaultQuickReplies, sanitizeQuickReplies } from '../utils/quickReplies';
+import { sendOrderLifecycleEmailApi } from '../services/api';
 import {
   captureSessionAttribution,
   ensurePixelsLoaded,
@@ -120,6 +123,7 @@ import {
   sanitizeAttributionField,
   trackStorePixelEvent,
 } from '../utils/attribution';
+import { trackGa4AddToCart, trackGa4Purchase } from '../utils/analytics';
 import { calculateCarrierShippingQuote, generateWaybillCode, normalizeCarrier } from '../utils/shipping';
 import { sanitizeCustomerTags } from '../utils/adminOps';
 
@@ -178,7 +182,7 @@ interface AppContextValue {
   wsConnected: boolean;
   activeDevices: number;
   toasts: ToastNotice[];
-  notify: (message: string, tone?: ToastNotice['tone']) => void;
+  notify: (message: string, tone?: ToastNotice['tone'], durationMs?: number) => void;
   dismissToast: (id: string) => void;
 
   // Storefront preferences (Theme, Language, Abandoned cart)
@@ -218,6 +222,9 @@ interface AppContextValue {
     resolvedFromEmail?: string;
     webhookConfigured: boolean;
   } | null;
+  inAppNotifications: InAppNotification[];
+  unreadInAppCount: number;
+  markInAppNotificationsRead: (ids?: string[]) => Promise<void>;
   refreshAdminOpsData: () => Promise<void>;
 
   // Cart & Orders
@@ -354,7 +361,10 @@ interface AppContextValue {
   }) => Promise<{ alert: RestockAlert; duplicate?: boolean }>;
   restockSubscribedKeys: string[];
   lookupPublicOrders: (criteria: { orderCode?: string; phone?: string }) => Promise<PublicOrderLookupItem[]>;
-  cancelOrder: (orderId: string) => Promise<void>;
+  cancelOrder: (
+    orderId: string,
+    options?: { cancelReason?: string; orderCode?: string },
+  ) => Promise<{ ok: boolean; currentStatus?: OrderStatus; trackingNote?: string; error?: string }>;
   submitReturnRequest: (input: {
     order: Order;
     type: 'exchange' | 'return';
@@ -540,6 +550,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [uniformRequests, setUniformRequests] = useState<UniformRequest[]>([]);
   const [restockAlerts, setRestockAlerts] = useState<RestockAlert[]>([]);
   const [customerNotifications, setCustomerNotifications] = useState<CustomerNotificationLog[]>([]);
+  const [inAppNotifications, setInAppNotifications] = useState<InAppNotification[]>([]);
   const [notifyServiceConfig, setNotifyServiceConfig] = useState<{
     zaloZnsConfigured: boolean;
     emailConfigured: boolean;
@@ -647,6 +658,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [wsConnected, setWsConnected] = useState(false);
   const [activeDevices, setActiveDevices] = useState(1);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const toastHistoryRef = useRef<Map<string, number>>(new Map());
   const [latestPaymentEvent, setLatestPaymentEvent] = useState<{
     paymentRef: string;
     status: string;
@@ -728,15 +740,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [getAdminAuthHeaders]);
 
+  const refreshInAppNotifications = useCallback(async () => {
+    if (!isAdminRef.current) return;
+    try {
+      const headers = await getAdminAuthHeaders();
+      const resp = await fetch('/api/notifications/in-app?limit=50', { headers });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as { items?: InAppNotification[] };
+      if (Array.isArray(data.items)) {
+        setInAppNotifications(data.items);
+      }
+    } catch {
+      // ignore transient network errors during background poll
+    }
+  }, [getAdminAuthHeaders]);
+
+  const markInAppNotificationsRead = useCallback(
+    async (ids?: string[]) => {
+      if (!isAdminRef.current) return;
+      setInAppNotifications((prev) =>
+        prev.map((item) => (!ids || ids.length === 0 || ids.includes(item.id) ? { ...item, read: true } : item)),
+      );
+      try {
+        const headers = await getAdminAuthHeaders();
+        await fetch('/api/notifications/in-app/read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(ids && ids.length > 0 ? { ids } : {}),
+        });
+      } catch {
+        // optimistic update kept
+      }
+    },
+    [getAdminAuthHeaders],
+  );
+
   const refreshAdminOpsData = useCallback(async () => {
     if (!isAdminRef.current) return;
     try {
       const headers = await getAdminAuthHeaders();
-      const [uRes, rRes, nRes, rmaRes] = await Promise.all([
+      const [uRes, rRes, nRes, rmaRes, inAppRes] = await Promise.all([
         fetch('/api/uniform-requests', { headers }).catch(() => null),
         fetch('/api/restock-alerts', { headers }).catch(() => null),
         fetch('/api/notifications/customer', { headers }).catch(() => null),
         fetch('/api/return-requests', { headers }).catch(() => null),
+        fetch('/api/notifications/in-app?limit=50', { headers }).catch(() => null),
       ]);
       if (uRes?.ok) {
         const d = (await uRes.json()) as { items?: UniformRequest[] };
@@ -764,10 +812,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const d = (await rmaRes.json()) as { items?: ReturnRequest[] };
         if (Array.isArray(d.items)) setServerReturnRequests(d.items);
       }
+      if (inAppRes?.ok) {
+        const d = (await inAppRes.json()) as { items?: InAppNotification[] };
+        if (Array.isArray(d.items)) setInAppNotifications(d.items);
+      }
     } catch {
       // ignore transient errors
     }
   }, [getAdminAuthHeaders]);
+
+  // Lightweight 2-way auto-sync polling + visibilitychange / window focus for Telegram <-> Web sync
+  useEffect(() => {
+    if (!authReady || !isAdmin) {
+      setInAppNotifications([]);
+      return;
+    }
+    let active = true;
+    const syncNow = () => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void refreshInAppNotifications();
+      void refreshGuestOrders();
+    };
+    const intervalId = window.setInterval(syncNow, 15_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') syncNow();
+    };
+    const handleFocus = () => syncNow();
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [authReady, isAdmin, refreshInAppNotifications, refreshGuestOrders]);
 
   // Sync dark mode class on <html> (keep /admin portal unaffected)
   useEffect(() => {
@@ -822,12 +902,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const notify = useCallback((message: string, tone: ToastNotice['tone'] = 'info') => {
-    const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const notify = useCallback((message: string, tone: ToastNotice['tone'] = 'info', durationMs = 4200) => {
+    const now = Date.now();
+    if (!shouldShowToast(toastHistoryRef.current, message, now)) return;
+    const id = `t-${now}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+    }, Math.max(800, durationMs));
   }, []);
 
   const emitWs = useCallback((type: RealtimeEvent['type'], payload: Record<string, unknown>) => {
@@ -2016,6 +2098,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         telegramChatId: sanitized.telegramChatId.trim(),
         facebookPixelId: sanitized.facebookPixelId.trim(),
         tiktokPixelId: sanitized.tiktokPixelId.trim(),
+        gaMeasurementId: (sanitized.gaMeasurementId || '').trim(),
         combo2DiscountPct: sanitized.combo2DiscountPct,
         combo3DiscountPct: sanitized.combo3DiscountPct,
         wholesale5DiscountPct: sanitized.wholesale5DiscountPct,
@@ -2299,7 +2382,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           displayName: patch.displayName.trim().slice(0, 80),
           phone: patch.phone.trim().slice(0, 20),
           address: patch.address.trim().slice(0, 260),
-          ...(birthClean !== undefined ? { birthDate: birthClean } : {}),
+          ...(birthClean !== undefined ? { birthDate: birthClean, birthday: birthClean } : {}),
           updatedAt: serverTimestamp(),
         });
         setProfile((prev) =>
@@ -2309,7 +2392,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 displayName: patch.displayName.trim().slice(0, 80),
                 phone: patch.phone.trim().slice(0, 20),
                 address: patch.address.trim().slice(0, 260),
-                ...(birthClean !== undefined ? { birthDate: birthClean } : {}),
+                ...(birthClean !== undefined ? { birthDate: birthClean, birthday: birthClean } : {}),
               }
             : null,
         );
@@ -2497,8 +2580,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           value: product.price * Math.max(1, qty),
           contentName: product.name,
         });
-        notify(`Đã thêm ${product.name} (${size}) vào giỏ.`, 'success');
-        setCartDrawerOpen(true);
+        trackGa4AddToCart(shopInfo, product, { color, size, quantity: Math.max(1, qty) });
+        notify('Đã thêm vào giỏ hàng ✓', 'success', 2000);
         return;
       }
 
@@ -2535,8 +2618,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           value: product.price * Math.max(1, qty),
           contentName: product.name,
         });
-        notify(`Đã thêm ${product.name} (${size}) vào giỏ.`, 'success');
-        setCartDrawerOpen(true);
+        trackGa4AddToCart(shopInfo, product, { color, size, quantity: Math.max(1, qty) });
+        notify('Đã thêm vào giỏ hàng ✓', 'success', 2000);
       } catch (err) {
         logFirestoreError(err, OperationType.WRITE, itemPath);
         notify(formatFirestoreUserError(err, 'Không thể thêm sản phẩm vào giỏ hàng.'), 'error');
@@ -2734,6 +2817,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           orderCode: payload.order.orderCode,
           contentName: summarizeOrderItems(payload.order.items),
         });
+        trackGa4Purchase(shopInfo, payload.order);
         notify(`Đặt hàng ${payload.order.orderCode} thành công!`, 'success');
         return payload.order;
       }
@@ -2908,11 +2992,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             kind: 'new_order',
+            orderId,
             orderCode: orderData.orderCode,
             customerName: orderData.customerName,
             customerPhone: orderData.customerPhone,
+            customerEmail: orderData.customerEmail,
+            shippingAddress: orderData.shippingAddress,
+            itemsSummary: summarizeOrderItems(orderData.items),
             total: orderData.total,
             paymentMethod: orderData.paymentMethod,
+            paymentStatus: orderData.paymentStatus,
             carrier,
             attributionLabel: formatAttributionLabel(attribution),
           }),
@@ -2946,6 +3035,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           orderCode: orderData.orderCode,
           contentName: summarizeOrderItems(orderData.items),
         });
+        trackGa4Purchase(shopInfo, orderData);
         notify(`Đặt hàng ${orderCode} thành công!`, 'success');
         return orderData;
       } catch (err) {
@@ -3243,56 +3333,126 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const cancelOrder = useCallback(
-    async (orderId: string) => {
+    async (
+      orderId: string,
+      options?: { cancelReason?: string; orderCode?: string },
+    ): Promise<{ ok: boolean; currentStatus?: OrderStatus; trackingNote?: string; error?: string }> => {
+      const target = myOrders.find((o) => o.id === orderId) || adminOrders.find((o) => o.id === orderId);
+      const syncLocalOrderStatus = (nextStatus: OrderStatus, nextTrackingNote?: string) => {
+        setMyOrders((prev) =>
+          prev.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  status: nextStatus,
+                  ...(nextTrackingNote ? { trackingNote: nextTrackingNote } : {}),
+                }
+              : o,
+          ),
+        );
+        setAdminOrders((prev) =>
+          prev.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  status: nextStatus,
+                  ...(nextTrackingNote ? { trackingNote: nextTrackingNote } : {}),
+                }
+              : o,
+          ),
+        );
+      };
+
+      const lockedFallbackMsg =
+        'Đơn hàng đã được xác nhận nên không thể tự hủy. Vui lòng liên hệ SỢI STORE để được hỗ trợ.';
+
       try {
-        const target = myOrders.find((o) => o.id === orderId) || adminOrders.find((o) => o.id === orderId);
-        if (isAdmin && target && target.inventoryApplied) {
-          const restockUpdates = computeOrderRestockUpdates(target, adminProducts);
-          const batch = writeBatch(db);
-          batch.update(doc(db, 'orders', orderId), {
-            status: 'cancelled',
-            inventoryApplied: false,
-            updatedAt: serverTimestamp(),
-          });
-          for (const upd of restockUpdates) {
-            batch.update(doc(db, 'products', upd.productId), {
-              stock: upd.newStock,
-              ...(upd.nextVariantStock ? { variantStock: upd.nextVariantStock } : {}),
-              updatedAt: serverTimestamp(),
-            });
-            const invId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-            batch.set(doc(db, 'inventoryLogs', invId), {
-              id: invId,
-              productId: upd.productId,
-              productName: upd.productName.slice(0, 120),
-              sku: upd.sku.slice(0, 40),
-              delta: upd.addedQty,
-              newStock: upd.newStock,
-              type: 'return',
-              reason: `Hoàn kho tự động đơn hủy ${target.orderCode}`.slice(0, 240),
-              actorName: (profile?.displayName || user?.displayName || 'Hệ thống').slice(0, 80),
-              createdAt: serverTimestamp(),
-            });
-          }
-          await batch.commit();
-        } else {
-          await updateDoc(doc(db, 'orders', orderId), {
-            status: 'cancelled',
-            updatedAt: serverTimestamp(),
-          });
+        if (!user) {
+          const errMsg = 'Vui lòng đăng nhập tài khoản để hủy đơn hàng.';
+          notify(errMsg, 'error');
+          return { ok: false, error: errMsg };
         }
-        if (target) {
-          const phoneHash = await computePhoneLookupHash(target.customerPhone);
-          updateDoc(doc(db, 'orderCodeIndex', target.orderCode), {
-            status: 'cancelled',
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-          if (phoneHash) {
-            updateDoc(doc(db, 'phoneOrderIndex', phoneHash, 'entries', orderId), {
+
+        const idToken = await user.getIdToken();
+        const resp = await fetch(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            orderCode: target?.orderCode || options?.orderCode || '',
+            cancelReason: options?.cancelReason || '',
+          }),
+        });
+
+        const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          persistedToFirestore?: boolean;
+          status?: OrderStatus;
+          currentStatus?: OrderStatus;
+          trackingNote?: string;
+          error?: string;
+        };
+
+        const latestStatus = data.currentStatus || data.status;
+
+        if (!resp.ok || !data.ok) {
+          if (latestStatus) {
+            syncLocalOrderStatus(latestStatus, data.trackingNote);
+          }
+          const errMsg = data.error || (resp.status === 403 ? lockedFallbackMsg : 'Không thể hủy đơn hàng lúc này.');
+          notify(errMsg, 'error');
+          return {
+            ok: false,
+            currentStatus: latestStatus,
+            trackingNote: data.trackingNote,
+            error: errMsg,
+          };
+        }
+
+        if (!data.persistedToFirestore) {
+          try {
+            await updateDoc(doc(db, 'orders', orderId), {
               status: 'cancelled',
               updatedAt: serverTimestamp(),
-            }).catch(() => {});
+            });
+            if (target) {
+              const phoneHash = await computePhoneLookupHash(target.customerPhone);
+              updateDoc(doc(db, 'orderCodeIndex', target.orderCode), {
+                status: 'cancelled',
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+              if (phoneHash) {
+                updateDoc(doc(db, 'phoneOrderIndex', phoneHash, 'entries', orderId), {
+                  status: 'cancelled',
+                  updatedAt: serverTimestamp(),
+                }).catch(() => {});
+              }
+            }
+          } catch (fsErr) {
+            if (isFirestorePermissionError(fsErr)) {
+              let freshStatus: OrderStatus = 'confirmed';
+              let freshNote = target?.trackingNote;
+              try {
+                const liveSnap = await getDocFromServer(doc(db, 'orders', orderId));
+                if (liveSnap.exists()) {
+                  const liveData = liveSnap.data() as { status?: OrderStatus; trackingNote?: string };
+                  if (liveData.status) freshStatus = liveData.status;
+                  if (liveData.trackingNote) freshNote = liveData.trackingNote;
+                }
+              } catch {
+                // fallback to confirmed
+              }
+              syncLocalOrderStatus(freshStatus, freshNote);
+              notify(lockedFallbackMsg, 'error');
+              return { ok: false, currentStatus: freshStatus, trackingNote: freshNote, error: lockedFallbackMsg };
+            }
+            throw fsErr;
           }
+        }
+
+        if (target) {
           fetch('/api/features/affiliates/conversion', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -3307,19 +3467,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }),
           }).catch(() => {});
         }
-        emitWs('order:status_changed', { orderCode: orderId, status: 'cancelled' });
-        notify(
-          isAdmin && target?.inventoryApplied
-            ? 'Đã hủy đơn hàng và tự động hoàn tồn kho.'
-            : 'Đã hủy đơn hàng.',
-          'info',
-        );
+
+        const nextTrackingNote = data.trackingNote || 'Khách tự hủy đơn khi đang chờ xác nhận';
+        syncLocalOrderStatus('cancelled', nextTrackingNote);
+        emitWs('order:status_changed', { orderCode: target?.orderCode || orderId, status: 'cancelled' });
+        notify('Đã hủy đơn hàng.', 'info');
+        return { ok: true, currentStatus: 'cancelled', trackingNote: nextTrackingNote };
       } catch (err) {
         logFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
-        notify(formatFirestoreUserError(err, 'Không thể hủy đơn hàng lúc này.'), 'error');
+        const errMsg = formatFirestoreUserError(err, 'Không thể hủy đơn hàng lúc này.');
+        notify(errMsg, 'error');
+        return { ok: false, error: errMsg };
       }
     },
-    [isAdmin, myOrders, adminOrders, adminProducts, profile, user, emitWs, notify],
+    [myOrders, adminOrders, user, emitWs, notify],
   );
 
   const submitReturnRequest = useCallback(
@@ -3359,11 +3520,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             kind: 'return_request',
+            requestId: reqId,
             orderCode: input.order.orderCode,
             customerName: input.order.customerName,
             customerPhone: input.order.customerPhone,
             total: input.order.total,
-            reason: `${input.type === 'exchange' ? 'Đổi size' : 'Trả hàng'}: ${input.reason.trim().slice(0, 140)}`,
+            returnType: input.type,
+            requestedSize: input.requestedSize || '',
+            itemsSummary: input.itemSummary || summarizeOrderItems(input.order.items),
+            reason: input.reason.trim().slice(0, 240),
           }),
         }).catch(() => {});
         notify(`Đã gửi yêu cầu ${input.type === 'exchange' ? 'đổi size' : 'trả hàng'} cho đơn ${input.order.orderCode}.`, 'success');
@@ -3410,17 +3575,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Vui lòng đăng nhập Google để gửi đánh giá.');
       }
       const reviewId = `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const prod = publicProducts.find((p) => p.id === input.productId);
+      const productName = (prod?.name || input.productId).slice(0, 140);
+      const userName = (profile?.displayName || user.displayName || 'Khách hàng').slice(0, 80);
+      const rating = Math.min(5, Math.max(1, Math.round(input.rating)));
+      const comment = input.comment.trim().slice(0, 600);
       try {
         await setDoc(doc(db, 'reviews', reviewId), {
           id: reviewId,
           productId: input.productId,
+          productName,
           userId: user.uid,
-          userName: (profile?.displayName || user.displayName || 'Khách hàng').slice(0, 80),
-          rating: Math.min(5, Math.max(1, Math.round(input.rating))),
-          comment: input.comment.trim().slice(0, 600),
+          userName,
+          rating,
+          comment,
           sizePurchased: input.sizePurchased,
           ...(input.imageUrl ? { imageUrl: input.imageUrl.trim().slice(0, 500) } : {}),
-          visible: true,
+          visible: false,
+          status: 'pending',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -3431,14 +3603,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }).then(() => {
           setProfile((prev) => (prev ? { ...prev, bonusPoints: (prev.bonusPoints || 0) + 20 } : null));
         }).catch(() => {});
-        emitWs('review:created', { productId: input.productId });
-        notify('Cảm ơn bạn đã gửi đánh giá! Bạn được cộng +20 điểm thưởng.', 'success');
+        fetch('/api/reviews/notify-pending', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reviewId,
+            productId: input.productId,
+            productName,
+            userName,
+            rating,
+            sizePurchased: input.sizePurchased,
+            comment,
+          }),
+        }).catch(() => {});
+        emitWs('review:created', { productId: input.productId, pending: true });
+        notify('Cảm ơn bạn! Đánh giá đã được gửi và sẽ hiển thị sau khi shop duyệt.', 'success');
       } catch (err) {
         logFirestoreError(err, OperationType.CREATE, `reviews/${reviewId}`);
         throw new Error(formatFirestoreUserError(err, 'Không thể gửi đánh giá sản phẩm.'));
       }
     },
-    [user, profile, emitWs, notify],
+    [user, profile, publicProducts, emitWs, notify],
   );
 
   const saveProduct = useCallback(
@@ -3488,6 +3673,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const cleanRatingAvg = Math.min(5, Math.max(0, Number(input.ratingAvg ?? 5) || 0));
       const cleanRatingCount = Math.min(1000000, Math.max(0, Math.floor(Number(input.ratingCount ?? 0) || 0)));
 
+      const cleanModelInfo =
+        input.modelInfo !== undefined
+          ? input.modelInfo.trim().slice(0, 180)
+          : prevProduct?.modelInfo?.trim().slice(0, 180);
+      const cleanVideoUrl =
+        input.videoUrl !== undefined
+          ? input.videoUrl.trim().slice(0, 500)
+          : prevProduct?.videoUrl?.trim().slice(0, 500);
+
       const writeProduct = async () => {
         if (exists) {
           await updateDoc(ref, {
@@ -3502,6 +3696,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             fit: cleanFit,
             imageUrl: cleanImageUrl,
             ...(cleanSecondaryUrl !== undefined ? { secondaryImageUrl: cleanSecondaryUrl } : {}),
+            ...(cleanModelInfo !== undefined ? { modelInfo: cleanModelInfo } : {}),
+            ...(cleanVideoUrl !== undefined ? { videoUrl: cleanVideoUrl } : {}),
             colors: cleanColors,
             sizes: cleanSizes,
             stock: cleanStock,
@@ -3524,6 +3720,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             fit: cleanFit,
             imageUrl: cleanImageUrl,
             ...(cleanSecondaryUrl !== undefined ? { secondaryImageUrl: cleanSecondaryUrl } : {}),
+            ...(cleanModelInfo ? { modelInfo: cleanModelInfo } : {}),
+            ...(cleanVideoUrl ? { videoUrl: cleanVideoUrl } : {}),
             colors: cleanColors,
             sizes: cleanSizes,
             stock: cleanStock,
@@ -3685,6 +3883,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await writeAuditLog('inventory.adjust', 'product', prod.id, `${prod.sku}: ${intDelta > 0 ? '+' : ''}${intDelta} (còn ${newStock})`);
         notify(`Đã cập nhật tồn kho ${prod.name}: ${newStock} cái.`, 'success');
 
+        const isStaffActor =
+          adminRoleTitle === 'staff' ||
+          (typeof window !== 'undefined' && window.location.pathname.startsWith('/staff'));
+        if (isStaffActor && input.type !== 'sale') {
+          const beforeSnap = {
+            stock: prod.stock,
+            ...(prod.variantStock ? { variantStock: { ...prod.variantStock } } : {}),
+          };
+          const afterSnap = {
+            stock: newStock,
+            ...(nextVariantStock ? { variantStock: { ...nextVariantStock } } : {}),
+          };
+          getAdminAuthHeaders()
+            .then((headers) =>
+              fetch('/api/staff/audit-alert', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...headers },
+                body: JSON.stringify({
+                  actionType: 'manual_stock_edit',
+                  actorName: profile?.displayName || user?.displayName || user?.email || 'Nhân viên',
+                  actorEmail: user?.email || '',
+                  targetId: prod.id,
+                  targetLabel: `${prod.name} (${prod.sku})`,
+                  summary: `${prod.stock} → ${newStock} (${intDelta > 0 ? '+' : ''}${intDelta}${input.variantKey && input.variantKey !== 'ALL' ? ` · ${input.variantKey}` : ''})`,
+                  reason: input.reason.trim().slice(0, 200) || (input.type === 'restock' ? 'Nhập kho' : 'Chỉnh tồn kho tay'),
+                  beforeSnapshot: beforeSnap,
+                  afterSnapshot: afterSnap,
+                }),
+              }),
+            )
+            .catch(() => {});
+        }
+
         if (intDelta > 0 && newStock > 0) {
           const nextSnap: Product = { ...prod, stock: newStock, variantStock: nextVariantStock };
           const restockedVariants: Array<{ color: string; size: SizeOption }> = [];
@@ -3720,7 +3951,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể điều chỉnh tồn kho.'), 'error');
       }
     },
-    [isAdmin, adminProducts, profile, user, getAdminAuthHeaders, refreshAdminOpsData, writeAuditLog, notify],
+    [isAdmin, adminRoleTitle, adminProducts, profile, user, getAdminAuthHeaders, refreshAdminOpsData, writeAuditLog, notify],
   );
 
   const updateOrderStatus = useCallback(
@@ -3728,380 +3959,145 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!isAdmin) return;
       const mergedOrders = [...adminOrders, ...guestOrders];
       const targetOrder = mergedOrders.find((o) => o.id === orderId);
-
-      // Guest orders are persisted and managed via Express backend API + auto stock sync in Firestore
-      if (targetOrder?.isGuest || orderId.startsWith('guest-')) {
-        try {
-          const guestTransition = computeOrderInventoryTransition(
-            targetOrder,
-            status,
-            paymentStatus,
-            adminProducts,
-          );
-          const headers = {
-            'Content-Type': 'application/json',
-            ...(await getAdminAuthHeaders()),
-          };
-          // Commit Firestore stock deduction / restoration FIRST so inventoryApplied never desyncs if Firestore fails
-          let stockSynced = false;
-          if (guestTransition.action !== 'none' && guestTransition.updates.length > 0 && targetOrder) {
-            const batch = writeBatch(db);
-            let idx = 0;
-            for (const upd of guestTransition.updates) {
-              batch.update(doc(db, 'products', upd.productId), {
-                stock: Math.max(0, Math.floor(upd.newStock)),
-                ...(upd.nextVariantStock ? { variantStock: upd.nextVariantStock } : {}),
-                updatedAt: serverTimestamp(),
-              });
-              const invId = `inv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
-              idx += 1;
-              batch.set(doc(db, 'inventoryLogs', invId), {
-                id: invId,
-                productId: upd.productId,
-                productName: upd.productName.slice(0, 120),
-                sku: upd.sku.slice(0, 40),
-                delta: upd.delta,
-                newStock: Math.max(0, Math.floor(upd.newStock)),
-                type: guestTransition.action === 'deduct' ? 'sale' : 'return',
-                reason: (
-                  guestTransition.action === 'deduct'
-                    ? `Xuất bán tự động đơn khách vãng lai ${targetOrder.orderCode}`
-                    : `Hoàn kho tự động đơn hủy ${targetOrder.orderCode}`
-                ).slice(0, 240),
-                actorName: (profile?.displayName || user?.displayName || 'Hệ thống').slice(0, 80),
-                createdAt: serverTimestamp(),
-              });
-            }
-            try {
-              await batch.commit();
-              stockSynced = true;
-            } catch (stockErr) {
-              console.warn('Guest stock sync error:', stockErr);
-              throw new Error('Không đồng bộ được tồn kho Firestore cho đơn khách lẻ. Đã hủy cập nhật để tránh lệch kho.');
-            }
-          }
-          const resp = await fetch(`/api/admin/guest-orders/${encodeURIComponent(orderId)}`, {
-            method: 'PATCH',
-            headers,
-            body: JSON.stringify({
-              status,
-              paymentStatus,
-              trackingNote: trackingNote.slice(0, 200),
-              ...(guestTransition.action !== 'none' && (stockSynced || guestTransition.updates.length === 0)
-                ? { inventoryApplied: guestTransition.nextInventoryApplied }
-                : {}),
-            }),
-          });
-          const data = (await resp.json().catch(() => ({}))) as { order?: Order; error?: string };
-          if (!resp.ok || !data.order) {
-            throw new Error(data.error || 'Không thể cập nhật đơn khách vãng lai.');
-          }
-          setGuestOrders((prev) => prev.map((o) => (o.id === orderId ? data.order! : o)));
-          if (user && /^[a-zA-Z0-9_-]{1,128}$/.test(orderId)) {
-            const existingMeta = orderInternalMetaMap[orderId];
-            const actorName = (profile?.displayName || user.displayName || user.email || 'Quản lý').slice(0, 80);
-            setDoc(doc(db, 'orderInternalMeta', orderId), {
-              orderId,
-              internalNote: (existingMeta?.internalNote || '').slice(0, 500),
-              internalPinned: Boolean(existingMeta?.internalPinned),
-              followUpAt: (existingMeta?.followUpAt || '').slice(0, 40),
-              processedByUid: user.uid.slice(0, 128),
-              processedByName: actorName,
-              updatedAt: serverTimestamp(),
-            }).catch((err) => console.warn('Order meta track error:', err));
-          }
-          await writeAuditLog(
-            'order.update',
-            'order',
-            orderId,
-            `Đơn khách vãng lai ${targetOrder?.orderCode || orderId} → ${status} / ${paymentStatus}${
-              guestTransition.action === 'deduct'
-                ? ` (tự trừ ${guestTransition.totalUnits} SP)`
-                : guestTransition.action === 'restore'
-                  ? ` (tự hoàn ${guestTransition.totalUnits} SP)`
-                  : ''
-            }`,
-          );
-          notify(
-            guestTransition.action === 'deduct'
-              ? `Đã cập nhật đơn khách vãng lai & tự động trừ ${guestTransition.totalUnits} SP kho.`
-              : guestTransition.action === 'restore'
-                ? `Đã hủy đơn khách vãng lai & tự động hoàn ${guestTransition.totalUnits} SP về kho.`
-                : 'Đã cập nhật trạng thái đơn khách vãng lai.',
-            'success',
-          );
-          if (
-            shopInfo.enableAutoCustomerNotify &&
-            status === 'delivered' &&
-            targetOrder?.status !== 'delivered'
-          ) {
-            fetch('/api/notifications/customer', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', ...(await getAdminAuthHeaders()) },
-              body: JSON.stringify({
-                event: 'order_delivered',
-                recipientPhone: data.order.customerPhone,
-                recipientEmail: data.order.customerEmail,
-                recipientName: data.order.customerName,
-                orderCode: data.order.orderCode,
-              }),
-            }).then(() => void refreshAdminOpsData()).catch(() => {});
-          }
-        } catch (err) {
-          notify(err instanceof Error ? err.message : 'Lỗi cập nhật đơn khách vãng lai.', 'error');
-        }
-        return;
-      }
-
-      const transition = computeOrderInventoryTransition(
-        targetOrder,
-        status,
-        paymentStatus,
-        adminProducts,
-      );
-      const shouldApplyInventory = transition.action === 'deduct';
-      const shouldRestockInventory = transition.action === 'restore';
+      const isStaffChannel =
+        adminRoleTitle === 'staff' ||
+        (typeof window !== 'undefined' && window.location.pathname.startsWith('/staff'));
+      const channel = isStaffChannel ? 'staff_web' : 'admin_web';
 
       try {
-        if (shouldRestockInventory && targetOrder) {
-          const restockUpdates = computeOrderRestockUpdates(targetOrder, adminProducts);
-          const batch = writeBatch(db);
-          batch.update(doc(db, 'orders', orderId), {
+        const authHeaders = await getAdminAuthHeaders();
+        const resp = await fetch(`/api/orders/${encodeURIComponent(orderId)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({
             status,
             paymentStatus,
             trackingNote: trackingNote.slice(0, 200),
-            inventoryApplied: false,
-            updatedAt: serverTimestamp(),
-          });
+            channel,
+            orderSnapshot: targetOrder,
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          order?: Order;
+          inventoryAction?: 'deduct' | 'restore' | 'none';
+          error?: string;
+        };
 
-          let totalRestockedUnits = 0;
-          let rIdx = 0;
-          for (const upd of restockUpdates) {
-            totalRestockedUnits += upd.addedQty;
-            batch.update(doc(db, 'products', upd.productId), {
-              stock: Math.max(0, Math.floor(upd.newStock)),
-              ...(upd.nextVariantStock ? { variantStock: upd.nextVariantStock } : {}),
-              updatedAt: serverTimestamp(),
-            });
-            const invId = `inv-${Date.now()}-${rIdx}-${Math.random().toString(36).slice(2, 6)}`;
-            rIdx += 1;
-            batch.set(doc(db, 'inventoryLogs', invId), {
-              id: invId,
-              productId: upd.productId,
-              productName: upd.productName.slice(0, 120),
-              sku: upd.sku.slice(0, 40),
-              delta: upd.addedQty,
-              newStock: Math.max(0, Math.floor(upd.newStock)),
-              type: 'return',
-              reason: `Hoàn kho tự động đơn hủy / giao không thành công ${targetOrder.orderCode}`.slice(0, 240),
-              actorName: (profile?.displayName || user?.displayName || 'Hệ thống').slice(0, 80),
-              createdAt: serverTimestamp(),
-            });
-          }
-
-          await batch.commit();
-          const phoneHash = await computePhoneLookupHash(targetOrder.customerPhone);
-          updateDoc(doc(db, 'orderCodeIndex', targetOrder.orderCode), {
-            status,
-            paymentStatus,
-            trackingNote: trackingNote.slice(0, 200),
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-          if (phoneHash) {
-            updateDoc(doc(db, 'phoneOrderIndex', phoneHash, 'entries', orderId), {
-              status,
-              paymentStatus,
-              trackingNote: trackingNote.slice(0, 200),
-              updatedAt: serverTimestamp(),
-            }).catch(() => {});
-          }
-          emitWs('order:status_changed', { orderCode: targetOrder.orderCode, status });
-          await writeAuditLog(
-            'order.cancel_restock',
-            'order',
-            orderId,
-            `Đơn ${targetOrder.orderCode} → ${status} (tự hoàn ${totalRestockedUnits} SP về kho)`,
-          );
-          notify(
-            totalRestockedUnits > 0
-              ? `Đã hủy / đánh dấu thất bại & tự động hoàn ${totalRestockedUnits} sản phẩm về kho.`
-              : 'Đã cập nhật đơn sang đã hủy / giao không thành công.',
-            'success',
-          );
-        } else if (shouldApplyInventory && targetOrder) {
-          const batch = writeBatch(db);
-          batch.update(doc(db, 'orders', orderId), {
-            status,
-            paymentStatus,
-            trackingNote: trackingNote.slice(0, 200),
-            inventoryApplied: true,
-            updatedAt: serverTimestamp(),
-          });
-
-          // Aggregate stock decrements per product (handles multiple color/size lines safely)
-          const prodUpdates = new Map<string, { totalQty: number; variantDeltas: Record<string, number> }>();
-          for (const item of targetOrder.items) {
-            const safeQty = Math.max(0, Math.floor(Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : 0));
-            if (safeQty <= 0) continue;
-            const entry = prodUpdates.get(item.productId) || { totalQty: 0, variantDeltas: {} };
-            entry.totalQty += safeQty;
-            const vk = variantStockKey(item.color, item.size);
-            entry.variantDeltas[vk] = (entry.variantDeltas[vk] || 0) + safeQty;
-            prodUpdates.set(item.productId, entry);
-          }
-
-          let dIdx = 0;
-          for (const [prodId, delta] of prodUpdates.entries()) {
-            const prod = adminProducts.find((p) => p.id === prodId);
-            if (!prod) continue;
-            const nextStock = Math.max(0, Math.floor((Number(prod.stock) || 0) - delta.totalQty));
-            let nextVariantStock: Record<string, number> | undefined;
-            if (prod.variantStock && Object.keys(prod.variantStock).length > 0) {
-              nextVariantStock = { ...prod.variantStock };
-              for (const [vk, qty] of Object.entries(delta.variantDeltas)) {
-                const currentVar = Number.isFinite(Number(nextVariantStock[vk]))
-                  ? Number(nextVariantStock[vk])
-                  : 0;
-                if (vk in nextVariantStock) {
-                  nextVariantStock[vk] = Math.max(0, Math.floor(currentVar - qty));
-                }
-              }
-            }
-            batch.update(doc(db, 'products', prodId), {
-              stock: nextStock,
-              ...(nextVariantStock ? { variantStock: nextVariantStock } : {}),
-              updatedAt: serverTimestamp(),
-            });
-            const invId = `inv-${Date.now()}-${dIdx}-${Math.random().toString(36).slice(2, 6)}`;
-            dIdx += 1;
-            batch.set(doc(db, 'inventoryLogs', invId), {
-              id: invId,
-              productId: prod.id,
-              productName: prod.name.slice(0, 120),
-              sku: prod.sku.slice(0, 40),
-              delta: -delta.totalQty,
-              newStock: nextStock,
-              type: 'sale',
-              reason: `Xuất bán đơn ${targetOrder.orderCode}`,
-              actorName: (profile?.displayName || user?.displayName || 'Hệ thống').slice(0, 80),
-              createdAt: serverTimestamp(),
-            });
-          }
-
-          if (targetOrder.voucherCode) {
-            const matchedVoucher = adminVouchers.find(
-              (v) => v.code.toUpperCase() === targetOrder.voucherCode.toUpperCase(),
+        if (!resp.ok || !data.order) {
+          if (resp.status === 401 || resp.status === 403) {
+            throw new Error(
+              data.error || 'Tài khoản hiện tại không đủ quyền thực hiện thao tác này. Vui lòng đăng nhập lại.',
             );
-            if (matchedVoucher) {
-              batch.update(doc(db, 'vouchers', matchedVoucher.id), {
-                usedCount: increment(1),
-                updatedAt: serverTimestamp(),
-              });
-            }
           }
-
-          await batch.commit();
-          if (targetOrder) {
-            const phoneHash = await computePhoneLookupHash(targetOrder.customerPhone);
-            updateDoc(doc(db, 'orderCodeIndex', targetOrder.orderCode), {
-              status,
-              paymentStatus,
-              trackingNote: trackingNote.slice(0, 200),
-              updatedAt: serverTimestamp(),
-            }).catch(() => {});
-            if (phoneHash) {
-              updateDoc(doc(db, 'phoneOrderIndex', phoneHash, 'entries', orderId), {
-                status,
-                paymentStatus,
-                trackingNote: trackingNote.slice(0, 200),
-                updatedAt: serverTimestamp(),
-              }).catch(() => {});
-            }
-          }
-          emitWs('order:status_changed', { orderCode: targetOrder.orderCode, status });
-          await writeAuditLog('order.confirm_inventory', 'order', orderId, `Đơn ${targetOrder.orderCode} → ${status} (đã trừ kho)`);
-          notify('Đã cập nhật đơn, tự động trừ tồn kho & cộng lượt voucher.', 'success');
-        } else {
-          await updateDoc(doc(db, 'orders', orderId), {
-            status,
-            paymentStatus,
-            trackingNote: trackingNote.slice(0, 200),
-            updatedAt: serverTimestamp(),
-          });
-          if (targetOrder) {
-            const phoneHash = await computePhoneLookupHash(targetOrder.customerPhone);
-            updateDoc(doc(db, 'orderCodeIndex', targetOrder.orderCode), {
-              status,
-              paymentStatus,
-              trackingNote: trackingNote.slice(0, 200),
-              updatedAt: serverTimestamp(),
-            }).catch(() => {});
-            if (phoneHash) {
-              updateDoc(doc(db, 'phoneOrderIndex', phoneHash, 'entries', orderId), {
-                status,
-                paymentStatus,
-                trackingNote: trackingNote.slice(0, 200),
-                updatedAt: serverTimestamp(),
-              }).catch(() => {});
-            }
-          }
-          emitWs('order:status_changed', { orderCode: targetOrder?.orderCode || orderId, status });
-          await writeAuditLog('order.update', 'order', orderId, `Đơn ${targetOrder?.orderCode || orderId} → ${status} / ${paymentStatus}`);
-          notify('Đã cập nhật trạng thái đơn hàng.', 'success');
-          if (
-            shopInfo.enableAutoCustomerNotify &&
-            targetOrder &&
-            status === 'delivered' &&
-            targetOrder.status !== 'delivered'
-          ) {
-            fetch('/api/notifications/customer', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', ...(await getAdminAuthHeaders()) },
-              body: JSON.stringify({
-                event: 'order_delivered',
-                recipientPhone: targetOrder.customerPhone,
-                recipientEmail: targetOrder.customerEmail,
-                recipientName: targetOrder.customerName,
-                orderCode: targetOrder.orderCode,
-              }),
-            }).then(() => void refreshAdminOpsData()).catch(() => {});
-          }
+          throw new Error(data.error || 'Không thể cập nhật trạng thái đơn hàng.');
         }
-        if (targetOrder) {
-          fetch('/api/features/affiliates/conversion', {
+
+        const updatedOrder = data.order;
+        if (updatedOrder.isGuest || orderId.startsWith('guest-')) {
+          setGuestOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
+        } else {
+          setAdminOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
+        }
+
+        emitWs('order:status_changed', { orderCode: updatedOrder.orderCode, status: updatedOrder.status });
+        await writeAuditLog(
+          data.inventoryAction === 'restore'
+            ? 'order.cancel_restock'
+            : data.inventoryAction === 'deduct'
+              ? 'order.confirm_inventory'
+              : 'order.update',
+          'order',
+          orderId,
+          `Đơn ${updatedOrder.orderCode} → ${updatedOrder.status} / ${updatedOrder.paymentStatus}${
+            data.inventoryAction === 'deduct'
+              ? ' (đã trừ kho)'
+              : data.inventoryAction === 'restore'
+                ? ' (đã hoàn kho)'
+                : ''
+          }`,
+        );
+
+        const successMessage =
+          data.inventoryAction === 'deduct'
+            ? `Đã cập nhật đơn ${updatedOrder.orderCode} & tự động trừ tồn kho.`
+            : data.inventoryAction === 'restore'
+              ? `Đã hủy đơn ${updatedOrder.orderCode} & tự động hoàn kho.`
+              : `Đã lưu cập nhật đơn ${updatedOrder.orderCode}.`;
+        notify(successMessage, 'success');
+
+        if (
+          isStaffChannel &&
+          targetOrder &&
+          status === 'cancelled' &&
+          targetOrder.status !== 'cancelled' &&
+          targetOrder.paymentStatus === 'paid'
+        ) {
+          fetch('/api/staff/audit-alert', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
             body: JSON.stringify({
-              code: targetOrder.referralCode || '',
-              orderCode: targetOrder.orderCode,
-              orderTotal: targetOrder.total,
-              status,
-              paymentStatus,
-              customerPhone: targetOrder.customerPhone,
-              customerEmail: targetOrder.customerEmail,
-              ...(status === 'delivered' ? { deliveredAt: new Date().toISOString() } : {}),
+              actionType: 'paid_order_cancel',
+              actorName: profile?.displayName || user?.displayName || user?.email || 'Nhân viên',
+              actorEmail: user?.email || '',
+              targetId: orderId,
+              targetLabel: `Đơn ${targetOrder.orderCode}`,
+              summary: `Hủy đơn đã thu tiền (${targetOrder.total.toLocaleString('vi-VN')}đ) · trạng thái cũ: ${targetOrder.status}`,
+              reason: trackingNote.slice(0, 200) || undefined,
+              beforeSnapshot: {
+                orderStatus: targetOrder.status,
+                paymentStatus: targetOrder.paymentStatus,
+                trackingNote: targetOrder.trackingNote || '',
+              },
+              afterSnapshot: {
+                orderStatus: 'cancelled',
+                paymentStatus: updatedOrder.paymentStatus,
+                trackingNote: trackingNote.slice(0, 200),
+              },
             }),
           }).catch(() => {});
         }
-        if (user && /^[a-zA-Z0-9_-]{1,128}$/.test(orderId)) {
-          const existingMeta = orderInternalMetaMap[orderId];
-          const actorName = (profile?.displayName || user.displayName || user.email || 'Quản lý').slice(0, 80);
-          setDoc(doc(db, 'orderInternalMeta', orderId), {
-            orderId,
-            internalNote: (existingMeta?.internalNote || '').slice(0, 500),
-            internalPinned: Boolean(existingMeta?.internalPinned),
-            followUpAt: (existingMeta?.followUpAt || '').slice(0, 40),
-            processedByUid: user.uid.slice(0, 128),
-            processedByName: actorName,
-            updatedAt: serverTimestamp(),
-          }).catch((err) => console.warn('Order meta track error:', err));
+
+        if (
+          shopInfo.enableAutoCustomerNotify &&
+          status === 'delivered' &&
+          targetOrder?.status !== 'delivered'
+        ) {
+          fetch('/api/notifications/customer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            body: JSON.stringify({
+              event: 'order_delivered',
+              recipientPhone: updatedOrder.customerPhone,
+              recipientEmail: updatedOrder.customerEmail,
+              recipientName: updatedOrder.customerName,
+              orderCode: updatedOrder.orderCode,
+            }),
+          })
+            .then(() => void refreshAdminOpsData())
+            .catch(() => {});
         }
       } catch (err) {
-        logFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
-        notify(formatFirestoreUserError(err, 'Không thể cập nhật trạng thái đơn hàng.'), 'error');
+        notify(
+          err instanceof Error ? err.message : formatFirestoreUserError(err, 'Không thể cập nhật trạng thái đơn hàng.'),
+          'error',
+        );
       }
     },
-    [isAdmin, adminOrders, guestOrders, adminProducts, adminVouchers, orderInternalMetaMap, shopInfo.enableAutoCustomerNotify, profile, user, getAdminAuthHeaders, refreshAdminOpsData, emitWs, writeAuditLog, notify],
+    [
+      isAdmin,
+      adminRoleTitle,
+      adminOrders,
+      guestOrders,
+      shopInfo.enableAutoCustomerNotify,
+      profile,
+      user,
+      getAdminAuthHeaders,
+      refreshAdminOpsData,
+      emitWs,
+      writeAuditLog,
+      notify,
+    ],
   );
 
   const attachOrderPackingProof = useCallback(
@@ -4124,57 +4120,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const mergedOrders = [...adminOrders, ...guestOrders];
       const targetOrder = mergedOrders.find((o) => o.id === orderId);
+      const isStaffChannel =
+        adminRoleTitle === 'staff' ||
+        (typeof window !== 'undefined' && window.location.pathname.startsWith('/staff'));
 
-      if (targetOrder?.isGuest || orderId.startsWith('guest-')) {
-        const headers = { 'Content-Type': 'application/json', ...(await getAdminAuthHeaders()) };
-        const resp = await fetch(`/api/admin/guest-orders/${encodeURIComponent(orderId)}`, {
-          method: 'PATCH',
-          headers,
-          body: JSON.stringify({ packingProofUrl: cleanUrl, packingProofAt: packedAt, packedBy }),
-        });
-        const data = (await resp.json().catch(() => ({}))) as { order?: Order; error?: string };
-        if (!resp.ok || !data.order) {
-          throw new Error(data.error || 'Không thể lưu ảnh đóng gói đơn vãng lai.');
-        }
-        setGuestOrders((prev) => prev.map((o) => (o.id === orderId ? data.order! : o)));
-        await writeAuditLog('order.packing_proof', 'order', orderId, `Đính kèm ảnh đóng gói đơn ${targetOrder?.orderCode || orderId}`);
-        notify('Đã lưu ảnh đóng gói và gắn vào tra cứu đơn.', 'success');
-        return;
-      }
-
-      try {
-        await updateDoc(doc(db, 'orders', orderId), {
+      const headers = { 'Content-Type': 'application/json', ...(await getAdminAuthHeaders()) };
+      const resp = await fetch(`/api/orders/${encodeURIComponent(orderId)}/status`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
           packingProofUrl: cleanUrl,
           packingProofAt: packedAt,
           packedBy,
-          updatedAt: serverTimestamp(),
-        });
-        if (targetOrder) {
-          const phoneHash = await computePhoneLookupHash(targetOrder.customerPhone);
-          updateDoc(doc(db, 'orderCodeIndex', targetOrder.orderCode), {
-            packingProofUrl: cleanUrl,
-            packingProofAt: packedAt,
-            packedBy,
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-          if (phoneHash) {
-            updateDoc(doc(db, 'phoneOrderIndex', phoneHash, 'entries', orderId), {
-              packingProofUrl: cleanUrl,
-              packingProofAt: packedAt,
-              packedBy,
-              updatedAt: serverTimestamp(),
-            }).catch(() => {});
-          }
-        }
-        emitWs('order:status_changed', { orderCode: targetOrder?.orderCode || orderId, status: targetOrder?.status || 'confirmed' });
-        await writeAuditLog('order.packing_proof', 'order', orderId, `Đính kèm ảnh đóng gói đơn ${targetOrder?.orderCode || orderId}`);
-        notify('Đã lưu ảnh đóng gói và đồng bộ lên trang tra cứu.', 'success');
-      } catch (err) {
-        logFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
-        throw new Error(formatFirestoreUserError(err, 'Không thể lưu ảnh đóng gói.'));
+          channel: isStaffChannel ? 'staff_web' : 'admin_web',
+          orderSnapshot: targetOrder,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { order?: Order; error?: string };
+      if (!resp.ok || !data.order) {
+        throw new Error(data.error || 'Không thể lưu ảnh đóng gói.');
       }
+      if (data.order.isGuest || orderId.startsWith('guest-')) {
+        setGuestOrders((prev) => prev.map((o) => (o.id === orderId ? data.order! : o)));
+      } else {
+        setAdminOrders((prev) => prev.map((o) => (o.id === orderId ? data.order! : o)));
+      }
+      emitWs('order:status_changed', { orderCode: data.order.orderCode, status: data.order.status });
+      await writeAuditLog('order.packing_proof', 'order', orderId, `Đính kèm ảnh đóng gói đơn ${data.order.orderCode}`);
+      notify('Đã lưu ảnh đóng gói và đồng bộ lên trang tra cứu.', 'success');
     },
-    [isAdmin, adminOrders, guestOrders, profile, user, getAdminAuthHeaders, writeAuditLog, emitWs, notify],
+    [isAdmin, adminRoleTitle, adminOrders, guestOrders, profile, user, getAdminAuthHeaders, writeAuditLog, emitWs, notify],
   );
 
   const deleteOrder = useCallback(
@@ -4443,12 +4418,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         await writeAuditLog('return.update', 'returnRequest', requestId, `Yêu cầu đổi/trả ${requestId} → ${status}`);
         notify('Đã cập nhật trạng thái yêu cầu đổi/trả.', 'success');
+        if (status === 'approved' && targetRma) {
+          const linkedOrder = adminOrders.find(
+            (o) => o.id === targetRma.orderId || o.orderCode === targetRma.orderCode,
+          );
+          if (linkedOrder?.customerEmail) {
+            getAdminAuthHeaders()
+              .then((headers) =>
+                sendOrderLifecycleEmailApi(headers, {
+                  orderId: linkedOrder.id,
+                  type: 'return_approved',
+                  force: false,
+                  adminNote: adminNote.trim().slice(0, 300),
+                  requestedSize: targetRma.requestedSize,
+                  returnType: targetRma.type,
+                  order: linkedOrder,
+                }),
+              )
+              .then((res) => {
+                if (res.emailLogs && res.emailLogs.length > 0 && !linkedOrder.id.startsWith('guest-')) {
+                  updateDoc(doc(db, 'orders', linkedOrder.id), {
+                    emailLogs: res.emailLogs.slice(0, 30),
+                    updatedAt: serverTimestamp(),
+                  }).catch(() => {});
+                }
+              })
+              .catch(() => {});
+          }
+        }
       } catch (err) {
         logFirestoreError(err, OperationType.UPDATE, `returnRequests/${requestId}`);
         notify(formatFirestoreUserError(err, 'Không thể cập nhật yêu cầu đổi/trả.'), 'error');
       }
     },
-    [isAdmin, combinedReturnRequests, getAdminAuthHeaders, writeAuditLog, notify],
+    [isAdmin, combinedReturnRequests, adminOrders, getAdminAuthHeaders, writeAuditLog, notify],
   );
 
   const updateUniformRequestStatus = useCallback(
@@ -4476,10 +4479,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (filter: { alertId?: string; productId?: string; color?: string; size?: SizeOption; force?: boolean }): Promise<number> => {
       if (!isAdmin) return 0;
       const headers = { 'Content-Type': 'application/json', ...(await getAdminAuthHeaders()) };
+      const productMap: Record<string, { imageUrl?: string; price?: number }> = {};
+      for (const p of adminProducts) {
+        productMap[p.id] = { imageUrl: p.imageUrl, price: p.price };
+      }
       const resp = await fetch('/api/restock-alerts/notify', {
         method: 'POST',
         headers,
-        body: JSON.stringify(filter),
+        body: JSON.stringify({
+          ...filter,
+          allWaiting: !filter.alertId && !filter.productId,
+          productMap,
+        }),
       });
       const data = (await resp.json().catch(() => ({}))) as {
         notifiedCount?: number;
@@ -4506,7 +4517,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return count;
     },
-    [isAdmin, getAdminAuthHeaders, refreshAdminOpsData, notify],
+    [isAdmin, adminProducts, getAdminAuthHeaders, refreshAdminOpsData, notify],
   );
 
   const deleteRestockAlert = useCallback(
@@ -4672,15 +4683,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         await updateDoc(doc(db, 'reviews', reviewId), {
           visible,
+          status: visible ? 'approved' : 'hidden',
+          moderatedBy: user?.email || 'Quản lý',
+          moderatedAt: new Date().toISOString(),
           updatedAt: serverTimestamp(),
         });
-        notify(visible ? 'Đã hiển thị đánh giá.' : 'Đã ẩn đánh giá.', 'info');
+        notify(visible ? 'Đã duyệt hiện đánh giá lên web.' : 'Đã ẩn đánh giá.', 'info');
       } catch (err) {
         logFirestoreError(err, OperationType.UPDATE, `reviews/${reviewId}`);
         notify(formatFirestoreUserError(err, 'Không thể cập nhật đánh giá.'), 'error');
       }
     },
-    [isAdmin, adminRoleTitle, isBootstrapAdmin, adminAllowedSections, notify],
+    [isAdmin, adminRoleTitle, isBootstrapAdmin, adminAllowedSections, user, notify],
   );
 
   const deleteReview = useCallback(
@@ -5020,6 +5034,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     uniformRequests,
     restockAlerts,
     customerNotifications,
+    inAppNotifications,
+    unreadInAppCount: inAppNotifications.filter((n) => !n.read).length,
+    markInAppNotificationsRead,
     notifyServiceConfig,
     refreshAdminOpsData,
     cart,

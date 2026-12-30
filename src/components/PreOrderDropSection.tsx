@@ -3,6 +3,7 @@ import { Calendar, Check, Clock, Flame, Loader2, PackageCheck, ShieldCheck, Spar
 import teeObsidianImg from '../assets/images/tee_heavy_obsidian_1797908459396.jpg';
 import { useApp } from '../contexts/AppContext';
 import type { SizeOption } from '../types';
+import { BodyPortal } from './BodyPortal';
 import { formatVND, isSafeImageUrl } from '../utils/commerce';
 import {
   computeDropCountdown,
@@ -17,11 +18,12 @@ interface PreOrderDropSectionProps {
   drops: PreOrderDrop[];
   onReserved?: () => Promise<void> | void;
   onOpenLookup?: () => void;
+  embedded?: boolean;
 }
 
 const ALL_SIZES: SizeOption[] = ['S', 'M', 'L', 'XL', 'XXL'];
 
-export function PreOrderDropSection({ drops, onReserved, onOpenLookup }: PreOrderDropSectionProps) {
+export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded = false }: PreOrderDropSectionProps) {
   const { user, profile, shopInfo, notify } = useApp();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [selectedSizeByDrop, setSelectedSizeByDrop] = useState<Record<string, SizeOption>>({});
@@ -108,10 +110,15 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup }: PreOrde
     }
   };
 
+  const Wrapper = embedded ? 'div' : 'section';
   return (
-    <section
+    <Wrapper
       aria-label="Pre-Order Drop Hàng Sắp Về"
-      className="mx-auto max-w-[1680px] border-t border-[#E4E4E0] px-4 py-8 sm:px-6 md:py-14 lg:px-10 xl:px-12 2xl:px-16"
+      className={
+        embedded
+          ? ''
+          : 'mx-auto max-w-[1680px] border-t border-[#E4E4E0] px-4 py-6 sm:px-6 sm:py-8 lg:px-10 xl:px-12 2xl:px-16'
+      }
     >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -320,8 +327,9 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup }: PreOrde
 
       {/* Reservation Modal */}
       {modalDrop && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+        <BodyPortal>
+          <div
+            className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={`Đặt trước ${modalDrop.title}`}
@@ -542,7 +550,8 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup }: PreOrde
             )}
           </div>
         </div>
+        </BodyPortal>
       )}
-    </section>
+    </Wrapper>
   );
 }

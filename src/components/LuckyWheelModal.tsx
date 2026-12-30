@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Gift, Sparkles, X } from 'lucide-react';
+import { BodyPortal } from './BodyPortal';
 
 interface LuckyWheelModalProps {
   open: boolean;
@@ -52,8 +53,9 @@ export function LuckyWheelModal({ open, onClose, onClaimCode }: LuckyWheelModalP
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="Hộp quà chào khách mới"
@@ -127,5 +129,6 @@ export function LuckyWheelModal({ open, onClose, onClaimCode }: LuckyWheelModalP
         )}
       </div>
     </div>
+    </BodyPortal>
   );
 }

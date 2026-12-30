@@ -84,7 +84,7 @@ export function TopBestSellersSection({
   if (topProducts.length < 3) return null;
 
   return (
-    <section className="mx-auto max-w-[1680px] border-t border-[var(--color-hairline)] px-4 py-10 sm:px-6 md:py-14 lg:px-10 xl:px-12 2xl:px-16">
+    <section className="mx-auto max-w-[1680px] border-t border-[var(--color-hairline)] px-4 py-6 sm:px-6 sm:py-8 lg:px-10 xl:px-12 2xl:px-16">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs font-semibold text-[var(--color-accent)]">
@@ -182,17 +182,25 @@ export function TopBestSellersSection({
 interface CommunityOotdSectionProps {
   products: Product[];
   onOpenProduct: (id: string) => void;
+  embedded?: boolean;
 }
 
-export function CommunityOotdSection({ products, onOpenProduct }: CommunityOotdSectionProps) {
+export function CommunityOotdSection({ products, onOpenProduct, embedded = false }: CommunityOotdSectionProps) {
   const gallery = useMemo(
     () => products.filter((p) => p.active !== false && Boolean(p.imageUrl)).slice(0, 4),
     [products],
   );
   if (gallery.length < 2) return null;
 
+  const Wrapper = embedded ? 'div' : 'section';
   return (
-    <section className="mx-auto max-w-[1680px] border-t border-[var(--color-hairline)] px-4 py-10 sm:px-6 md:py-14 lg:px-10 xl:px-12 2xl:px-16">
+    <Wrapper
+      className={
+        embedded
+          ? ''
+          : 'mx-auto max-w-[1680px] border-t border-[var(--color-hairline)] px-4 py-6 sm:px-6 sm:py-8 lg:px-10 xl:px-12 2xl:px-16'
+      }
+    >
       <div className="max-w-2xl">
         <p className="text-xs font-semibold text-[var(--color-muted)]">
           Phối đồ thực tế · Rê chuột để xem góc áo khác
@@ -248,7 +256,7 @@ export function CommunityOotdSection({ products, onOpenProduct }: CommunityOotdS
           </button>
         ))}
       </div>
-    </section>
+    </Wrapper>
   );
 }
 
@@ -257,6 +265,7 @@ interface FitAndGroupOrderSectionProps {
   onFilterBySize: (size: string) => void;
   onFilterByFit: (fit: string) => void;
   onOpenUniformOrder: () => void;
+  embedded?: boolean;
 }
 
 export function FitAndGroupOrderSection({
@@ -264,6 +273,7 @@ export function FitAndGroupOrderSection({
   onFilterBySize,
   onFilterByFit,
   onOpenUniformOrder,
+  embedded = false,
 }: FitAndGroupOrderSectionProps) {
   const [heightCm, setHeightCm] = useState(168);
   const [weightKg, setWeightKg] = useState(60);
@@ -274,8 +284,15 @@ export function FitAndGroupOrderSection({
     [heightCm, weightKg, preferredFit],
   );
 
+  const Wrapper = embedded ? 'div' : 'section';
   return (
-    <section className="mx-auto max-w-[1680px] border-t border-[var(--color-hairline)] px-4 py-10 sm:px-6 md:py-14 lg:px-10 xl:px-12 2xl:px-16">
+    <Wrapper
+      className={
+        embedded
+          ? ''
+          : 'mx-auto max-w-[1680px] border-t border-[var(--color-hairline)] px-4 py-6 sm:px-6 sm:py-8 lg:px-10 xl:px-12 2xl:px-16'
+      }
+    >
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Interactive Fit Finder (Vintage Café / Everyday utility) */}
         <div className="soi-bento-card flex flex-col justify-between rounded-2xl bg-[var(--color-surface)] p-5 sm:p-7 lg:col-span-5">
@@ -447,6 +464,6 @@ export function FitAndGroupOrderSection({
           </div>
         </div>
       </div>
-    </section>
+    </Wrapper>
   );
 }

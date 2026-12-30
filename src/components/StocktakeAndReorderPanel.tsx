@@ -214,13 +214,13 @@ export function StocktakeAndReorderPanel({
     <div className="space-y-4">
       {/* 1. Barcode / QR Stocktake Scanner */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-              <QrCode className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-              Kiểm kê kho bằng mã SKU / QR &amp; Camera
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="w-full min-w-0 flex-1">
+            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
+              <QrCode className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+              <span className="min-w-0 flex-1">Kiểm kê kho bằng mã SKU / QR &amp; Camera</span>
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-500 break-words">
               Quét liên tiếp mã SKU trên kệ để đếm thực tế, tự tính chênh lệch và cập nhật tồn kho chỉ với 1 chạm.
             </p>
           </div>
@@ -399,13 +399,13 @@ export function StocktakeAndReorderPanel({
 
       {/* 2. Smart Reorder Suggestions based on 30-day velocity */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-              <TrendingUp className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-              Gợi ý nhập hàng thông minh (theo tốc độ bán 30 ngày)
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div className="w-full min-w-0 flex-1">
+            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
+              <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+              <span className="min-w-0 flex-1">Gợi ý nhập hàng thông minh (theo tốc độ bán 30 ngày)</span>
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 break-words">
               Tự động ước tính số ngày tồn kho còn lại và đề xuất số áo cần đặt xưởng để phủ đủ 30 ngày bán.
             </p>
           </div>

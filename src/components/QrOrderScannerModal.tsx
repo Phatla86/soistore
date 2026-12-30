@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { Camera, Check, Phone, Printer, Search, X } from 'lucide-react';
+import { BodyPortal } from './BodyPortal';
 import type { Order, OrderStatus, PaymentStatus } from '../types';
 import { findOrderByScan, getNextOrderStatus } from '../utils/adminOps';
 import { getOrderStatusBadgeClass, ORDER_STATUS_SHORT_LABELS } from '../utils/adminMobile';
@@ -162,8 +163,9 @@ export function QrOrderScannerModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/55 backdrop-blur-[2px] sm:items-center sm:p-4"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 pt-[calc(1rem+env(safe-area-inset-top,0px))] backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Quét QR vận đơn"
@@ -172,7 +174,7 @@ export function QrOrderScannerModal({
       }}
     >
       <div
-        className="soi-sheet-in flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:max-w-lg sm:rounded-2xl"
+        className="soi-sheet-in flex max-h-[calc(100dvh-env(safe-area-inset-top,0px)-1rem)] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)] shadow-2xl sm:max-h-[90dvh] sm:max-w-lg sm:rounded-2xl sm:pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
@@ -388,5 +390,6 @@ export function QrOrderScannerModal({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

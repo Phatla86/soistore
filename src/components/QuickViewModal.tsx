@@ -3,6 +3,7 @@ import { ArrowUpRight, ShieldCheck, ShoppingBag, Star, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { CATEGORY_LABELS, formatVND, getVariantStock } from '../utils/commerce';
 import type { Product, SizeOption } from '../types';
+import { BodyPortal } from './BodyPortal';
 import { ProductImage } from './ProductImage';
 
 interface QuickViewModalProps {
@@ -38,8 +39,9 @@ export function QuickViewModal({ product, onClose, onOpenDetail }: QuickViewModa
   const stock = getVariantStock(product, selectedColor, selectedSize);
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-view-title"
@@ -185,6 +187,7 @@ export function QuickViewModal({ product, onClose, onOpenDetail }: QuickViewModa
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </BodyPortal>
   );
 }

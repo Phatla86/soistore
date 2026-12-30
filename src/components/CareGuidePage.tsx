@@ -113,8 +113,8 @@ export function CareGuidePage({ sku, onBackToStore }: CareGuidePageProps) {
   return (
     <div className="min-h-screen bg-[#FAF8F4] text-[#141413]">
       <ToastStack />
-      <header className="sticky top-0 z-30 border-b border-[#E3DDD2] bg-[#FAF8F4]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-[#E3DDD2] bg-[#FAF8F4]/95 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md">
+        <div className="mx-auto flex min-h-[56px] max-w-4xl items-center justify-between gap-4 pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:min-h-[64px] sm:px-6">
           <button
             type="button"
             onClick={onBackToStore}

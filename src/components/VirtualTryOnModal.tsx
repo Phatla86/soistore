@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Camera, Check, Move, Ruler, Sparkles, Upload, X } from 'lucide-react';
 import { prepareImageDataUrlForUpload } from '../utils/mediaUpload';
 import type { Product, SizeOption } from '../types';
+import { BodyPortal } from './BodyPortal';
 
 interface VirtualTryOnModalProps {
   open: boolean;
@@ -126,8 +127,9 @@ export function VirtualTryOnModal({
   ) || tryingSize;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="tryon-modal-title"
@@ -462,5 +464,6 @@ export function VirtualTryOnModal({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

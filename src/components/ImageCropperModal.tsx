@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Cloud, Crop, X } from 'lucide-react';
+import { preloadGoogleDriveGis } from '../lib/googleDrive';
+import { BodyPortal } from './BodyPortal';
 
 interface ImageCropperModalProps {
   open: boolean;
@@ -59,6 +61,7 @@ export function ImageCropperModal({
       setZoom(1);
       setOffsetX(0);
       setOffsetY(0);
+      preloadGoogleDriveGis();
     }
   }, [open, dataUrl]);
 
@@ -99,7 +102,7 @@ export function ImageCropperModal({
 
   const handleConnectDriveAndApply = () => {
     if (!onConnectDriveAndConfirm) return;
-    // Synchronous crop ensures signInWithPopup executes inside the user click gesture (iOS Safari safe).
+    // Synchronous crop ensures GIS OAuth2 initTokenClient popup runs inside the user click gesture (iOS Safari safe).
     const cropped = cropSyncFromPreview() || dataUrl;
     onConnectDriveAndConfirm(cropped);
   };
@@ -107,8 +110,9 @@ export function ImageCropperModal({
   const showConnectCta = Boolean(!driveConnected && driveAutoUpload && onConnectDriveAndConfirm);
 
   return (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-[calc(1rem+env(safe-area-inset-top,0px))] backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="Cắt ảnh tỉ lệ 4:3"
@@ -237,5 +241,6 @@ export function ImageCropperModal({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

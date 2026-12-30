@@ -4,6 +4,7 @@ import { useApp } from '../contexts/AppContext';
 import type { Product } from '../types';
 import { formatVND } from '../utils/commerce';
 import { smartMatchProduct } from '../utils/features';
+import { BodyPortal } from './BodyPortal';
 import { ProductImage } from './ProductImage';
 
 interface QuickSearchModalProps {
@@ -57,8 +58,9 @@ export function QuickSearchModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[#141413]/45 p-3 pt-16 backdrop-blur-xs sm:p-6 sm:pt-20"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-start justify-center bg-[#141413]/45 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-[calc(3.5rem+env(safe-area-inset-top,0px))] backdrop-blur-xs sm:p-6 sm:pt-20"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -174,6 +176,7 @@ export function QuickSearchModal({
           ) : null}
         </div>
       </div>
-    </div>
+      </div>
+    </BodyPortal>
   );
 }

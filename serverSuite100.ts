@@ -89,11 +89,6 @@ export function registerSuite100(params: {
     cachedState = state;
     if (isFirestoreConnected()) {
       await setServerStateDoc('suite100', state);
-    } else {
-      fs.mkdirSync(dataDir, { recursive: true });
-      const tmp = `${filePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
-      fs.renameSync(tmp, filePath);
     }
     broadcast({
       type: 'product:updated',

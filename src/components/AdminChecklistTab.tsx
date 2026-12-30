@@ -208,14 +208,14 @@ export function AdminChecklistTab() {
     <div className="space-y-6">
       {/* Header & Progress */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex w-full min-w-0 flex-1 items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#1D4ED8]">
               <ListChecks className="h-5 w-5" aria-hidden="true" />
             </div>
-            <div>
-              <h2 className="font-display text-lg font-bold text-slate-900">Checklist vận hành hàng ngày</h2>
-              <p className="mt-0.5 text-xs text-slate-500">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-lg font-bold text-slate-900 break-words">Checklist vận hành hàng ngày</h2>
+              <p className="mt-0.5 text-xs text-slate-500 break-words">
                 Theo dõi đầu việc chốt ca, đối soát đơn giao không thành công, tồn kho và hoa hồng KOL/CTV. Lưu đồng bộ trên máy chủ.
               </p>
             </div>

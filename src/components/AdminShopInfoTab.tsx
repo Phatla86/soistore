@@ -6,6 +6,7 @@ import {
   CreditCard,
   Download,
   Globe,
+  Loader2,
   Mail,
   Megaphone,
   Palette,
@@ -14,9 +15,11 @@ import {
   Send,
   ShieldCheck,
   Store,
+  Trash2,
   Truck,
   Upload,
 } from 'lucide-react';
+import { BodyPortal } from './BodyPortal';
 import { useApp } from '../contexts/AppContext';
 import type { Product, ShippingCarrier, ShopInfo, Voucher } from '../types';
 import {
@@ -29,6 +32,11 @@ import {
 } from '../utils/shopInfo';
 import { SHIPPING_CARRIERS } from '../utils/shipping';
 import { sanitizePixelId } from '../utils/attribution';
+import {
+  DEFAULT_GA4_MEASUREMENT_ID,
+  isValidGaMeasurementId,
+  sanitizeGaMeasurementId,
+} from '../utils/analytics';
 import { formatVND } from '../utils/commerce';
 import { BRAND_ASSETS, GENZ_THEMES, type GenZThemeId } from '../utils/genzThemes';
 import { PaymentQR } from './PaymentQR';
@@ -52,10 +60,23 @@ export function AdminShopInfoTab() {
     saveVoucher,
     quickReplies,
     saveQuickReplies,
+    isBootstrapAdmin,
+    adminRoleTitle,
+    getAdminAuthHeaders,
   } = useApp();
+  const isOwnerOrBootstrap = isBootstrapAdmin || adminRoleTitle === 'owner';
   const [draft, setDraft] = useState<DraftShopInfo>(() => toDraft(shopInfo));
   const [saving, setSaving] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupSummary, setCleanupSummary] = useState<{
+    totalDeleted: number;
+    hrDeleted: number;
+    kolDeleted: number;
+    cskhDeleted: number;
+    ordersDeleted: number;
+  } | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
   const [previewQrFailed, setPreviewQrFailed] = useState(false);
   const [previewQr2Failed, setPreviewQr2Failed] = useState(false);
@@ -82,11 +103,13 @@ export function AdminShopInfoTab() {
   const [copiedKey, setCopiedKey] = useState('');
   const [testingAlert, setTestingAlert] = useState(false);
   const [testEmailTo, setTestEmailTo] = useState(() => shopInfo.email || '');
+  const [testEmailSender, setTestEmailSender] = useState<'donhang@soistore.id.vn' | 'hr@soistore.id.vn' | 'kol@soistore.id.vn'>('donhang@soistore.id.vn');
   const [testingEmail, setTestingEmail] = useState(false);
   const [testEmailResult, setTestEmailResult] = useState<{
     ok: boolean;
     message: string;
     fromEmail?: string;
+    replyTo?: string;
     providerLabel?: string;
   } | null>(null);
 
@@ -213,7 +236,7 @@ export function AdminShopInfoTab() {
       const resp = await fetch('/api/notifications/test-email', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ toEmail: cleanTo }),
+        body: JSON.stringify({ toEmail: cleanTo, senderEmail: testEmailSender }),
       });
       const data = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -221,6 +244,7 @@ export function AdminShopInfoTab() {
         provider?: 'gmail' | 'resend' | 'none';
         providerLabel?: string;
         fromEmail?: string;
+        replyTo?: string;
         toEmail?: string;
         messageId?: string;
         resendId?: string;
@@ -237,6 +261,7 @@ export function AdminShopInfoTab() {
           ok: false,
           message: errMsg,
           fromEmail: data.fromEmail,
+          replyTo: data.replyTo,
           providerLabel: channelLabel,
         });
         notify(errMsg, 'error');
@@ -250,6 +275,7 @@ export function AdminShopInfoTab() {
         ok: true,
         message: okMsg,
         fromEmail: data.fromEmail,
+        replyTo: data.replyTo,
         providerLabel: channelLabel,
       });
       notify(okMsg, 'success');
@@ -347,11 +373,18 @@ export function AdminShopInfoTab() {
       notify('Email liên hệ không đúng định dạng.', 'error');
       return;
     }
+    const cleanGaId = sanitizeGaMeasurementId(draft.gaMeasurementId ?? '');
+    if (cleanGaId && !isValidGaMeasurementId(cleanGaId)) {
+      notify('Mã Google Analytics 4 phải đúng định dạng G-XXXXXXXXXX (6–16 ký tự sau G-).', 'error');
+      return;
+    }
+    const normalizedDraft: DraftShopInfo = { ...draft, gaMeasurementId: cleanGaId };
 
     setSaving(true);
     try {
-      await saveShopInfo(draft);
-      lastSyncedJsonRef.current = JSON.stringify(draft);
+      await saveShopInfo(normalizedDraft);
+      setDraft(normalizedDraft);
+      lastSyncedJsonRef.current = JSON.stringify(normalizedDraft);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không thể lưu thông tin shop.', 'error');
     } finally {
@@ -453,10 +486,10 @@ export function AdminShopInfoTab() {
   const labelClass = 'block text-xs font-semibold text-slate-700';
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 pb-8">
-      {/* Top Save Bar */}
-      <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center">
-        <div>
+    <form onSubmit={handleSubmit} className="min-w-0 max-w-full space-y-6 pb-8">
+      {/* Sticky Top Save Bar: mobile pins 1 opaque flush row with 0px gap above/sides; title & description scroll normally below */}
+      <div className="sticky -top-3 z-20 -mx-3 -mt-3 flex min-w-0 items-center justify-between gap-2 rounded-none border-b border-slate-200 bg-white px-3 py-2.5 shadow-sm sm:-top-6 sm:-mx-6 sm:-mt-6 sm:px-6 sm:py-3 lg:top-[var(--app-header-offset)] lg:mx-0 lg:mt-0 lg:rounded-xl lg:border lg:px-4">
+        <div className="hidden min-w-0 flex-1 pr-3 lg:block">
           <h2 className="font-display text-lg font-bold text-slate-900">
             Thông tin cửa hàng & Thanh toán
           </h2>
@@ -464,13 +497,13 @@ export function AdminShopInfoTab() {
             Mọi thay đổi được lưu trực tiếp lên Firestore và tự động áp dụng cho trang chủ, giỏ hàng, thanh toán VietQR, hóa đơn in và trợ lý CSKH.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex w-full min-w-0 flex-nowrap items-center justify-end gap-1.5 sm:gap-2 lg:w-auto lg:shrink-0">
           <button
             type="button"
             onClick={handleResetToDefault}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap sm:h-10 sm:gap-1.5 sm:px-3 sm:text-xs"
           >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             Mặc định
           </button>
           {isDirty && (
@@ -481,7 +514,7 @@ export function AdminShopInfoTab() {
                 lastSyncedJsonRef.current = JSON.stringify(fresh);
                 setDraft(fresh);
               }}
-              className="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 whitespace-nowrap sm:h-10 sm:px-3 sm:text-xs"
             >
               Hoàn tác
             </button>
@@ -489,27 +522,37 @@ export function AdminShopInfoTab() {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50"
+            className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 text-[11px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50 whitespace-nowrap sm:h-10 sm:flex-none sm:gap-2 sm:px-4 sm:text-xs"
           >
-            <Save className="h-3.5 w-3.5" aria-hidden="true" />
-            {saving ? 'Đang lưu...' : isDirty ? 'Lưu thay đổi *' : 'Lưu thông tin shop'}
+            <Save className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{saving ? 'Đang lưu...' : isDirty ? 'Lưu thay đổi *' : 'Lưu thông tin shop'}</span>
           </button>
         </div>
       </div>
 
+      {/* Mobile/tablet title & description scrolls normally below the sticky button row */}
+      <div className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white p-4 lg:hidden">
+        <h2 className="font-display text-base font-bold text-slate-900 sm:text-lg">
+          Thông tin cửa hàng & Thanh toán
+        </h2>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+          Mọi thay đổi được lưu trực tiếp lên Firestore và tự động áp dụng cho trang chủ, giỏ hàng, thanh toán VietQR, hóa đơn in và trợ lý CSKH.
+        </p>
+      </div>
+
       {/* Section 1: Brand & Contact */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-4">
-          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-[#1D4ED8]">
+      <section className="min-w-0 max-w-full overflow-x-clip rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+        <div className="flex w-full min-w-0 items-start gap-3 border-b border-slate-100 pb-4">
+          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-[#1D4ED8]">
             <Store className="h-4 w-4" aria-hidden="true" />
           </span>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">1. Thương hiệu & Liên hệ</h3>
-            <p className="text-xs text-slate-500">Hiển thị trên header, hero trang chủ, footer và hóa đơn giao hàng.</p>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-bold text-slate-900 break-words">1. Thương hiệu & Liên hệ</h3>
+            <p className="text-xs text-slate-500 break-words">Hiển thị trên header, hero trang chủ, footer và hóa đơn giao hàng.</p>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="mt-5 grid min-w-0 max-w-full grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label htmlFor="shop-brand" className={labelClass}>Tên thương hiệu / Shop *</label>
             <input
@@ -605,31 +648,31 @@ export function AdminShopInfoTab() {
       </section>
 
       {/* Section 1b: Logo & Default Theme */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 text-violet-700">
+      <section className="min-w-0 max-w-full overflow-x-clip rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex w-full min-w-0 flex-1 items-start gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-700">
               <Palette className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Logo &amp; Giao diện mặc định (5 bộ nhận diện)</h3>
-              <p className="text-xs text-slate-500">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 break-words">Logo &amp; Giao diện mặc định (5 bộ nhận diện)</h3>
+              <p className="text-xs text-slate-500 break-words">
                 Chọn giao diện mặc định cho khách truy cập lần đầu. Logo ngang, favicon và bảng màu sẽ tự đồng bộ theo từng phong cách.
               </p>
             </div>
           </div>
-          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800">
+          <label className="flex max-w-full cursor-pointer items-center gap-2 self-start rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 sm:shrink-0">
             <input
               type="checkbox"
               checked={draft.allowCustomerThemeSwitch !== false}
               onChange={(e) => update('allowCustomerThemeSwitch', e.target.checked)}
-              className="h-4 w-4 accent-[#1D4ED8]"
+              className="h-4 w-4 shrink-0 accent-[#1D4ED8]"
             />
-            Cho phép khách tự đổi giao diện
+            <span className="min-w-0 break-words">Cho phép khách tự đổi giao diện</span>
           </label>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-4 grid min-w-0 max-w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {GENZ_THEMES.map((theme) => {
             const assets = BRAND_ASSETS[theme.id];
             const selected = (draft.defaultTheme || 'y2k') === theme.id;
@@ -684,18 +727,18 @@ export function AdminShopInfoTab() {
       </section>
 
       {/* Section 2: Social */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-4">
-          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+      <section className="min-w-0 max-w-full overflow-x-clip rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+        <div className="flex w-full min-w-0 items-start gap-3 border-b border-slate-100 pb-4">
+          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
             <Globe className="h-4 w-4" aria-hidden="true" />
           </span>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">2. Mạng xã hội & Kênh nhắn tin</h3>
-            <p className="text-xs text-slate-500">Để trống những kênh bạn không sử dụng; hệ thống sẽ tự ẩn ở chân trang.</p>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-bold text-slate-900 break-words">2. Mạng xã hội & Kênh nhắn tin</h3>
+            <p className="text-xs text-slate-500 break-words">Để trống những kênh bạn không sử dụng; hệ thống sẽ tự ẩn ở chân trang.</p>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="mt-5 grid min-w-0 max-w-full grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label htmlFor="shop-zalo" className={labelClass}>Số điện thoại Zalo</label>
             <input
@@ -747,44 +790,46 @@ export function AdminShopInfoTab() {
       </section>
 
       {/* Section 3: Payment & Bank / VietQR */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+      <section className="min-w-0 max-w-full overflow-x-clip rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex w-full min-w-0 flex-1 items-start gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
               <CreditCard className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">3. Thanh toán & Tài khoản ngân hàng (VietQR / PayOS)</h3>
-              <p className="text-xs text-slate-500">Áp dụng trực tiếp khi khách thanh toán đơn hàng online và tạo mã QR chuyển khoản.</p>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 break-words">3. Thanh toán & Tài khoản ngân hàng (VietQR / PayOS)</h3>
+              <p className="text-xs text-slate-500 break-words">Áp dụng trực tiếp khi khách thanh toán đơn hàng online và tạo mã QR chuyển khoản.</p>
             </div>
           </div>
           {payosConfig && (
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold ${
+              className={`inline-flex max-w-full items-center gap-1.5 self-start rounded-full px-3 py-1 text-[11px] font-semibold whitespace-normal break-words sm:shrink-0 ${
                 payosConfig.configured
                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                   : 'bg-amber-50 text-amber-800 border border-amber-200'
               }`}
             >
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              {payosConfig.configured
-                ? 'Đã bật PayOS Tự động đối soát'
-                : 'Chưa cấu hình PayOS (Đang dùng VietQR thủ công)'}
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">
+                {payosConfig.configured
+                  ? 'Đã bật PayOS Tự động đối soát'
+                  : 'Chưa cấu hình PayOS (Đang dùng VietQR thủ công)'}
+              </span>
             </span>
           )}
         </div>
 
         {payosConfig && (
-          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="font-bold text-slate-900">
+          <div className="mt-4 min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 sm:p-4">
+            <div className="flex min-w-0 max-w-full flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <p className="font-bold text-slate-900 break-words">
                   Cổng đối soát tự động PayOS (không cần quản lý kiểm tra tay)
                 </p>
-                <p className="mt-1 text-slate-600">
-                  Thêm 3 khóa <code className="font-mono font-semibold">PAYOS_CLIENT_ID</code>,{' '}
-                  <code className="font-mono font-semibold">PAYOS_API_KEY</code>,{' '}
-                  <code className="font-mono font-semibold">PAYOS_CHECKSUM_KEY</code> trong{' '}
+                <p className="mt-1 text-slate-600 whitespace-normal break-words">
+                  Thêm 3 khóa <code className="font-mono font-semibold whitespace-normal break-all [overflow-wrap:anywhere]">PAYOS_CLIENT_ID</code>,{' '}
+                  <code className="font-mono font-semibold whitespace-normal break-all [overflow-wrap:anywhere]">PAYOS_API_KEY</code>,{' '}
+                  <code className="font-mono font-semibold whitespace-normal break-all [overflow-wrap:anywhere]">PAYOS_CHECKSUM_KEY</code> trong{' '}
                   <strong>Settings → Secrets</strong> và dán Webhook URL bên dưới vào{' '}
                   <strong>my.payos.vn</strong>.
                 </p>
@@ -792,20 +837,20 @@ export function AdminShopInfoTab() {
               <button
                 type="button"
                 onClick={() => copyText('payos', payosConfig.webhookUrl, 'Đã sao chép Webhook URL PayOS!')}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100"
               >
-                {copiedKey === 'payos' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedKey === 'payos' ? <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
                 {copiedKey === 'payos' ? 'Đã sao chép' : 'Sao chép Webhook URL'}
               </button>
             </div>
-            <div className="mt-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] text-slate-800 break-all">
+            <div className="mt-2.5 min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] text-slate-800 whitespace-normal break-all [overflow-wrap:anywhere]">
               {payosConfig.webhookUrl}
             </div>
           </div>
         )}
 
-        <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-7">
+        <div className="mt-5 grid min-w-0 max-w-full grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="min-w-0 max-w-full space-y-4 lg:col-span-7">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800">
                 <input
@@ -947,8 +992,8 @@ export function AdminShopInfoTab() {
           </div>
 
           {/* Live Bank Transfer & QR Preview */}
-          <div className="lg:col-span-5">
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
+          <div className="min-w-0 max-w-full lg:col-span-5">
+            <div className="min-w-0 max-w-full rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center sm:p-5">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Xem trước khi khách thanh toán
               </p>
@@ -958,31 +1003,31 @@ export function AdminShopInfoTab() {
                     src={previewVietQrImg}
                     alt="Xem trước mã VietQR"
                     onError={() => setPreviewQrFailed(true)}
-                    className="h-44 w-44 rounded-lg border border-slate-200 bg-white object-contain p-1.5"
+                    className="h-44 w-44 max-w-full rounded-lg border border-slate-200 bg-white object-contain p-1.5"
                   />
                 ) : (
                   <PaymentQR value={previewQrPayload} size={156} />
                 )}
               </div>
               <dl className="mt-4 space-y-1.5 text-left text-xs">
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Ngân hàng</dt>
-                  <dd className="font-semibold text-slate-900">{draft.bankName || '—'}</dd>
+                <div className="flex min-w-0 justify-between gap-2">
+                  <dt className="shrink-0 text-slate-500">Ngân hàng</dt>
+                  <dd className="min-w-0 break-words text-right font-semibold text-slate-900">{draft.bankName || '—'}</dd>
                 </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Số TK</dt>
-                  <dd className="font-mono font-bold text-slate-900">{draft.accountNumber || '—'}</dd>
+                <div className="flex min-w-0 justify-between gap-2">
+                  <dt className="shrink-0 text-slate-500">Số TK</dt>
+                  <dd className="min-w-0 break-all text-right font-mono font-bold text-slate-900">{draft.accountNumber || '—'}</dd>
                 </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Chủ TK</dt>
-                  <dd className="font-semibold text-slate-900 truncate max-w-[65%] text-right">{draft.accountName || '—'}</dd>
+                <div className="flex min-w-0 justify-between gap-2">
+                  <dt className="shrink-0 text-slate-500">Chủ TK</dt>
+                  <dd className="min-w-0 max-w-[65%] truncate text-right font-semibold text-slate-900">{draft.accountName || '—'}</dd>
                 </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500">Nội dung CK</dt>
-                  <dd className="font-mono font-bold text-[#1D4ED8]">{previewTransferContent}</dd>
+                <div className="flex min-w-0 justify-between gap-2">
+                  <dt className="shrink-0 text-slate-500">Nội dung CK</dt>
+                  <dd className="min-w-0 break-all text-right font-mono font-bold text-[#1D4ED8]">{previewTransferContent}</dd>
                 </div>
-                <div className="flex justify-between gap-2 border-t border-slate-200 pt-2">
-                  <dt className="text-slate-500">Số tiền mẫu</dt>
+                <div className="flex min-w-0 justify-between gap-2 border-t border-slate-200 pt-2">
+                  <dt className="shrink-0 text-slate-500">Số tiền mẫu</dt>
                   <dd className="font-mono font-bold text-slate-900 tabular-nums">{formatVND(350000)}</dd>
                 </div>
               </dl>
@@ -991,33 +1036,35 @@ export function AdminShopInfoTab() {
         </div>
 
         {/* Cổng 2: Tài khoản ngân hàng thứ 2 */}
-        <div className="mt-8 border-t border-slate-200 pt-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h4 className="text-sm font-bold text-slate-900">
+        <div className="mt-8 min-w-0 max-w-full border-t border-slate-200 pt-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="w-full min-w-0 flex-1">
+              <h4 className="text-sm font-bold text-slate-900 break-words">
                 Cổng 2: Tài khoản ngân hàng khác (VietQR + Tự động đối soát SePay / Casso)
               </h4>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 break-words">
                 Cho phép khách chuyển khoản vào tài khoản ngân hàng thứ 2 và tự động xác nhận đơn tức thì qua webhook SePay hoặc Casso.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex max-w-full flex-wrap items-center gap-2 self-start sm:shrink-0">
               {payosConfig && (
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold whitespace-normal break-words ${
                     payosConfig.sepayConfigured || payosConfig.cassoConfigured
                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                       : 'bg-amber-50 text-amber-800 border border-amber-200'
                   }`}
                 >
-                  <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                  {payosConfig.sepayConfigured || payosConfig.cassoConfigured
-                    ? `Auto-check: ${[payosConfig.sepayConfigured ? 'SePay' : '', payosConfig.cassoConfigured ? 'Casso' : ''].filter(Boolean).join(' + ')}`
-                    : 'Chưa gắn Webhook SePay/Casso'}
+                  <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 break-words">
+                    {payosConfig.sepayConfigured || payosConfig.cassoConfigured
+                      ? `Auto-check: ${[payosConfig.sepayConfigured ? 'SePay' : '', payosConfig.cassoConfigured ? 'Casso' : ''].filter(Boolean).join(' + ')}`
+                      : 'Chưa gắn Webhook SePay/Casso'}
+                  </span>
                 </span>
               )}
               <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                className={`max-w-full rounded-full px-2.5 py-0.5 text-[11px] font-semibold whitespace-normal break-words ${
                   draft.enableSecondaryBank
                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     : 'bg-slate-100 text-slate-600 border border-slate-200'
@@ -1029,55 +1076,55 @@ export function AdminShopInfoTab() {
           </div>
 
           {payosConfig && (
-            <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs md:grid-cols-2">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-900">
+            <div className="mt-4 grid min-w-0 max-w-full grid-cols-1 gap-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:p-4 md:grid-cols-2">
+              <div className="min-w-0">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                  <span className="min-w-0 flex-1 font-bold text-slate-900 break-words">
                     Webhook SePay {payosConfig.sepayConfigured ? '(Đã cấu hình)' : '(Cần SEPAY_WEBHOOK_TOKEN)'}
                   </span>
                   <button
                     type="button"
                     onClick={() => copyText('sepay', payosConfig.sepayWebhookUrl, 'Đã sao chép SePay Webhook URL!')}
-                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    className="inline-flex shrink-0 self-start items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                   >
-                    {copiedKey === 'sepay' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    {copiedKey === 'sepay' ? <Check className="h-3 w-3 shrink-0 text-emerald-600" /> : <Copy className="h-3 w-3 shrink-0" />}
                     {copiedKey === 'sepay' ? 'Đã chép' : 'Sao chép'}
                   </button>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Dán vào my.sepay.vn với kiểu xác thực <code className="font-mono">Authorization: Apikey &lt;token&gt;</code>.
+                <p className="mt-1 text-[11px] text-slate-500 whitespace-normal break-words">
+                  Dán vào my.sepay.vn với kiểu xác thực <code className="font-mono whitespace-normal break-all [overflow-wrap:anywhere]">Authorization: Apikey &lt;token&gt;</code>.
                 </p>
-                <div className="mt-1.5 rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-800 break-all">
+                <div className="mt-1.5 min-w-0 max-w-full rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-800 whitespace-normal break-all [overflow-wrap:anywhere]">
                   {payosConfig.sepayWebhookUrl}
                 </div>
               </div>
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-900">
+              <div className="min-w-0">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                  <span className="min-w-0 flex-1 font-bold text-slate-900 break-words">
                     Webhook Casso {payosConfig.cassoConfigured ? '(Đã cấu hình)' : '(Cần CASSO_WEBHOOK_TOKEN)'}
                   </span>
                   <button
                     type="button"
                     onClick={() => copyText('casso', payosConfig.cassoWebhookUrl, 'Đã sao chép Casso Webhook URL!')}
-                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    className="inline-flex shrink-0 self-start items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                   >
-                    {copiedKey === 'casso' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    {copiedKey === 'casso' ? <Check className="h-3 w-3 shrink-0 text-emerald-600" /> : <Copy className="h-3 w-3 shrink-0" />}
                     {copiedKey === 'casso' ? 'Đã chép' : 'Sao chép'}
                   </button>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Dán vào my.casso.vn kèm header <code className="font-mono">secure-token</code>.
+                <p className="mt-1 text-[11px] text-slate-500 whitespace-normal break-words">
+                  Dán vào my.casso.vn kèm header <code className="font-mono whitespace-normal break-all [overflow-wrap:anywhere]">secure-token</code>.
                 </p>
-                <div className="mt-1.5 rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-800 break-all">
+                <div className="mt-1.5 min-w-0 max-w-full rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-800 whitespace-normal break-all [overflow-wrap:anywhere]">
                   {payosConfig.cassoWebhookUrl}
                 </div>
               </div>
             </div>
           )}
 
-          <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="space-y-4 lg:col-span-7">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="mt-5 grid min-w-0 max-w-full grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="min-w-0 max-w-full space-y-4 lg:col-span-7">
+              <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <label htmlFor="bank2-label" className={labelClass}>
                     Tên hiển thị ở trang thanh toán
@@ -1193,8 +1240,8 @@ export function AdminShopInfoTab() {
               </div>
             </div>
 
-            <div className="lg:col-span-5">
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
+            <div className="min-w-0 max-w-full lg:col-span-5">
+              <div className="min-w-0 max-w-full rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center sm:p-5">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   Xem trước Cổng Ngân hàng 2
                 </p>
@@ -1204,33 +1251,33 @@ export function AdminShopInfoTab() {
                       src={preview2VietQrImg}
                       alt="Xem trước mã VietQR Ngân hàng 2"
                       onError={() => setPreviewQr2Failed(true)}
-                      className="h-44 w-44 rounded-lg border border-slate-200 bg-white object-contain p-1.5"
+                      className="h-44 w-44 max-w-full rounded-lg border border-slate-200 bg-white object-contain p-1.5"
                     />
                   ) : (
                     <PaymentQR value={preview2QrPayload} size={156} />
                   )}
                 </div>
                 <dl className="mt-4 space-y-1.5 text-left text-xs">
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Ngân hàng 2</dt>
-                    <dd className="font-semibold text-slate-900">{draft.secondaryBankName || '—'}</dd>
+                  <div className="flex min-w-0 justify-between gap-2">
+                    <dt className="shrink-0 text-slate-500">Ngân hàng 2</dt>
+                    <dd className="min-w-0 break-words text-right font-semibold text-slate-900">{draft.secondaryBankName || '—'}</dd>
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Số TK</dt>
-                    <dd className="font-mono font-bold text-slate-900">{draft.secondaryAccountNumber || '—'}</dd>
+                  <div className="flex min-w-0 justify-between gap-2">
+                    <dt className="shrink-0 text-slate-500">Số TK</dt>
+                    <dd className="min-w-0 break-all text-right font-mono font-bold text-slate-900">{draft.secondaryAccountNumber || '—'}</dd>
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Chủ TK</dt>
-                    <dd className="font-semibold text-slate-900 truncate max-w-[65%] text-right">
+                  <div className="flex min-w-0 justify-between gap-2">
+                    <dt className="shrink-0 text-slate-500">Chủ TK</dt>
+                    <dd className="min-w-0 max-w-[65%] truncate text-right font-semibold text-slate-900">
                       {draft.secondaryAccountName || '—'}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Nội dung CK</dt>
-                    <dd className="font-mono font-bold text-[#1D4ED8]">{preview2TransferContent}</dd>
+                  <div className="flex min-w-0 justify-between gap-2">
+                    <dt className="shrink-0 text-slate-500">Nội dung CK</dt>
+                    <dd className="min-w-0 break-all text-right font-mono font-bold text-[#1D4ED8]">{preview2TransferContent}</dd>
                   </div>
-                  <div className="flex justify-between gap-2 border-t border-slate-200 pt-2">
-                    <dt className="text-slate-500">Số tiền mẫu</dt>
+                  <div className="flex min-w-0 justify-between gap-2 border-t border-slate-200 pt-2">
+                    <dt className="shrink-0 text-slate-500">Số tiền mẫu</dt>
                     <dd className="font-mono font-bold text-slate-900 tabular-nums">{formatVND(350000)}</dd>
                   </div>
                 </dl>
@@ -1241,19 +1288,19 @@ export function AdminShopInfoTab() {
       </section>
 
       {/* Section 4: Shipping, Combo & Policies */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+      <section className="min-w-0 max-w-full overflow-x-clip rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex w-full min-w-0 flex-1 items-start gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
               <Truck className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">4. Vận chuyển, Hãng giao hàng & Chính sách</h3>
-              <p className="text-xs text-slate-500">Tự động áp dụng biểu phí vùng miền GHN / GHTK / Viettel Post và công thức tính tiền.</p>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 break-words">4. Vận chuyển, Hãng giao hàng & Chính sách</h3>
+              <p className="text-xs text-slate-500 break-words">Tự động áp dụng biểu phí vùng miền GHN / GHTK / Viettel Post và công thức tính tiền.</p>
             </div>
           </div>
           {payosConfig && (
-            <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-700">
+            <span className="max-w-full self-start rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-700 whitespace-normal break-words sm:shrink-0">
               {payosConfig.ghnConfigured || payosConfig.ghtkConfigured
                 ? `API đối tác: ${[payosConfig.ghnConfigured ? 'GHN' : '', payosConfig.ghtkConfigured ? 'GHTK' : ''].filter(Boolean).join(', ')}`
                 : 'Đang dùng bảng cước nội địa chuẩn (hỗ trợ GHN/GHTK API)'}
@@ -1261,16 +1308,16 @@ export function AdminShopInfoTab() {
           )}
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div className="md:col-span-2">
-            <label className="flex h-full cursor-pointer items-center gap-2.5 rounded-lg border border-amber-200 bg-amber-50/50 px-3.5 py-2.5 text-xs text-slate-800">
+        <div className="mt-5 grid min-w-0 max-w-full grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="min-w-0 md:col-span-2">
+            <label className="flex h-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border border-amber-200 bg-amber-50/50 px-3.5 py-2.5 text-xs text-slate-800">
               <input
                 type="checkbox"
                 checked={draft.enableCarrierShipping}
                 onChange={(e) => update('enableCarrierShipping', e.target.checked)}
-                className="h-4 w-4 accent-[#1D4ED8]"
+                className="h-4 w-4 shrink-0 accent-[#1D4ED8]"
               />
-              <span>
+              <span className="min-w-0 break-words">
                 <strong className="block text-slate-900">Bật chọn hãng vận chuyển & tính phí theo Tỉnh/Thành phố (GHN / GHTK / Viettel Post)</strong>
                 Khi bật, trang thanh toán tự tính cước giao hàng theo khu vực nhận hàng và hãng vận chuyển khách chọn.
               </span>
@@ -1451,20 +1498,20 @@ export function AdminShopInfoTab() {
       </section>
 
       {/* Section 5: Instant Order Alerts (Telegram / Webhook) */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
+      <section className="min-w-0 max-w-full overflow-x-clip rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex w-full min-w-0 flex-1 items-start gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
               <Bell className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">5. Thông báo đơn hàng tức thì (Telegram / Webhook)</h3>
-              <p className="text-xs text-slate-500">Báo ngay về nhóm Telegram hoặc Webhook nội bộ khi có đơn mới, tiền vào hoặc yêu cầu đổi trả.</p>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 break-words">5. Thông báo đơn hàng tức thì (Telegram / Webhook)</h3>
+              <p className="text-xs text-slate-500 break-words">Báo ngay về nhóm Telegram hoặc Webhook nội bộ khi có đơn mới, tiền vào hoặc yêu cầu đổi trả.</p>
             </div>
           </div>
           {payosConfig && (
             <span
-              className={`rounded-full border px-3 py-1 text-[11px] font-semibold ${
+              className={`max-w-full self-start rounded-full border px-3 py-1 text-[11px] font-semibold whitespace-normal break-words sm:shrink-0 ${
                 payosConfig.telegramConfigured || payosConfig.customWebhookConfigured
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                   : 'border-amber-200 bg-amber-50 text-amber-800'
@@ -1477,8 +1524,8 @@ export function AdminShopInfoTab() {
           )}
         </div>
 
-        <div className="mt-5 space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-5 min-w-0 max-w-full space-y-4">
+          <div className="grid min-w-0 max-w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800">
               <input
                 type="checkbox"
@@ -1516,11 +1563,27 @@ export function AdminShopInfoTab() {
               Báo yêu cầu đổi / trả
             </label>
           </div>
+          <label className="flex min-w-0 max-w-full cursor-pointer flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2.5 text-xs font-semibold text-slate-800 sm:flex-row sm:items-start sm:justify-between">
+            <span className="flex w-full min-w-0 flex-1 items-start gap-2.5">
+              <input
+                type="checkbox"
+                checked={draft.enableAutoDailyReport !== false}
+                onChange={(e) => update('enableAutoDailyReport', e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#1D4ED8]"
+              />
+              <span className="min-w-0 flex-1 break-words">Tự động gửi báo cáo tổng kết cuối ngày lúc 22:00 (giờ VN)</span>
+            </span>
+            {draft.lastDailyReportDate && (
+              <span className="self-start font-mono text-[11px] font-medium text-blue-800 whitespace-normal break-words sm:shrink-0">
+                Gửi gần nhất: {draft.lastDailyReportDate}
+              </span>
+            )}
+          </label>
 
-          <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-12">
-            <div className="md:col-span-8">
-              <label htmlFor="shop-telegram-chat-id" className={labelClass}>
-                Telegram Chat ID / Group ID (ghi đè biến TELEGRAM_CHAT_ID nếu muốn)
+          <div className="grid min-w-0 max-w-full grid-cols-1 items-end gap-3 md:grid-cols-12">
+            <div className="min-w-0 md:col-span-8">
+              <label htmlFor="shop-telegram-chat-id" className={`${labelClass} break-words`}>
+                Telegram Chat ID / Group ID (ghi đè biến <code className="font-mono break-all [overflow-wrap:anywhere]">TELEGRAM_CHAT_ID</code> nếu muốn)
               </label>
               <input
                 id="shop-telegram-chat-id"
@@ -1544,14 +1607,14 @@ export function AdminShopInfoTab() {
             </div>
           </div>
 
-          <div className="border-t border-slate-100 pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-900">
+          <div className="min-w-0 max-w-full border-t border-slate-100 pt-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <span className="min-w-0 flex-1 text-xs font-bold text-slate-900 break-words">
                 Thông báo tự động cho khách hàng (Xác nhận đơn, Mã vận đơn, Báo có hàng lại)
               </span>
               {payosConfig && (
                 <span
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                  className={`max-w-full self-start rounded-full border px-2.5 py-0.5 text-[11px] font-semibold whitespace-normal break-words sm:shrink-0 ${
                     payosConfig.zaloZnsConfigured || payosConfig.emailConfigured || payosConfig.customerWebhookConfigured
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                       : 'border-slate-200 bg-slate-50 text-slate-600'
@@ -1573,47 +1636,47 @@ export function AdminShopInfoTab() {
                 </span>
               )}
             </div>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800">
+            <div className="mt-3 grid min-w-0 max-w-full grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800">
                 <input
                   type="checkbox"
                   checked={draft.enableAutoCustomerNotify}
                   onChange={(e) => update('enableAutoCustomerNotify', e.target.checked)}
-                  className="h-4 w-4 accent-[#1D4ED8]"
+                  className="h-4 w-4 shrink-0 accent-[#1D4ED8]"
                 />
-                Tự động gửi thông báo cho khách
+                <span className="min-w-0 break-words">Tự động gửi thông báo cho khách</span>
               </label>
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800">
+              <label className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800">
                 <input
                   type="checkbox"
                   checked={draft.notifyViaZaloZns}
                   onChange={(e) => update('notifyViaZaloZns', e.target.checked)}
-                  className="h-4 w-4 accent-[#1D4ED8]"
+                  className="h-4 w-4 shrink-0 accent-[#1D4ED8]"
                 />
-                Gửi qua Zalo ZNS (SĐT khách)
+                <span className="min-w-0 break-words">Gửi qua Zalo ZNS (SĐT khách)</span>
               </label>
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800">
+              <label className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800">
                 <input
                   type="checkbox"
                   checked={draft.notifyViaEmail}
                   onChange={(e) => update('notifyViaEmail', e.target.checked)}
-                  className="h-4 w-4 accent-[#1D4ED8]"
+                  className="h-4 w-4 shrink-0 accent-[#1D4ED8]"
                 />
-                Gửi qua Email (Gmail SMTP / Resend)
+                <span className="min-w-0 break-words">Gửi qua Email (Gmail SMTP / Resend)</span>
               </label>
             </div>
 
             {/* Email Live Diagnostic & Test Email Box (Gmail SMTP priority + Resend fallback) */}
-            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/80 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Mail className="h-4 w-4 text-slate-700" aria-hidden="true" />
-                  <span className="text-xs font-bold text-slate-900">
+            <div className="mt-4 min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 sm:p-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex w-full min-w-0 flex-1 flex-wrap items-start gap-2">
+                  <Mail className="mt-0.5 h-4 w-4 shrink-0 text-slate-700" aria-hidden="true" />
+                  <span className="min-w-0 text-xs font-bold text-slate-900 break-words">
                     Kết nối & kiểm tra gửi Email khách hàng
                   </span>
                   {payosConfig && (
                     <span
-                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      className={`max-w-full rounded-full border px-2.5 py-0.5 text-[11px] font-semibold whitespace-normal break-words ${
                         payosConfig.emailProvider === 'gmail'
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                           : payosConfig.emailProvider === 'resend'
@@ -1630,21 +1693,61 @@ export function AdminShopInfoTab() {
                   )}
                 </div>
                 {payosConfig?.resolvedFromEmail && (
-                  <span className="rounded-md border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                  <span className="max-w-full self-start rounded-md border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 whitespace-normal break-all [overflow-wrap:anywhere] sm:shrink-0">
                     {payosConfig.emailProvider === 'gmail' ? 'Gmail gửi: ' : 'From: '}
                     {payosConfig.resolvedFromEmail}
                   </span>
                 )}
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
-                Hệ thống ưu tiên gửi qua <strong className="text-slate-800">Resend</strong> bằng tên miền chính thức{' '}
-                <code className="font-mono font-semibold text-slate-800">donhang@soistore.id.vn</code> (khi có{' '}
-                <code className="font-mono font-semibold text-slate-800">RESEND_API_KEY</code>), và hỗ trợ{' '}
-                <strong className="text-slate-800">Gmail SMTP</strong> (<code className="font-mono">GMAIL_USER</code> &amp;{' '}
-                <code className="font-mono">GMAIL_APP_PASSWORD</code>) làm kênh dự phòng.
-              </p>
-              <div className="mt-3 grid grid-cols-1 items-end gap-2.5 sm:grid-cols-12">
-                <div className="sm:col-span-8">
+              <div className="mt-1.5 min-w-0 max-w-full text-[11px] leading-relaxed text-slate-600">
+                <p className="whitespace-normal break-words">
+                  Hệ thống ưu tiên gửi qua <strong className="text-slate-800">Resend</strong> theo đúng bộ phận:
+                </p>
+                <div className="mt-1 flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+                  <code className="max-w-full rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-800 whitespace-normal break-all [overflow-wrap:anywhere]">
+                    donhang@soistore.id.vn
+                  </code>
+                  <code className="max-w-full rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-800 whitespace-normal break-all [overflow-wrap:anywhere]">
+                    hr@soistore.id.vn
+                  </code>
+                  <code className="max-w-full rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-800 whitespace-normal break-all [overflow-wrap:anywhere]">
+                    kol@soistore.id.vn
+                  </code>
+                </div>
+              </div>
+              <div className="mt-3 min-w-0 max-w-full">
+                <span className="mb-1.5 block text-[11px] font-semibold text-slate-700">
+                  Chọn nhanh địa chỉ gửi thử (From / Reply-To)
+                </span>
+                <div className="grid min-w-0 max-w-full grid-cols-1 gap-1.5 sm:grid-cols-3">
+                  {(
+                    [
+                      { value: 'donhang@soistore.id.vn', label: 'Đơn hàng & CSKH' },
+                      { value: 'hr@soistore.id.vn', label: 'Nhân sự & Lương' },
+                      { value: 'kol@soistore.id.vn', label: 'Đối tác KOL' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = testEmailSender === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setTestEmailSender(opt.value)}
+                        className={`min-w-0 max-w-full rounded-lg border px-2.5 py-2 text-left transition ${
+                          active
+                            ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                        }`}
+                      >
+                        <div className="text-[11px] font-bold break-words">{opt.label}</div>
+                        <div className="font-mono text-[10px] opacity-85 whitespace-normal break-all [overflow-wrap:anywhere]">{opt.value}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="mt-3 grid min-w-0 max-w-full grid-cols-1 items-end gap-2.5 sm:grid-cols-12">
+                <div className="min-w-0 sm:col-span-8">
                   <label htmlFor="shop-test-email-to" className="mb-1 block text-[11px] font-semibold text-slate-700">
                     Email nhận thử
                   </label>
@@ -1657,38 +1760,41 @@ export function AdminShopInfoTab() {
                     className={`${inputClass} bg-white`}
                   />
                 </div>
-                <div className="sm:col-span-4">
+                <div className="min-w-0 sm:col-span-4">
                   <button
                     type="button"
                     onClick={handleSendTestEmail}
                     disabled={testingEmail}
-                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
+                    className="inline-flex min-h-10 w-full max-w-full items-center justify-center gap-2 rounded-lg bg-[#141413] px-3 py-2 text-center text-xs font-semibold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50 whitespace-normal break-words"
                   >
-                    <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                    {testingEmail
-                      ? 'Đang gửi Email...'
-                      : payosConfig?.emailProvider === 'gmail'
-                        ? 'Gửi Email thử (Gmail SMTP)'
-                        : payosConfig?.emailProvider === 'resend'
-                          ? 'Gửi Email thử (Resend)'
-                          : 'Gửi Email thử'}
+                    <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
+                      {testingEmail
+                        ? 'Đang gửi Email...'
+                        : payosConfig?.emailProvider === 'gmail'
+                          ? 'Gửi Email thử (Gmail SMTP)'
+                          : payosConfig?.emailProvider === 'resend'
+                            ? 'Gửi Email thử (Resend)'
+                            : 'Gửi Email thử'}
+                    </span>
                   </button>
                 </div>
               </div>
               {testEmailResult && (
                 <div
-                  className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
+                  className={`mt-3 min-w-0 max-w-full overflow-hidden rounded-lg border px-3 py-2 text-xs ${
                     testEmailResult.ok
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                       : 'border-rose-200 bg-rose-50 text-rose-800'
                   }`}
                 >
-                  <p className="font-semibold">{testEmailResult.message}</p>
-                  {(testEmailResult.providerLabel || testEmailResult.fromEmail) && (
-                    <p className="mt-0.5 font-mono text-[11px] opacity-85">
+                  <p className="font-semibold whitespace-normal break-words">{testEmailResult.message}</p>
+                  {(testEmailResult.providerLabel || testEmailResult.fromEmail || testEmailResult.replyTo) && (
+                    <p className="mt-0.5 font-mono text-[11px] opacity-85 whitespace-normal break-all [overflow-wrap:anywhere]">
                       {[
                         testEmailResult.providerLabel ? `Kênh: ${testEmailResult.providerLabel}` : '',
-                        testEmailResult.fromEmail ? `Địa chỉ gửi: ${testEmailResult.fromEmail}` : '',
+                        testEmailResult.fromEmail ? `From: ${testEmailResult.fromEmail}` : '',
+                        testEmailResult.replyTo ? `Reply-To: ${testEmailResult.replyTo}` : '',
                       ]
                         .filter(Boolean)
                         .join(' • ')}
@@ -1701,19 +1807,69 @@ export function AdminShopInfoTab() {
         </div>
       </section>
 
-      {/* Section 6: Ads Tracking Pixels & UTM Attribution */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-4">
-          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700">
-            <Megaphone className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">6. Đo lường Quảng cáo & Pixel (Facebook / TikTok / UTM)</h3>
-            <p className="text-xs text-slate-500">Tự động gắn nguồn UTM (Facebook, TikTok, Zalo, Google) vào từng đơn hàng và bắn sự kiện mua hàng về Pixel.</p>
+      <section className="min-w-0 max-w-full overflow-x-clip rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex w-full min-w-0 flex-1 items-start gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700">
+              <Megaphone className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 break-words">
+                6. Đo lường &amp; Traffic (Google Analytics 4)
+              </h3>
+              <p className="text-xs text-slate-500 break-words">
+                Chỉ đo cổng bán hàng <span className="font-mono">/</span>, không đếm truy cập nội bộ (<span className="font-mono">/admin</span>, <span className="font-mono">/staff</span>, <span className="font-mono">/kol</span>, <span className="font-mono">/chamcong</span>).
+              </p>
+            </div>
           </div>
+          {(() => {
+            const currentGa = sanitizeGaMeasurementId(draft.gaMeasurementId ?? '');
+            if (!currentGa) {
+              return (
+                <span className="inline-flex max-w-full self-start items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600 whitespace-normal break-words sm:shrink-0">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-slate-400" aria-hidden="true" />
+                  Chưa bật
+                </span>
+              );
+            }
+            if (isValidGaMeasurementId(currentGa)) {
+              return (
+                <span className="inline-flex max-w-full self-start items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-mono text-xs font-semibold text-emerald-800 whitespace-normal break-words sm:shrink-0">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+                  Đang kích hoạt · {currentGa}
+                </span>
+              );
+            }
+            return (
+              <span className="inline-flex max-w-full self-start items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 whitespace-normal break-words sm:shrink-0">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
+                Sai định dạng
+              </span>
+            );
+          })()}
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="mt-5 grid min-w-0 max-w-full grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="min-w-0">
+            <label htmlFor="shop-ga4-id" className={labelClass}>
+              Mã Google Analytics 4 (GA4 Measurement ID)
+            </label>
+            <input
+              id="shop-ga4-id"
+              value={draft.gaMeasurementId ?? DEFAULT_GA4_MEASUREMENT_ID}
+              onChange={(e) => update('gaMeasurementId', sanitizeGaMeasurementId(e.target.value))}
+              maxLength={32}
+              placeholder="G-XXXXXXXXXX"
+              inputMode="text"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+              className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-base uppercase text-slate-900 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-slate-500 whitespace-normal break-words">
+              Để trống để tắt GA4 (tự dự phòng <code className="font-mono break-all [overflow-wrap:anywhere]">VITE_GA_MEASUREMENT_ID</code> nếu có). Mặc định: <code className="font-mono font-semibold text-slate-700 break-all">{DEFAULT_GA4_MEASUREMENT_ID}</code>.
+            </p>
+          </div>
           <div>
             <label htmlFor="shop-fb-pixel" className={labelClass}>Facebook / Meta Pixel ID</label>
             <input
@@ -1722,7 +1878,7 @@ export function AdminShopInfoTab() {
               onChange={(e) => update('facebookPixelId', sanitizePixelId(e.target.value))}
               maxLength={40}
               placeholder="VD: 123456789012345"
-              className={`${inputClass} font-mono`}
+              className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-base text-slate-900 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
             />
           </div>
           <div>
@@ -1733,14 +1889,14 @@ export function AdminShopInfoTab() {
               onChange={(e) => update('tiktokPixelId', sanitizePixelId(e.target.value))}
               maxLength={40}
               placeholder="VD: C8ABC12345XYZ"
-              className={`${inputClass} font-mono uppercase`}
+              className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-base uppercase text-slate-900 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-slate-800">Liên kết mẫu gắn UTM để đo doanh thu chiến dịch:</span>
+        <div className="mt-4 min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:p-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <span className="min-w-0 flex-1 font-semibold text-slate-800 break-words">Liên kết mẫu gắn UTM để đo doanh thu chiến dịch:</span>
             <button
               type="button"
               onClick={() => {
@@ -1751,33 +1907,33 @@ export function AdminShopInfoTab() {
                   'Đã sao chép liên kết UTM mẫu!',
                 );
               }}
-              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              className="inline-flex shrink-0 self-start items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
             >
-              {copiedKey === 'utm' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              {copiedKey === 'utm' ? <Check className="h-3 w-3 shrink-0 text-emerald-600" /> : <Copy className="h-3 w-3 shrink-0" />}
               {copiedKey === 'utm' ? 'Đã chép' : 'Sao chép link mẫu'}
             </button>
           </div>
-          <p className="mt-1.5 break-all rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-700">
+          <p className="mt-1.5 min-w-0 max-w-full whitespace-normal break-all [overflow-wrap:anywhere] rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-700">
             {(typeof window !== 'undefined' ? window.location.origin : 'https://soistore.vn')}/?utm_source=facebook&amp;utm_medium=ads&amp;utm_campaign=summer
           </p>
         </div>
       </section>
 
       {/* Section 7: 1-Click Full Store JSON Backup / Restore */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+      <section className="min-w-0 max-w-full overflow-x-clip rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex w-full min-w-0 flex-1 items-start gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">7. Sao lưu &amp; Khôi phục dữ liệu toàn cửa hàng (JSON 1 chạm)</h3>
-              <p className="text-xs text-slate-500">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 break-words">7. Sao lưu &amp; Khôi phục dữ liệu toàn cửa hàng (JSON 1 chạm)</h3>
+              <p className="text-xs text-slate-500 break-words">
                 Tải về bản sao lưu gồm cài đặt shop, {adminProducts.length} sản phẩm, {adminVouchers.length} voucher và mẫu tin nhắn nhanh để chủ động khôi phục bất cứ lúc nào.
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2 self-start sm:shrink-0">
             <button
               type="button"
               disabled={backupBusy}
@@ -1803,9 +1959,121 @@ export function AdminShopInfoTab() {
               onChange={handleImportFullBackup}
               className="hidden"
             />
+            {isOwnerOrBootstrap && (
+              <button
+                type="button"
+                disabled={cleanupBusy}
+                onClick={() => setCleanupModalOpen(true)}
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              >
+                {cleanupBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Dọn sạch dữ liệu mẫu còn sót
+              </button>
+            )}
           </div>
         </div>
+        {cleanupSummary && (
+          <div className="mt-4 min-w-0 max-w-full rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900 break-words">
+            Đã hoàn tất dọn dữ liệu mẫu: <strong>{cleanupSummary.totalDeleted}</strong> bản ghi đã xóa (HR:{' '}
+            <strong>{cleanupSummary.hrDeleted}</strong> · KOL/CTV: <strong>{cleanupSummary.kolDeleted}</strong> ·
+            CSKH: <strong>{cleanupSummary.cskhDeleted}</strong> · Đơn mẫu:{' '}
+            <strong>{cleanupSummary.ordersDeleted}</strong>). Toàn bộ dữ liệu thật được giữ nguyên.
+          </div>
+        )}
       </section>
+
+      {cleanupModalOpen && (
+        <BodyPortal>
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
+            onClick={() => !cleanupBusy && setCleanupModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h4 className="text-base font-bold text-slate-900">
+                Xác nhận dọn sạch dữ liệu mẫu còn sót
+              </h4>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                Thao tác này chỉ xóa các bản ghi mẫu/mồ côi trên Cloud Firestore:
+              </p>
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-slate-700">
+                <li>Nhân sự ảo (Trần Lan Anh, Nguyễn Minh Khoa...) &amp; chấm công/OT/ca/tạm ứng/phiếu lương mồ côi.</li>
+                <li>Hồ sơ KOL mẫu (KOL-LINHCHI), media kit mẫu &amp; yêu cầu rút tiền KOL mẫu.</li>
+                <li>Đánh giá, hỗ trợ, đổi trả, thẻ quà tặng, đơn hàng có gắn cờ demo/seed.</li>
+              </ul>
+              <p className="mt-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-900">
+                Bảo toàn 100%: sản phẩm thật, đơn hàng thật, nhân viên thật (La Phát, Sợi Store), cài đặt shop, GA4, CMS trang chủ và voucher thật.
+              </p>
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={cleanupBusy}
+                  onClick={() => setCleanupModalOpen(false)}
+                  className="h-9 rounded-lg border border-slate-200 px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={cleanupBusy}
+                  onClick={async () => {
+                    setCleanupBusy(true);
+                    try {
+                      const headers: Record<string, string> = {
+                        'Content-Type': 'application/json',
+                        ...(await getAdminAuthHeaders()),
+                      };
+                      const resp = await fetch('/api/admin/cleanup-demo-data', {
+                        method: 'POST',
+                        headers,
+                      });
+                      const data = (await resp.json().catch(() => ({}))) as {
+                        ok?: boolean;
+                        error?: string;
+                        totalDeleted?: number;
+                        ordersDeleted?: number;
+                        hr?: { totalDeleted?: number };
+                        kol?: { totalDeleted?: number };
+                        cskh?: { totalDeleted?: number };
+                      };
+                      if (!resp.ok || !data.ok) {
+                        throw new Error(data.error || 'Không thể dọn dữ liệu mẫu.');
+                      }
+                      const summary = {
+                        totalDeleted: Number(data.totalDeleted || 0),
+                        hrDeleted: Number(data.hr?.totalDeleted || 0),
+                        kolDeleted: Number(data.kol?.totalDeleted || 0),
+                        cskhDeleted: Number(data.cskh?.totalDeleted || 0),
+                        ordersDeleted: Number(data.ordersDeleted || 0),
+                      };
+                      setCleanupSummary(summary);
+                      setCleanupModalOpen(false);
+                      notify(
+                        `Đã dọn sạch ${summary.totalDeleted} bản ghi mẫu (HR: ${summary.hrDeleted}, KOL: ${summary.kolDeleted}, CSKH: ${summary.cskhDeleted}).`,
+                        'success',
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Lỗi khi dọn dữ liệu mẫu.', 'error');
+                    } finally {
+                      setCleanupBusy(false);
+                    }
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                >
+                  {cleanupBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  {cleanupBusy ? 'Đang dọn sạch...' : 'Xác nhận dọn sạch'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </BodyPortal>
+      )}
     </form>
   );
 }

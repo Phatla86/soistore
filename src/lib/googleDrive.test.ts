@@ -5,21 +5,25 @@ import {
   buildDriveThumbnailFallbackUrl,
   buildPublicDriveImageUrl,
   buildShirtDriveFileName,
+  clearDriveAccessToken,
   DEFAULT_DRIVE_FOLDER_NAME,
   extractGoogleDriveFileId,
   formatDriveAuthError,
+  getDriveAccessToken,
   GOOGLE_DRIVE_SCOPES,
+  hasValidDriveAccessToken,
   isValidDriveFileId,
   normalizeDriveShareImageUrl,
   parseImageDataUrl,
+  setDriveAccessTokenForSession,
   slugifyVietnameseFilename,
 } from './googleDrive';
 import { isSafeImageUrl } from '../utils/commerce';
 import { isPermanentImageUrl } from '../utils/mediaUpload';
 
-test('GOOGLE_DRIVE_SCOPES uses minimal drive.file scope', () => {
+test('GOOGLE_DRIVE_SCOPES uses minimal drive.file scope and default folder "ảnh áo"', () => {
   assert.deepEqual([...GOOGLE_DRIVE_SCOPES], ['https://www.googleapis.com/auth/drive.file']);
-  assert.ok(DEFAULT_DRIVE_FOLDER_NAME.length > 0);
+  assert.equal(DEFAULT_DRIVE_FOLDER_NAME, 'ảnh áo');
 });
 
 test('slugifyVietnameseFilename strips accents and normalizes safely', () => {
@@ -55,14 +59,14 @@ test('buildShirtDriveFileName builds deterministic Vietnamese-safe file name', (
   );
 });
 
-test('Drive image URL helpers extract IDs, normalize share links, and produce Firestore-safe permanent HTTPS URLs', () => {
+test('Drive image URL helpers produce direct stable lh3.googleusercontent.com/d/<ID> URLs', () => {
   const id = '1AbCDefGhIjKlMnOpQrStUvWxYz012345';
   assert.equal(isValidDriveFileId(id), true);
   assert.equal(isValidDriveFileId('short'), false);
   assert.equal(isValidDriveFileId('../etc/passwd'), false);
 
   const publicUrl = buildPublicDriveImageUrl(id);
-  assert.equal(publicUrl, `https://lh3.googleusercontent.com/d/${id}=w1600`);
+  assert.equal(publicUrl, `https://lh3.googleusercontent.com/d/${id}`);
   assert.equal(isPermanentImageUrl(publicUrl), true);
   assert.equal(isSafeImageUrl(publicUrl), true);
   assert.ok(publicUrl.length <= 500);
@@ -87,12 +91,25 @@ test('Drive image URL helpers extract IDs, normalize share links, and produce Fi
   );
 });
 
-test('formatDriveAuthError maps Firebase popup errors to clear Vietnamese messages', () => {
+test('Session token caching reuses valid token and invalidates on expiry or clear', () => {
+  clearDriveAccessToken();
+  assert.equal(getDriveAccessToken(), null);
+  assert.equal(hasValidDriveAccessToken(), false);
+
+  setDriveAccessTokenForSession('ya29.test-token', 3600, 'owner@soistore.id.vn');
+  assert.equal(getDriveAccessToken(), 'ya29.test-token');
+  assert.equal(hasValidDriveAccessToken(), true);
+
+  clearDriveAccessToken();
+  assert.equal(getDriveAccessToken(), null);
+});
+
+test('formatDriveAuthError maps GIS and iOS Safari popup/403 errors to clear Vietnamese messages', () => {
   const mismatch = formatDriveAuthError({ code: 'auth/user-mismatch' }, 'phatla1456@gmail.com');
   assert.match(mismatch, /phatla1456@gmail\.com/);
-  assert.match(formatDriveAuthError({ code: 'auth/popup-closed-by-user' }), /đóng cửa sổ/);
-  assert.match(formatDriveAuthError({ code: 'auth/popup-blocked' }), /chặn cửa sổ/);
+  assert.match(formatDriveAuthError({ type: 'popup_closed' }), /đóng cửa sổ/);
+  assert.match(formatDriveAuthError({ type: 'popup_failed_to_open' }), /iOS Safari|chặn cửa sổ/);
+  assert.match(formatDriveAuthError({ error: 'access_denied' }), /403 access_denied/);
   assert.match(formatDriveAuthError({ code: 'auth/cancelled-popup-request' }), /hủy/);
-  assert.match(formatDriveAuthError({ code: 'auth/account-exists-with-different-credential' }), /khác/);
   assert.equal(formatDriveAuthError(new Error('Lỗi tùy chỉnh')), 'Lỗi tùy chỉnh');
 });

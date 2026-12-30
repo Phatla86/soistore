@@ -23,3 +23,43 @@ export function formatMobileSummaryCount(totalQty: number, itemCount: number): s
   if (totalQty === itemCount) return `${itemCount} mẫu áo`;
   return `${totalQty} áo (${itemCount} mẫu)`;
 }
+
+export type StudioShelfTab = 'preorder' | 'ootd' | 'fit';
+
+export interface StudioShelfTabItem {
+  key: StudioShelfTab;
+  label: string;
+}
+
+export function resolveStudioShelfTabs(counts: {
+  dropCount: number;
+  ootdCount: number;
+  productCount: number;
+}): StudioShelfTabItem[] {
+  const tabs: StudioShelfTabItem[] = [];
+  if (counts.dropCount > 0) {
+    tabs.push({ key: 'preorder', label: 'Đợt Drop Sắp Ra' });
+  }
+  if (counts.ootdCount >= 2) {
+    tabs.push({ key: 'ootd', label: 'Cộng đồng OOTD' });
+  }
+  if (counts.productCount > 0) {
+    tabs.push({ key: 'fit', label: 'Chọn Fit & Đặt Nhóm' });
+  }
+  return tabs;
+}
+
+export function resolveActiveStudioShelfTab(
+  current: StudioShelfTab,
+  tabs: StudioShelfTabItem[],
+): StudioShelfTab | null {
+  if (tabs.length === 0) return null;
+  return tabs.some((t) => t.key === current) ? current : tabs[0].key;
+}
+
+export const BACK_TO_TOP_SCROLL_THRESHOLD = 300;
+
+export function shouldShowBackToTop(scrollY: number): boolean {
+  return Number.isFinite(scrollY) && scrollY > BACK_TO_TOP_SCROLL_THRESHOLD;
+}
+

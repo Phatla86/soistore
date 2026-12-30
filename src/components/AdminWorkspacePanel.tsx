@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { BodyPortal } from './BodyPortal';
 import {
   Calendar,
   CheckCircle2,
@@ -29,6 +30,7 @@ import {
   listGmailMessages,
   sendGmailMessage,
 } from '../lib/googleWorkspace';
+import { preloadGoogleDriveGis } from '../lib/googleDrive';
 import { ORDER_STATUS_LABELS, formatVND, getOrderTimestampValue } from '../utils/commerce';
 import type { PayslipRecord } from '../utils/hrWorkforce';
 
@@ -101,6 +103,10 @@ export function AdminWorkspacePanel() {
   const [evStartTime, setEvStartTime] = useState('09:00');
   const [evEndTime, setEvEndTime] = useState('11:00');
   const [evDesc, setEvDesc] = useState('');
+
+  useEffect(() => {
+    preloadGoogleDriveGis();
+  }, []);
 
   const handleAuthError = useCallback(
     (err: unknown, fallback: string) => {
@@ -472,12 +478,12 @@ export function AdminWorkspacePanel() {
   return (
     <div className="space-y-4">
       {/* Connected header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-        <div className="flex items-center gap-2.5 text-sm">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-          <span className="font-semibold text-slate-900">Đã kết nối Google Workspace</span>
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex w-full min-w-0 flex-1 flex-wrap items-start gap-2 text-sm">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+          <span className="font-semibold text-slate-900 break-words">Đã kết nối Google Workspace</span>
           {session.email && (
-            <span className="truncate font-mono text-xs text-slate-500">({session.email})</span>
+            <code className="max-w-full font-mono text-xs text-slate-500 break-all [overflow-wrap:anywhere]">({session.email})</code>
           )}
         </div>
         <button
@@ -792,7 +798,7 @@ export function AdminWorkspacePanel() {
                   required
                   value={evDate}
                   onChange={(e) => setEvDate(e.target.value)}
-                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2 font-mono font-normal"
+                  className="mt-1 h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 px-2 font-mono font-normal"
                 />
               </label>
               <label className="font-semibold text-slate-700">
@@ -836,8 +842,9 @@ export function AdminWorkspacePanel() {
 
       {/* Explicit Confirmation Modal */}
       {pendingAction && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        <BodyPortal>
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
           onClick={() => !busy && setPendingAction(null)}
         >
           <div
@@ -867,6 +874,7 @@ export function AdminWorkspacePanel() {
             </div>
           </div>
         </div>
+        </BodyPortal>
       )}
     </div>
   );

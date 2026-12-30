@@ -9,6 +9,7 @@ interface PWAInstallButtonProps {
   label?: string;
   variant?: 'light' | 'dark' | 'teal' | 'violet';
   compact?: boolean;
+  iconOnlyOnMobile?: boolean;
   className?: string;
 }
 
@@ -16,6 +17,8 @@ const PORTAL_PATH_MAP: Record<PwaPortalId, string> = {
   store: '/',
   admin: '/admin',
   staff: '/staff',
+  pos: '/pos',
+  chamcong: '/chamcong',
   kol: '/kol',
 };
 
@@ -24,6 +27,7 @@ export function PWAInstallButton({
   label,
   variant = 'light',
   compact = false,
+  iconOnlyOnMobile,
   className = '',
 }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -34,6 +38,7 @@ export function PWAInstallButton({
   const meta = resolvePwaPortalMeta(PORTAL_PATH_MAP[resolvedPortal]);
   const buttonLabel = label || (isIOS && resolvedPortal === 'store' ? 'Cài trên iOS' : meta.installButtonLabel);
   const isDedicatedPortal = resolvedPortal !== 'store';
+  const collapseOnMobile = iconOnlyOnMobile ?? (compact && isDedicatedPortal);
 
   useEffect(() => {
     if (!showGuide) return;
@@ -53,14 +58,26 @@ export function PWAInstallButton({
   }
 
   const handleClick = async () => {
-    if (isInstallable) {
-      const accepted = await install();
-      if (accepted) return;
+    const hasDeferredPrompt =
+      isInstallable || Boolean(typeof window !== 'undefined' && window.__DEFERRED_PWA_PROMPT__);
+    if (hasDeferredPrompt) {
+      try {
+        const accepted = await install();
+        if (accepted) return;
+      } catch {
+        if (typeof window !== 'undefined') {
+          window.__DEFERRED_PWA_PROMPT__ = null;
+        }
+      }
     }
     setShowGuide(true);
   };
 
-  const sizeClasses = compact ? 'h-9 px-3 text-xs rounded-xl' : 'h-12 px-4 text-xs rounded-xl';
+  const sizeClasses = collapseOnMobile
+    ? 'h-9 w-9 justify-center p-0 rounded-lg text-xs md:w-auto md:px-3 md:rounded-xl'
+    : compact
+      ? 'h-9 px-3 text-xs rounded-xl'
+      : 'h-12 px-4 text-xs rounded-xl';
   const variantClasses =
     variant === 'dark'
       ? 'border border-white/15 bg-[#111111] text-[#D9FF00] hover:border-[#D9FF00]/60 hover:bg-black'
@@ -75,18 +92,24 @@ export function PWAInstallButton({
       <button
         type="button"
         onClick={() => void handleClick()}
+        aria-label={buttonLabel}
+        title={buttonLabel}
         data-pwa-install-portal={resolvedPortal}
+        data-pwa-mobile-icon-only={collapseOnMobile ? 'true' : 'false'}
         className={`inline-flex items-center gap-1.5 font-semibold transition-colors whitespace-nowrap shrink-0 ${sizeClasses} ${variantClasses} ${className}`}
       >
-        <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>{buttonLabel}</span>
+        <Download
+          className={collapseOnMobile ? 'h-4 w-4 md:h-3.5 md:w-3.5 shrink-0' : 'h-3.5 w-3.5 shrink-0'}
+          aria-hidden="true"
+        />
+        <span className={collapseOnMobile ? 'hidden md:inline' : ''}>{buttonLabel}</span>
       </button>
 
       {showGuide &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 p-4 backdrop-blur-[2px] sm:items-center"
+            className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-[calc(1rem+env(safe-area-inset-top,0px))] backdrop-blur-[2px] sm:items-center"
             role="dialog"
             aria-modal="true"
             aria-labelledby="pwa-install-guide-title"
@@ -146,29 +169,19 @@ export function PWAInstallButton({
                 </li>
               </ol>
             ) : (
-              <ol className="mt-4 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-700">
-                <li className="flex items-start gap-2">
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#111111] font-mono text-[11px] font-bold text-white">
-                    1
-                  </span>
-                  <span>
-                    Trên Chrome / Edge / Android: bấm biểu tượng <strong className="text-slate-900">Cài đặt</strong> ở thanh địa chỉ (hoặc menu <strong className="text-slate-900">⋮</strong> góc trên).
-                  </span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#111111] font-mono text-[11px] font-bold text-white">
-                    2
-                  </span>
-                  <span>
-                    Chọn <strong className="text-slate-900">“Cài đặt ứng dụng”</strong> (hoặc trên iPhone Safari: bấm <strong>Chia sẻ</strong> → <strong>Thêm vào MH chính</strong>) để cài riêng <strong>{meta.shortName}</strong>.
-                  </span>
-                </li>
-              </ol>
+              <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-700">
+                Windows / Chrome / Edge / Cốc Cốc: bấm <strong className="text-slate-900">Menu ⋮</strong> →{' '}
+                <strong className="text-slate-900">Truyền, lưu và chia sẻ</strong> (hoặc{' '}
+                <strong className="text-slate-900">Công cụ khác</strong>) →{' '}
+                <strong className="text-slate-900">Tạo lối tắt</strong> → tích{' '}
+                <strong className="text-slate-900">“Mở dưới dạng cửa sổ”</strong> →{' '}
+                <strong className="text-slate-900">Tạo</strong>.
+              </p>
             )}
 
             <p className="mt-3 flex items-center gap-1.5 text-[11px] text-slate-500">
               <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              Có thể cài song song cả 4 app: STORE, Admin, Staff và KOL trên cùng 1 máy.
+              Có thể cài tách rời cả 4 app: STORE, Admin, Staff và Chấm Công trên cùng 1 máy.
             </p>
 
             <button
@@ -193,7 +206,7 @@ export function OfflineBanner() {
   return (
     <div
       role="status"
-      className="fixed bottom-20 left-4 right-4 z-50 flex items-center gap-2 rounded-xl border border-[#27272A] bg-[#141413] px-4 py-2.5 text-xs font-medium text-white shadow-lg sm:bottom-14 sm:left-6 sm:right-auto"
+      className="fixed bottom-[calc(88px+env(safe-area-inset-bottom,0px))] left-4 right-4 z-40 flex items-center gap-2 rounded-xl border border-[#27272A] bg-[#141413] px-4 py-2.5 text-xs font-medium text-white shadow-lg sm:bottom-14 sm:left-6 sm:right-auto"
     >
       <WifiOff className="h-4 w-4 shrink-0 text-[#60A5FA]" aria-hidden="true" />
       Đang ngoại tuyến — Hiển thị dữ liệu đã lưu gần nhất.

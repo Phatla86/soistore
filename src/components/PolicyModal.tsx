@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { FileText, ShieldCheck, Truck, Undo2, X } from 'lucide-react';
 import type { ShopInfo } from '../types';
 import { formatVND } from '../utils/commerce';
+import { BodyPortal } from './BodyPortal';
 
 export type PolicyTabId = 'privacy' | 'terms' | 'returns' | 'shipping';
 
@@ -44,8 +45,9 @@ export function PolicyModal({
   const shipFee = shopInfo.shippingFee || 30000;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-6 backdrop-blur-xs"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-3 sm:p-6 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Chính sách cửa hàng"
@@ -223,6 +225,7 @@ export function PolicyModal({
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </BodyPortal>
   );
 }

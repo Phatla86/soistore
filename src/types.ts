@@ -1,12 +1,107 @@
+export enum OrderStatusEnum {
+  Pending = 'pending',
+  Confirmed = 'confirmed',
+  Shipping = 'shipping',
+  Delivered = 'delivered',
+  Cancelled = 'cancelled',
+}
+
+export enum PaymentStatusEnum {
+  Unpaid = 'unpaid',
+  Paid = 'paid',
+  Refunded = 'refunded',
+}
+
+export enum OrderSourceEnum {
+  Web = 'web',
+  GuestWeb = 'guest_web',
+  Pos = 'pos',
+  Live = 'live',
+}
+
+export enum ActorChannelEnum {
+  AdminWeb = 'admin_web',
+  StaffWeb = 'staff_web',
+  CustomerWeb = 'customer_web',
+  Telegram = 'telegram',
+  System = 'system',
+}
+
 export type Category = 'men' | 'women' | 'unisex';
 export type SizeOption = 'S' | 'M' | 'L' | 'XL' | 'XXL';
 export type PaymentMethod = 'vietqr' | 'bank2' | 'card' | 'cod';
 export type PaymentStatus = 'unpaid' | 'paid' | 'refunded';
 export type OrderStatus = 'pending' | 'confirmed' | 'shipping' | 'delivered' | 'cancelled';
+export type OrderSource = 'web' | 'guest_web' | 'pos' | 'live';
+export type ActorChannel = 'admin_web' | 'staff_web' | 'customer_web' | 'telegram' | 'system';
 export type DiscountType = 'percent' | 'fixed' | 'freeship';
 export type RoleTitle = 'owner' | 'manager' | 'staff';
 export type ShippingCarrier = 'standard' | 'ghn' | 'ghtk' | 'vtp';
 export type LoyaltyTier = 'Thành viên' | 'Bạc' | 'Vàng' | 'Kim cương';
+export type MemberTierCode = 'member' | 'silver' | 'gold';
+export type SizeFitPreference = 'fitted' | 'regular' | 'oversize';
+
+export interface OrderStatusHistoryEntry {
+  fromStatus: OrderStatus;
+  toStatus: OrderStatus;
+  fromPaymentStatus?: PaymentStatus;
+  toPaymentStatus?: PaymentStatus;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  channel: ActorChannel;
+  note?: string;
+  timestamp: string;
+  timestampVn?: string;
+}
+
+export interface InAppNotification {
+  id: string;
+  type: 'order_telegram' | 'order_update' | 'hr_decision' | 'birthday' | 'system';
+  title: string;
+  body: string;
+  orderId?: string;
+  orderCode?: string;
+  section?: string;
+  actorName?: string;
+  channel: ActorChannel;
+  read: boolean;
+  createdAt: string;
+}
+
+export type OrderEmailType =
+  | 'order_confirmed'
+  | 'shipping_waybill'
+  | 'order_completed'
+  | 'payment_qr_reminder'
+  | 'return_approved'
+  | 'return_rejected'
+  | 'order_cancelled'
+  | 'restock_alert';
+
+export interface OrderEmailLog {
+  id?: string;
+  type: OrderEmailType;
+  to: string;
+  sentAt: string;
+  status: 'sent' | 'failed' | 'recorded';
+  resendId?: string;
+  error?: string;
+  provider?: string;
+}
+
+export interface MemberTierSummary {
+  tier: MemberTierCode;
+  label: string;
+  totalSpent: number;
+  completedOrders: number;
+  points: number;
+  nextTier: MemberTierCode | null;
+  nextTierLabel: string | null;
+  nextTierThreshold: number | null;
+  remainingToNext: number;
+  progressPct: number;
+}
 
 export interface OrderAttribution {
   utmSource: string;
@@ -32,6 +127,8 @@ export interface Product {
   description: string;
   material: string;
   fit: string;
+  modelInfo?: string;
+  videoUrl?: string;
   imageUrl: string;
   secondaryImageUrl?: string;
   colors: ProductColor[];
@@ -69,6 +166,7 @@ export interface Voucher {
 export interface Review {
   id: string;
   productId: string;
+  productName?: string;
   userId: string;
   userName: string;
   rating: number;
@@ -78,6 +176,11 @@ export interface Review {
   shopReply?: string;
   shopRepliedAt?: string;
   visible: boolean;
+  status?: 'pending' | 'approved' | 'hidden';
+  moderatedBy?: string;
+  moderatedAt?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -138,6 +241,7 @@ export interface Order {
   paymentStatus: PaymentStatus;
   paymentRef: string;
   status: OrderStatus;
+  source?: OrderSource;
   trackingNote: string;
   packingProofUrl?: string;
   packingProofAt?: string;
@@ -151,6 +255,12 @@ export interface Order {
   giftMessage?: string;
   attribution?: OrderAttribution;
   inventoryApplied?: boolean;
+  stockRestored?: boolean;
+  statusHistory?: OrderStatusHistoryEntry[];
+  emailLogs?: OrderEmailLog[];
+  telegramChatId?: string;
+  telegramMessageId?: number;
+  updatedBy?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -189,7 +299,9 @@ export interface UserProfile {
   referralCode?: string;
   referredBy?: string;
   birthDate?: string;
+  birthday?: string;
   birthdayClaimedYear?: number;
+  lastBirthdaySentYear?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -221,6 +333,8 @@ export interface ReturnRequest {
   isGuest?: boolean;
   status: ReturnRequestStatus;
   adminNote: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -324,6 +438,7 @@ export interface ShopInfo {
   telegramChatId: string;
   facebookPixelId: string;
   tiktokPixelId: string;
+  gaMeasurementId?: string;
   combo2DiscountPct: number;
   combo3DiscountPct: number;
   wholesale5DiscountPct: number;
@@ -339,6 +454,8 @@ export interface ShopInfo {
   allowCustomerThemeSwitch?: boolean;
   codDepositThreshold?: number;
   codDepositPct?: number;
+  enableAutoDailyReport?: boolean;
+  lastDailyReportDate?: string;
   updatedAt?: unknown;
 }
 
@@ -487,6 +604,8 @@ export interface UniformRequest {
   note: string;
   status: UniformRequestStatus;
   adminNote: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
   createdAt: string;
   updatedAt?: string;
 }
@@ -512,6 +631,11 @@ export type CustomerNotificationEvent =
   | 'order_confirmed'
   | 'shipping_waybill'
   | 'order_delivered'
+  | 'order_completed'
+  | 'payment_qr_reminder'
+  | 'return_approved'
+  | 'return_rejected'
+  | 'order_cancelled'
   | 'back_in_stock'
   | 'abandoned_cart';
 
@@ -569,4 +693,38 @@ export interface CustomerInternalNote {
   usualSize: string;
   tags: string[];
   updatedAt?: unknown;
+}
+
+export type StaffAuditActionType = 'manual_stock_edit' | 'paid_order_cancel';
+
+export interface StaffAuditAction {
+  id: string;
+  actionType: StaffAuditActionType;
+  actorName: string;
+  actorEmail: string;
+  targetId: string;
+  targetLabel: string;
+  summary: string;
+  reason?: string;
+  beforeSnapshot: {
+    stock?: number;
+    variantStock?: Record<string, number>;
+    orderStatus?: OrderStatus;
+    paymentStatus?: PaymentStatus;
+    trackingNote?: string;
+  };
+  afterSnapshot: {
+    stock?: number;
+    variantStock?: Record<string, number>;
+    orderStatus?: OrderStatus;
+    paymentStatus?: PaymentStatus;
+    trackingNote?: string;
+  };
+  status: 'pending' | 'approved' | 'reverted';
+  reviewedBy?: string;
+  reviewedAt?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
+  createdAt: string;
+  updatedAt?: string;
 }

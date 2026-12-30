@@ -367,6 +367,7 @@ function buildConfigSectionPayload(config: HrWorkforceState['config']): Record<s
     qrSecret: config.qrSecret,
     defaultMealAllowancePerDay: config.defaultMealAllowancePerDay,
     defaultOvertimeMultiplier: config.defaultOvertimeMultiplier,
+    defaultOtHourlyRate: config.defaultOtHourlyRate,
     defaultLatePenaltyPerMinute: config.defaultLatePenaltyPerMinute,
   });
 }

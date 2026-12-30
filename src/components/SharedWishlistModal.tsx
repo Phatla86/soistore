@@ -4,6 +4,7 @@ import { useApp } from '../contexts/AppContext';
 import { formatVND, getVariantStock } from '../utils/commerce';
 import { resolveSharedWishlistProducts } from '../utils/essentialOps';
 import type { SizeOption } from '../types';
+import { BodyPortal } from './BodyPortal';
 import { ProductImage } from './ProductImage';
 
 interface SharedWishlistModalProps {
@@ -101,9 +102,8 @@ export function SharedWishlistModal({ code, onClose, onOpenProduct }: SharedWish
         added += 1;
       }
       if (added > 0) {
-        notify(`Đã thêm ${added} mẫu từ Wishlist của ${ownerName} vào giỏ hàng.`, 'success');
+        notify('Đã thêm vào giỏ hàng ✓', 'success', 2000);
         onClose();
-        setCartDrawerOpen(true);
       } else {
         notify('Các size đang chọn hiện đã hết hàng, vui lòng đổi size khác.', 'info');
       }
@@ -113,8 +113,9 @@ export function SharedWishlistModal({ code, onClose, onOpenProduct }: SharedWish
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="Wishlist được chia sẻ"
@@ -261,5 +262,6 @@ export function SharedWishlistModal({ code, onClose, onOpenProduct }: SharedWish
         )}
       </div>
     </div>
+    </BodyPortal>
   );
 }

@@ -2,16 +2,20 @@ import { useEffect, useRef, useState } from 'react';
 import { Ban, Camera, CheckCircle2, Edit3, ExternalLink, ImagePlus, PackageSearch, Phone, RotateCcw, Search, Truck, Upload, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import {
+  canCustomerCancelOrder,
+  CUSTOMER_CANCEL_LOCKED_NOTE,
   formatPaymentMethodLabel,
   formatVND,
   isSafeImageUrl,
   normalizePhoneForLookup,
   ORDER_STATUS_LABELS,
+  shouldShowOrderConfirmedLockNote,
 } from '../utils/commerce';
 import { formatCarrierLabel, getCarrierTrackingUrl } from '../utils/shipping';
 import { prepareImageDataUrlForUpload, uploadImageDataUrl } from '../utils/mediaUpload';
 import type { PreOrderReservation } from '../utils/features';
 import type { OrderStatus, PublicOrderLookupItem, ReturnRequest, ReturnRequestStatus, SizeOption } from '../types';
+import { BodyPortal } from './BodyPortal';
 
 interface OrderLookupModalProps {
   open: boolean;
@@ -244,16 +248,46 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
       const json = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
         status?: OrderStatus;
+        currentStatus?: OrderStatus;
         trackingNote?: string;
         notInGuestStore?: boolean;
         error?: string;
       };
+      const latestStatus = json.currentStatus || json.status;
       if (resp.status === 404 && json.notInGuestStore && mode === 'cancel' && user && order.userId === user.uid) {
-        await cancelOrder(order.orderId);
+        const cancelRes = await cancelOrder(order.orderId, {
+          orderCode: order.orderCode,
+          cancelReason: ssReason.trim(),
+        });
+        if (!cancelRes.ok) {
+          if (cancelRes.currentStatus) {
+            setMatchedOrders((prev) =>
+              prev.map((o) =>
+                o.orderId === order.orderId
+                  ? {
+                      ...o,
+                      status: cancelRes.currentStatus!,
+                      ...(cancelRes.trackingNote ? { trackingNote: cancelRes.trackingNote } : {}),
+                    }
+                  : o,
+              ),
+            );
+            if (!canCustomerCancelOrder(cancelRes.currentStatus)) {
+              setSelfServiceTarget(null);
+              return;
+            }
+          }
+          setSsError(cancelRes.error || 'Chưa thể hủy đơn hàng.');
+          return;
+        }
         setMatchedOrders((prev) =>
           prev.map((o) =>
             o.orderId === order.orderId
-              ? { ...o, status: 'cancelled', trackingNote: 'Khách tự hủy đơn khi đang chờ xác nhận' }
+              ? {
+                  ...o,
+                  status: 'cancelled',
+                  trackingNote: cancelRes.trackingNote || 'Khách tự hủy đơn khi đang chờ xác nhận',
+                }
               : o,
           ),
         );
@@ -261,6 +295,27 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
         return;
       }
       if (!resp.ok || !json.ok) {
+        if (latestStatus) {
+          setMatchedOrders((prev) =>
+            prev.map((o) =>
+              o.orderId === order.orderId
+                ? {
+                    ...o,
+                    status: latestStatus,
+                    ...(json.trackingNote ? { trackingNote: json.trackingNote } : {}),
+                  }
+                : o,
+            ),
+          );
+          if (!canCustomerCancelOrder(latestStatus)) {
+            const errText =
+              json.error ||
+              'Đơn hàng đã được xác nhận nên không thể tự hủy. Vui lòng liên hệ SỢI STORE để được hỗ trợ.';
+            notify(errText, 'error');
+            setSelfServiceTarget(null);
+            return;
+          }
+        }
         throw new Error(json.error || 'Chưa thể cập nhật đơn hàng.');
       }
       setMatchedOrders((prev) =>
@@ -268,7 +323,7 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
           o.orderId === order.orderId
             ? {
                 ...o,
-                ...(json.status ? { status: json.status } : {}),
+                ...(latestStatus ? { status: latestStatus } : {}),
                 ...(json.trackingNote ? { trackingNote: json.trackingNote } : {}),
               }
             : o,
@@ -289,8 +344,9 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-[calc(1rem+env(safe-area-inset-top,0px))] backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="order-lookup-title"
@@ -785,36 +841,43 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
                               </button>
                             </form>
                           ) : (
-                            <div className="flex flex-wrap items-center gap-3">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenRmaForm(order)}
-                                className="inline-flex items-center gap-1.5 font-semibold text-[#1D4ED8] hover:underline"
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                                Đổi size / Trả hàng nhanh ({shopInfo.returnDays} ngày)
-                              </button>
-                              {order.status === 'pending' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenSelfService(order, 'edit')}
-                                    className="inline-flex items-center gap-1 font-semibold text-[#141413] hover:text-[#1D4ED8] hover:underline"
-                                  >
-                                    <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                                    Đổi địa chỉ
-                                  </button>
-                                  {order.paymentStatus !== 'paid' && (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRmaForm(order)}
+                                  className="inline-flex items-center gap-1.5 font-semibold text-[#1D4ED8] hover:underline"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Đổi size / Trả hàng nhanh ({shopInfo.returnDays} ngày)
+                                </button>
+                                {canCustomerCancelOrder(order.status) && (
+                                  <>
                                     <button
                                       type="button"
-                                      onClick={() => handleOpenSelfService(order, 'cancel')}
-                                      className="inline-flex items-center gap-1 font-semibold text-red-600 hover:underline"
+                                      onClick={() => handleOpenSelfService(order, 'edit')}
+                                      className="inline-flex items-center gap-1 font-semibold text-[#141413] hover:text-[#1D4ED8] hover:underline"
                                     >
-                                      <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                                      Hủy đơn
+                                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                                      Đổi địa chỉ
                                     </button>
-                                  )}
-                                </>
+                                    {order.paymentStatus !== 'paid' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenSelfService(order, 'cancel')}
+                                        className="inline-flex items-center gap-1 font-semibold text-red-600 hover:underline"
+                                      >
+                                        <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                                        Hủy đơn
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                              {shouldShowOrderConfirmedLockNote(order.status) && (
+                                <p className="rounded-lg border border-amber-200/80 bg-amber-50/90 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+                                  {CUSTOMER_CANCEL_LOCKED_NOTE}
+                                </p>
                               )}
                             </div>
                           )}
@@ -862,5 +925,6 @@ export function OrderLookupModal({ open, onClose }: OrderLookupModalProps) {
         )}
       </div>
     </div>
+    </BodyPortal>
   );
 }

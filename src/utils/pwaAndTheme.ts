@@ -1,6 +1,6 @@
 import { BRAND_ASSETS, GENZ_THEMES, getGenZThemeById, type GenZThemeId } from './genzThemes';
 
-export type PwaPortalId = 'store' | 'admin' | 'staff' | 'kol';
+export type PwaPortalId = 'store' | 'admin' | 'staff' | 'pos' | 'chamcong' | 'kol';
 
 export interface PwaPortalMeta {
   id: PwaPortalId;
@@ -32,17 +32,10 @@ export function normalizePathname(rawPath: string): string {
 
 export function resolvePwaPortalId(pathname: string): PwaPortalId {
   const p = normalizePathname(pathname).toLowerCase();
-  if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
-  if (
-    p === '/staff' ||
-    p.startsWith('/staff/') ||
-    p === '/chamcong' ||
-    p.startsWith('/chamcong/') ||
-    p === '/cham-cong' ||
-    p.startsWith('/cham-cong/')
-  ) {
-    return 'staff';
-  }
+  if (p.startsWith('/admin')) return 'admin';
+  if (p === '/pos' || p.startsWith('/pos/')) return 'pos';
+  if (p.startsWith('/staff')) return 'staff';
+  if (p.startsWith('/chamcong') || p.startsWith('/cham-cong')) return 'chamcong';
   if (p === '/kol' || p.startsWith('/kol/') || p === '/affiliate' || p.startsWith('/affiliate/')) {
     return 'kol';
   }
@@ -62,14 +55,29 @@ export function resolvePwaPortalMeta(
     return {
       id: 'admin',
       manifestPath: '/manifest-admin.json',
-      title: 'SỢI Admin — Quản Trị Shop',
+      title: 'SỢI STORE — Admin',
       shortName: 'SỢI Admin',
       installButtonLabel: 'Cài App Admin',
-      themeColor: '#111111',
-      backgroundColor: '#111111',
+      themeColor: '#0f172a',
+      backgroundColor: '#0f172a',
       appleTouchIcon: '/assets/branding/icon-admin-180.png',
       favicon: '/assets/branding/icon-admin-192.png',
       icon512: '/assets/branding/icon-admin-512.png',
+    };
+  }
+
+  if (portalId === 'pos') {
+    return {
+      id: 'pos',
+      manifestPath: '/manifest-pos.json',
+      title: 'SỢI STORE — POS',
+      shortName: 'SỢI POS',
+      installButtonLabel: 'Cài App POS',
+      themeColor: '#141413',
+      backgroundColor: '#F4F5F7',
+      appleTouchIcon: '/assets/branding/icon-staff-180.png',
+      favicon: '/assets/branding/icon-staff-192.png',
+      icon512: '/assets/branding/icon-staff-512.png',
     };
   }
 
@@ -77,9 +85,24 @@ export function resolvePwaPortalMeta(
     return {
       id: 'staff',
       manifestPath: '/manifest-staff.json',
-      title: 'SỢI Staff — Bán Hàng & POS',
+      title: 'SỢI STORE — Staff',
       shortName: 'SỢI Staff',
       installButtonLabel: 'Cài App Staff',
+      themeColor: '#0f766e',
+      backgroundColor: '#ffffff',
+      appleTouchIcon: '/assets/branding/icon-staff-180.png',
+      favicon: '/assets/branding/icon-staff-192.png',
+      icon512: '/assets/branding/icon-staff-512.png',
+    };
+  }
+
+  if (portalId === 'chamcong') {
+    return {
+      id: 'chamcong',
+      manifestPath: '/manifest-chamcong.json',
+      title: 'SỢI STORE — Chấm Công',
+      shortName: 'Chấm Công',
+      installButtonLabel: 'Cài App Chấm Công',
       themeColor: '#0f766e',
       backgroundColor: '#ffffff',
       appleTouchIcon: '/assets/branding/icon-staff-180.png',

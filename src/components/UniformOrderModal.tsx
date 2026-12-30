@@ -4,6 +4,7 @@ import { useApp } from '../contexts/AppContext';
 import { computeComboDiscount, formatVND, getWholesaleTiers } from '../utils/commerce';
 import { prepareImageDataUrlForUpload, uploadImageDataUrl } from '../utils/mediaUpload';
 import type { Product, SizeOption, UniformPrintPosition, UniformRequest } from '../types';
+import { BodyPortal } from './BodyPortal';
 import { ProductImage } from './ProductImage';
 
 interface UniformOrderModalProps {
@@ -185,8 +186,9 @@ export function UniformOrderModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="uniform-modal-title"
@@ -561,5 +563,6 @@ export function UniformOrderModal({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

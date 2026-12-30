@@ -3,14 +3,19 @@ import fs from 'fs';
 import path from 'path';
 import type { Express, Request, Response } from 'express';
 import {
+  DEFAULT_OT_HOURLY_RATE,
   HR_WORKFORCE_LIST_SECTIONS,
+  SHIFT_LABELS,
+  STAFF_POSITION_LABELS,
   applyApprovedLeaveOrSwapToShifts,
   calculateMonthlyPayroll,
   clampNum,
   computeAttendanceTiming,
+  computeOtHoursFromRange,
   computeRoleKpiScore,
   computeSalaryProgression,
   computeTotpWindow,
+  filterHrStateToRealEmployees,
   mergeHrWorkforceSectionItems,
   parseUserAgentDeviceInfo,
   sanitizeHrWorkforceState,
@@ -24,6 +29,7 @@ import {
   type KpiRoleType,
   type LeaveSwapRequest,
   type NoticeCategory,
+  type OtRequestRecord,
   type PayslipRecord,
   type QuarterlyReviewRecord,
   type RoleKpiEvaluation,
@@ -42,6 +48,158 @@ import {
   syncCollectionDocs,
   toFirestoreTimestamp,
 } from './serverFirestoreStore';
+import { getAuthoritativeShopInfo } from './server/repositories/firestoreRepository';
+import { sendHrDecisionEmail, sendPayslipEmail } from './server/services/emailService';
+import { formatVietnamTimestamp } from './server/services/orderStateService';
+import { resolvePublicStoreUrl } from './server/config/env';
+import {
+  buildAdvanceApprovalTelegramPayload,
+  buildKpiApprovalTelegramPayload,
+  buildLeaveSwapApprovalTelegramPayload,
+  buildOtTelegramMessageText,
+  editTelegramMessageText,
+  formatVietnamTimeHHmm,
+  registerTelegramWebhook,
+  resolveTelegramCredentials,
+  sendTelegramApprovalMessage,
+  sendTelegramOtApprovalMessage,
+} from './server/services/telegramService';
+
+export interface HrDecisionResult<T = unknown> {
+  ok: boolean;
+  notFound?: boolean;
+  alreadyProcessed?: boolean;
+  currentStatus?: string;
+  item?: T;
+  toastText: string;
+  telegramFooter?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
+  telegramBaseText?: string;
+}
+
+interface HrApprovalBridge {
+  decideOt: (id: string, decision: 'approve' | 'reject', actorLabel: string, rejectedReason?: string) => Promise<HrDecisionResult<OtRequestRecord>>;
+  decideLeaveSwap: (id: string, decision: 'approve' | 'reject', actorLabel: string) => Promise<HrDecisionResult<LeaveSwapRequest>>;
+  decideAdvance: (id: string, decision: 'approve' | 'reject', actorLabel: string, rejectedReason?: string) => Promise<HrDecisionResult<SalaryAdvanceRecord>>;
+  decideRoleKpi: (id: string, decision: 'approve' | 'reject', actorLabel: string, rejectedReason?: string) => Promise<HrDecisionResult<RoleKpiEvaluation>>;
+  findEmployeeEmail: (params: { employeeId?: string; employeeName?: string; employeeEmail?: string }) => string | null;
+  getPendingSnapshot: () => {
+    otRequests: OtRequestRecord[];
+    leaveSwapRequests: LeaveSwapRequest[];
+    advances: SalaryAdvanceRecord[];
+    roleKpis: RoleKpiEvaluation[];
+  };
+  getDailySnapshot: (dateYmd: string) => {
+    attendanceRecords: AttendanceRecord[];
+    otRequests: OtRequestRecord[];
+    activeEmployees: Array<Pick<EmployeeCompProfile, 'id' | 'email' | 'fullName' | 'active'>>;
+  };
+  cleanupDemoHr: () => Promise<HrDemoCleanupResult>;
+}
+
+export interface HrDemoCleanupResult {
+  employeesDeleted: number;
+  deletedEmployeeNames: string[];
+  attendanceDeleted: number;
+  shiftsDeleted: number;
+  leaveSwapDeleted: number;
+  otDeleted: number;
+  advancesDeleted: number;
+  roleKpisDeleted: number;
+  quarterlyReviewsDeleted: number;
+  payslipsDeleted: number;
+  noticesDeleted: number;
+  totalDeleted: number;
+}
+
+let activeHrApprovalBridge: HrApprovalBridge | null = null;
+
+export async function decideHrOtRequest(
+  id: string,
+  decision: 'approve' | 'reject',
+  actorLabel: string,
+  rejectedReason?: string,
+): Promise<HrDecisionResult<OtRequestRecord>> {
+  if (!activeHrApprovalBridge) return { ok: false, notFound: true, toastText: 'Hệ thống nhân sự chưa sẵn sàng.' };
+  return activeHrApprovalBridge.decideOt(id, decision, actorLabel, rejectedReason);
+}
+
+export async function decideHrLeaveSwapRequest(
+  id: string,
+  decision: 'approve' | 'reject',
+  actorLabel: string,
+): Promise<HrDecisionResult<LeaveSwapRequest>> {
+  if (!activeHrApprovalBridge) return { ok: false, notFound: true, toastText: 'Hệ thống nhân sự chưa sẵn sàng.' };
+  return activeHrApprovalBridge.decideLeaveSwap(id, decision, actorLabel);
+}
+
+export async function decideHrAdvanceRequest(
+  id: string,
+  decision: 'approve' | 'reject',
+  actorLabel: string,
+  rejectedReason?: string,
+): Promise<HrDecisionResult<SalaryAdvanceRecord>> {
+  if (!activeHrApprovalBridge) return { ok: false, notFound: true, toastText: 'Hệ thống nhân sự chưa sẵn sàng.' };
+  return activeHrApprovalBridge.decideAdvance(id, decision, actorLabel, rejectedReason);
+}
+
+export async function decideHrRoleKpi(
+  id: string,
+  decision: 'approve' | 'reject',
+  actorLabel: string,
+  rejectedReason?: string,
+): Promise<HrDecisionResult<RoleKpiEvaluation>> {
+  if (!activeHrApprovalBridge) return { ok: false, notFound: true, toastText: 'Hệ thống nhân sự chưa sẵn sàng.' };
+  return activeHrApprovalBridge.decideRoleKpi(id, decision, actorLabel, rejectedReason);
+}
+
+export function findHrEmployeeEmail(params: {
+  employeeId?: string;
+  employeeName?: string;
+  employeeEmail?: string;
+}): string | null {
+  if (!activeHrApprovalBridge) return params.employeeEmail?.includes('@') ? params.employeeEmail.trim().toLowerCase() : null;
+  return activeHrApprovalBridge.findEmployeeEmail(params);
+}
+
+export function getHrPendingApprovalsSnapshot() {
+  if (!activeHrApprovalBridge) {
+    return { otRequests: [], leaveSwapRequests: [], advances: [], roleKpis: [] };
+  }
+  return activeHrApprovalBridge.getPendingSnapshot();
+}
+
+export function getHrDailySnapshot(dateYmd: string): {
+  attendanceRecords: AttendanceRecord[];
+  otRequests: OtRequestRecord[];
+  activeEmployees: Array<Pick<EmployeeCompProfile, 'id' | 'email' | 'fullName' | 'active'>>;
+} {
+  if (!activeHrApprovalBridge) {
+    return { attendanceRecords: [], otRequests: [], activeEmployees: [] };
+  }
+  return activeHrApprovalBridge.getDailySnapshot(dateYmd);
+}
+
+export async function cleanupDemoHrData(): Promise<HrDemoCleanupResult> {
+  if (!activeHrApprovalBridge) {
+    return {
+      employeesDeleted: 0,
+      deletedEmployeeNames: [],
+      attendanceDeleted: 0,
+      shiftsDeleted: 0,
+      leaveSwapDeleted: 0,
+      otDeleted: 0,
+      advancesDeleted: 0,
+      roleKpisDeleted: 0,
+      quarterlyReviewsDeleted: 0,
+      payslipsDeleted: 0,
+      noticesDeleted: 0,
+      totalDeleted: 0,
+    };
+  }
+  return activeHrApprovalBridge.cleanupDemoHr();
+}
 
 export interface AdminCheckResult {
   ok: boolean;
@@ -220,6 +378,16 @@ export function registerHrWorkforce(params: {
       );
     }
 
+    if (syncAll || reason === 'otRequests' || reason === 'otDecision') {
+      jobs.push(
+        setCollectionDoc('hrWorkforceData', 'otRequests', {
+          sectionId: 'otRequests',
+          items: state.otRequests,
+          updatedAt: nowTs,
+        }),
+      );
+    }
+
     if (syncAll || reason === 'advances') {
       jobs.push(
         setCollectionDoc('hrWorkforceData', 'advances', {
@@ -230,7 +398,13 @@ export function registerHrWorkforce(params: {
       );
     }
 
-    if (syncAll || reason === 'payroll' || reason === 'payslipPublish' || reason === 'payslipAck') {
+    if (
+      syncAll ||
+      reason === 'payroll' ||
+      reason === 'payslipPublish' ||
+      reason === 'payslipAck' ||
+      reason === 'payslipEmail'
+    ) {
       jobs.push(
         setCollectionDoc('hrWorkforceData', 'payslips', {
           sectionId: 'payslips',
@@ -316,7 +490,8 @@ export function registerHrWorkforce(params: {
           id === 'quarterlyReviews' ||
           id === 'payslips' ||
           id === 'notices' ||
-          id === 'leaveSwapRequests') &&
+          id === 'leaveSwapRequests' ||
+          id === 'otRequests') &&
         Array.isArray(data.items)
       ) {
         mergedRaw[id] = data.items;
@@ -345,11 +520,6 @@ export function registerHrWorkforce(params: {
     refreshRevokedCache(state);
     if (isFirestoreConnected()) {
       await persistHrToFirestore(state, reason);
-    } else {
-      fs.mkdirSync(dataDir, { recursive: true });
-      const tmp = `${filePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
-      fs.renameSync(tmp, filePath);
     }
     if (emit) {
       broadcast({
@@ -636,7 +806,7 @@ export function registerHrWorkforce(params: {
   app.get('/api/hr/state', async (req: Request, res: Response) => {
     const auth = await requireAdmin(req, res, 'staff');
     if (!auth) return;
-    const st = loadState();
+    const st = filterHrStateToRealEmployees(loadState());
     const role = auth.roleTitle || 'owner';
     const callerEmail = (auth.email || '').toLowerCase();
 
@@ -666,6 +836,7 @@ export function registerHrWorkforce(params: {
           geofenceRadiusMeters: st.config.geofenceRadiusMeters,
           defaultMealAllowancePerDay: st.config.defaultMealAllowancePerDay,
           defaultOvertimeMultiplier: st.config.defaultOvertimeMultiplier,
+          defaultOtHourlyRate: st.config.defaultOtHourlyRate ?? DEFAULT_OT_HOURLY_RATE,
           defaultLatePenaltyPerMinute: st.config.defaultLatePenaltyPerMinute,
         },
         employees: st.employees.map((e) => ({
@@ -687,6 +858,9 @@ export function registerHrWorkforce(params: {
             callerEmail === 'admin-gate' ||
             r.requesterEmail.toLowerCase() === callerEmail ||
             st.employees.some((e) => e.id === r.targetEmployeeId && e.email.toLowerCase() === callerEmail),
+        ),
+        otRequests: st.otRequests.filter(
+          (r) => !callerEmail || callerEmail === 'admin-gate' || r.employeeEmail.toLowerCase() === callerEmail,
         ),
         advances: ownAdvances,
         roleKpis: st.roleKpis.filter(
@@ -729,6 +903,14 @@ export function registerHrWorkforce(params: {
         st.config.defaultOvertimeMultiplier,
         1,
         4,
+      ),
+      defaultOtHourlyRate: Math.round(
+        clampNum(
+          b.defaultOtHourlyRate,
+          st.config.defaultOtHourlyRate ?? DEFAULT_OT_HOURLY_RATE,
+          0,
+          1_000_000,
+        ),
       ),
       defaultLatePenaltyPerMinute: Math.round(
         clampNum(b.defaultLatePenaltyPerMinute, st.config.defaultLatePenaltyPerMinute, 0, 100000),
@@ -833,6 +1015,8 @@ export function registerHrWorkforce(params: {
       ),
       salesCommissionPct: clampNum(b.salesCommissionPct, existing?.salesCommissionPct ?? 1, 0, 30),
       gradeLevel: Math.round(clampNum(b.gradeLevel, existing?.gradeLevel ?? 1, 1, 5)),
+      birthday: sanitizeStr(b.birthday, 20) || existing?.birthday || undefined,
+      lastBirthdaySentYear: existing?.lastBirthdaySentYear,
       active: b.active !== false,
     };
 
@@ -917,6 +1101,7 @@ export function registerHrWorkforce(params: {
       mealAllowancePerDay: Math.round(clampNum(b.mealAllowancePerDay, existing.mealAllowancePerDay, 0, 500_000)),
       salesCommissionPct: clampNum(b.salesCommissionPct, existing.salesCommissionPct, 0, 30),
       gradeLevel: Math.round(clampNum(b.gradeLevel, existing.gradeLevel, 1, 5)),
+      birthday: typeof b.birthday === 'string' ? sanitizeStr(b.birthday, 20) || undefined : existing.birthday,
       active: typeof b.active === 'boolean' ? b.active : existing.active,
     };
     await saveState(st, 'employees');
@@ -1193,6 +1378,30 @@ export function registerHrWorkforce(params: {
     };
     st.leaveSwapRequests = [item, ...st.leaveSwapRequests].slice(0, 500);
     await saveState(st, 'leaveSwapRequests');
+
+    try {
+      const shopInfo = await getAuthoritativeShopInfo();
+      const shiftLabel = SHIFT_LABELS[item.shift] || item.shift;
+      const payload = buildLeaveSwapApprovalTelegramPayload({
+        id: item.id,
+        requesterName: item.requesterName,
+        type: item.type,
+        date: item.date,
+        shiftLabel,
+        targetEmployeeName: item.targetEmployeeName,
+        reason: item.reason,
+        brandName: shopInfo.brandName || 'SỢI STORE',
+      });
+      const sent = await sendTelegramApprovalMessage(payload.text, payload.replyMarkup, shopInfo);
+      if (sent.sent) {
+        item.telegramChatId = sent.chatId;
+        item.telegramMessageId = sent.messageId;
+        await saveState(st, 'leaveSwapRequests', false);
+      }
+    } catch {
+      // non-blocking telegram notify
+    }
+
     res.status(201).json({ request: item });
   });
 
@@ -1200,41 +1409,38 @@ export function registerHrWorkforce(params: {
     const auth = await requireAdmin(req, res, 'manager');
     if (!auth) return;
     const id = sanitizeStr(req.params.id, 80);
-    const decision = (req.body as Record<string, unknown>).decision === 'rejected' ? 'rejected' : 'approved';
-    const st = loadState();
-    const target = st.leaveSwapRequests.find((r) => r.id === id);
-    if (!target) {
+    const decision = (req.body as Record<string, unknown>).decision === 'rejected' ? 'reject' : 'approve';
+    const result = await decideLeaveSwapInternal(id, decision, auth.email || 'Quản lý');
+    if (result.notFound) {
       res.status(404).json({ error: 'Không tìm thấy đơn nghỉ phép / đổi ca.' });
       return;
     }
-    if (target.status !== 'pending') {
+    if (result.alreadyProcessed) {
       res.status(409).json({ error: 'Đơn này đã được xử lý trước đó.' });
       return;
     }
-    target.status = decision;
-    target.reviewedBy = auth.email || 'Quản lý';
-    target.reviewedAt = new Date().toISOString();
-
-    if (decision === 'approved') {
-      st.shifts = applyApprovedLeaveOrSwapToShifts(st.shifts, target);
-    }
-    await saveState(st, 'leaveSwapDecision');
-    res.json({ request: target, shifts: st.shifts });
+    const st = loadState();
+    res.json({ request: result.item, shifts: st.shifts });
   });
 
   // 8. Salary Advances & Payroll Generate / Publish / Staff Acknowledge
   app.post('/api/hr/advances', async (req: Request, res: Response) => {
-    const auth = await requireAdmin(req, res, 'manager');
+    const auth = await requireAdmin(req, res, 'staff');
     if (!auth) return;
     const b = req.body as Record<string, unknown>;
     const employeeId = sanitizeStr(b.employeeId, 128);
     const employeeEmail = sanitizeStr(b.employeeEmail, 160).toLowerCase();
+    const callerEmail = (auth.email || '').toLowerCase();
+    const isManagerOrOwner = auth.roleTitle === 'owner' || auth.roleTitle === 'manager';
     const month = sanitizeStr(b.month, 10) || new Date().toISOString().slice(0, 7);
     const amount = Math.round(clampNum(b.amount, 0, 50_000, 50_000_000));
     const st = loadState();
-    const emp =
-      st.employees.find((e) => employeeId && e.id === employeeId) ||
-      st.employees.find((e) => employeeEmail && e.email.toLowerCase() === employeeEmail);
+    const emp = isManagerOrOwner
+      ? st.employees.find((e) => employeeId && e.id === employeeId) ||
+        st.employees.find((e) => employeeEmail && e.email.toLowerCase() === employeeEmail) ||
+        st.employees.find((e) => callerEmail && e.email.toLowerCase() === callerEmail)
+      : st.employees.find((e) => callerEmail && e.email.toLowerCase() === callerEmail) ||
+        st.employees.find((e) => employeeId && e.id === employeeId);
     if (!emp) {
       res.status(404).json({ error: 'Không tìm thấy nhân viên. Vui lòng tải lại danh sách nhân sự.' });
       return;
@@ -1250,11 +1456,52 @@ export function registerHrWorkforce(params: {
       month,
       amount,
       reason: sanitizeStr(b.reason, 180) || 'Tạm ứng lương',
+      status: 'pending',
       createdAt: new Date().toISOString(),
     };
     st.advances = [item, ...st.advances].slice(0, 500);
     await saveState(st, 'advances');
+
+    try {
+      const shopInfo = await getAuthoritativeShopInfo();
+      const payload = buildAdvanceApprovalTelegramPayload({
+        id: item.id,
+        employeeName: item.employeeName,
+        month: item.month,
+        amount: item.amount,
+        reason: item.reason,
+        brandName: shopInfo.brandName || 'SỢI STORE',
+      });
+      const sent = await sendTelegramApprovalMessage(payload.text, payload.replyMarkup, shopInfo);
+      if (sent.sent) {
+        item.telegramChatId = sent.chatId;
+        item.telegramMessageId = sent.messageId;
+        await saveState(st, 'advances', false);
+      }
+    } catch {
+      // non-blocking telegram notify
+    }
+
     res.status(201).json({ advance: item });
+  });
+
+  app.post('/api/hr/advances/:id/decide', async (req: Request, res: Response) => {
+    const auth = await requireAdmin(req, res, 'manager');
+    if (!auth) return;
+    const id = sanitizeStr(req.params.id, 80);
+    const b = (req.body || {}) as Record<string, unknown>;
+    const decision = b.decision === 'rejected' ? 'reject' : 'approve';
+    const rejectedReason = sanitizeStr(b.rejectedReason, 200);
+    const result = await decideAdvanceInternal(id, decision, auth.email || 'Quản lý', rejectedReason);
+    if (result.notFound) {
+      res.status(404).json({ error: 'Không tìm thấy yêu cầu tạm ứng lương.' });
+      return;
+    }
+    if (result.alreadyProcessed) {
+      res.status(409).json({ error: 'Yêu cầu tạm ứng này đã được xử lý trước đó.' });
+      return;
+    }
+    res.json({ advance: result.item });
   });
 
   app.post('/api/hr/payroll/generate', async (req: Request, res: Response) => {
@@ -1281,6 +1528,8 @@ export function registerHrWorkforce(params: {
         attendance: st.attendance,
         kpis: st.roleKpis,
         advances: st.advances,
+        otRequests: st.otRequests,
+        otHourlyRate: st.config.defaultOtHourlyRate ?? DEFAULT_OT_HOURLY_RATE,
         attributedSalesRevenue: rev,
       });
       const isPub = publishNow || existing?.status === 'published';
@@ -1319,6 +1568,33 @@ export function registerHrWorkforce(params: {
     res.json({ payslip: p });
   });
 
+  app.post('/api/hr/payslips/:id/send-email', async (req: Request, res: Response) => {
+    const auth = await requireAdmin(req, res, 'manager');
+    if (!auth) return;
+    const id = sanitizeStr(req.params.id, 80);
+    const st = loadState();
+    const p = st.payslips.find((item) => item.id === id);
+    if (!p) {
+      res.status(404).json({ error: 'Không tìm thấy phiếu lương.' });
+      return;
+    }
+    const shopInfo = await getAuthoritativeShopInfo();
+    const result = await sendPayslipEmail(p, shopInfo);
+    if (!result.ok) {
+      res.status(400).json({
+        ok: false,
+        error: result.error || 'Không thể gửi email phiếu lương qua Resend.',
+        email: result,
+      });
+      return;
+    }
+    p.status = 'published';
+    p.publishedAt = p.publishedAt || new Date().toISOString();
+    p.sentToEmail = p.employeeEmail;
+    await saveState(st, 'payslipEmail');
+    res.json({ ok: true, payslip: p, email: result });
+  });
+
   app.post('/api/hr/payslips/:id/ack', async (req: Request, res: Response) => {
     const auth = await requireAdmin(req, res, 'staff');
     if (!auth) return;
@@ -1345,18 +1621,164 @@ export function registerHrWorkforce(params: {
     res.json({ payslip: p });
   });
 
+  // 8B. OT Requests (50k/hour default) & 1-Tap Telegram Bot Approval
+  app.post('/api/hr/ot-requests', async (req: Request, res: Response) => {
+    const auth = await requireAdmin(req, res, 'staff');
+    if (!auth) return;
+    const b = (req.body || {}) as Record<string, unknown>;
+    const date = sanitizeStr(b.date, 16);
+    const startTime = sanitizeStr(b.startTime, 8);
+    const endTime = sanitizeStr(b.endTime, 8);
+    const workDescription = sanitizeStr(b.workDescription, 500);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: 'Vui lòng chọn ngày OT hợp lệ (YYYY-MM-DD).' });
+      return;
+    }
+    const computedHours = computeOtHoursFromRange(startTime, endTime);
+    if (computedHours <= 0 || computedHours > 16) {
+      res.status(400).json({ error: 'Vui lòng nhập giờ bắt đầu và giờ kết thúc OT hợp lệ (tối đa 16 giờ).' });
+      return;
+    }
+    if (workDescription.length < 3) {
+      res.status(400).json({ error: 'Vui lòng nhập nội dung công việc đã làm khi tăng ca.' });
+      return;
+    }
+
+    const st = loadState();
+    const callerEmail = (auth.email || '').toLowerCase();
+    const requestedEmpId = sanitizeStr(b.employeeId, 80);
+    const isManagerOrOwner = auth.roleTitle === 'owner' || auth.roleTitle === 'manager';
+
+    let emp = isManagerOrOwner && requestedEmpId
+      ? st.employees.find((e) => e.id === requestedEmpId)
+      : undefined;
+    if (!emp && callerEmail && callerEmail !== 'admin-gate') {
+      emp = st.employees.find((e) => e.email.toLowerCase() === callerEmail);
+    }
+    if (!emp && isManagerOrOwner) {
+      emp = st.employees[0];
+    }
+
+    const employeeId = emp?.id || `emp-${crypto.createHash('sha1').update(callerEmail || 'staff').digest('hex').slice(0, 8)}`;
+    const employeeEmail = emp?.email || callerEmail || 'staff@soistore.id.vn';
+    const employeeName = emp?.fullName || sanitizeStr(b.employeeName, 80) || employeeEmail.split('@')[0] || 'Nhân viên';
+    const positionLabel = emp
+      ? STAFF_POSITION_LABELS[emp.position] || emp.position
+      : auth.roleTitle === 'owner'
+        ? 'Chủ shop'
+        : auth.roleTitle === 'manager'
+          ? 'Quản lý ca'
+          : 'Nhân viên';
+
+    const ratePerHour = Math.max(
+      0,
+      Math.round(st.config.defaultOtHourlyRate ?? DEFAULT_OT_HOURLY_RATE),
+    );
+    const estimatedPay = Math.round(computedHours * ratePerHour);
+    const nowIso = new Date().toISOString();
+
+    const otRecord: OtRequestRecord = {
+      id: `ot-${crypto.randomBytes(5).toString('hex')}`,
+      employeeId,
+      employeeEmail,
+      employeeName,
+      positionLabel,
+      date,
+      startTime,
+      endTime,
+      hours: computedHours,
+      ratePerHour,
+      estimatedPay,
+      workDescription,
+      status: 'pending',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    st.otRequests = [otRecord, ...st.otRequests].slice(0, 1000);
+    await saveState(st, 'otRequests');
+
+    let telegramResult: { sent: boolean; warning?: string } = { sent: false };
+    try {
+      const shopInfo = await getAuthoritativeShopInfo();
+      const sentRes = await sendTelegramOtApprovalMessage(otRecord, shopInfo);
+      telegramResult = { sent: sentRes.sent, warning: sentRes.warning };
+      if (sentRes.sent) {
+        otRecord.telegramChatId = sentRes.chatId;
+        otRecord.telegramMessageId = sentRes.messageId;
+        otRecord.updatedAt = new Date().toISOString();
+        await saveState(st, 'otRequests', false);
+      }
+    } catch {
+      telegramResult = { sent: false, warning: 'Không gửi được thông báo Telegram.' };
+    }
+
+    res.status(201).json({ otRequest: otRecord, telegram: telegramResult });
+  });
+
+  app.post('/api/hr/ot-requests/:id/decide', async (req: Request, res: Response) => {
+    const auth = await requireAdmin(req, res, 'manager');
+    if (!auth) return;
+    const id = sanitizeStr(req.params.id, 80);
+    const b = (req.body || {}) as Record<string, unknown>;
+    const decision = b.decision === 'rejected' ? 'reject' : 'approve';
+    const rejectedReason = sanitizeStr(b.rejectedReason, 240);
+    const result = await decideOtInternal(id, decision, auth.email || 'Quản lý', rejectedReason);
+    if (result.notFound) {
+      res.status(404).json({ error: 'Không tìm thấy báo cáo OT.' });
+      return;
+    }
+    if (result.alreadyProcessed) {
+      res.status(409).json({ error: 'Báo cáo OT này đã được xử lý trước đó.' });
+      return;
+    }
+    res.json({ otRequest: result.item });
+  });
+
+  app.get('/api/admin/telegram/status', async (req: Request, res: Response) => {
+    const auth = await requireAdmin(req, res, 'manager');
+    if (!auth) return;
+    const shopInfo = await getAuthoritativeShopInfo();
+    const creds = resolveTelegramCredentials(shopInfo);
+    res.json({
+      botTokenConfigured: Boolean(creds.botToken),
+      tokenSource: creds.tokenSource,
+      chatIdConfigured: Boolean(creds.chatId),
+      webhookSecretConfigured: Boolean(creds.webhookSecret),
+      webhookUrl: `${resolvePublicStoreUrl()}/api/telegram/webhook`,
+    });
+  });
+
+  app.post('/api/admin/telegram/register-webhook', async (req: Request, res: Response) => {
+    const auth = await requireAdmin(req, res, 'manager');
+    if (!auth) return;
+    const shopInfo = await getAuthoritativeShopInfo();
+    const result = await registerTelegramWebhook(shopInfo);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
   // 9. Role KPI Auto-Scoring & Quarterly Competency Review
   app.post('/api/hr/kpi/evaluate', async (req: Request, res: Response) => {
-    const auth = await requireAdmin(req, res, 'manager');
+    const auth = await requireAdmin(req, res, 'staff');
     if (!auth) return;
     const b = req.body as Record<string, unknown>;
     const employeeId = sanitizeStr(b.employeeId, 128);
     const employeeEmail = sanitizeStr(b.employeeEmail, 160).toLowerCase();
+    const callerEmail = (auth.email || '').toLowerCase();
+    const isManagerOrOwner = auth.roleTitle === 'owner' || auth.roleTitle === 'manager';
     const month = sanitizeStr(b.month, 10) || new Date().toISOString().slice(0, 7);
     const st = loadState();
-    const emp =
-      st.employees.find((e) => employeeId && e.id === employeeId) ||
-      st.employees.find((e) => employeeEmail && e.email.toLowerCase() === employeeEmail);
+    const emp = isManagerOrOwner
+      ? st.employees.find((e) => employeeId && e.id === employeeId) ||
+        st.employees.find((e) => employeeEmail && e.email.toLowerCase() === employeeEmail) ||
+        st.employees.find((e) => callerEmail && e.email.toLowerCase() === callerEmail)
+      : st.employees.find((e) => callerEmail && e.email.toLowerCase() === callerEmail) ||
+        st.employees.find((e) => employeeId && e.id === employeeId);
     if (!emp) {
       res.status(404).json({ error: 'Không tìm thấy nhân viên. Vui lòng tải lại danh sách nhân sự.' });
       return;
@@ -1388,6 +1810,7 @@ export function registerHrWorkforce(params: {
       baseBonusPool,
     });
 
+    const initialStatus: 'pending' | 'approved' = isManagerOrOwner && b.autoApprove === true ? 'approved' : 'pending';
     const record: RoleKpiEvaluation = {
       id: `kpi-${month}-${emp.id}`,
       employeeId: emp.id,
@@ -1407,12 +1830,57 @@ export function registerHrWorkforce(params: {
       grade: scored.grade,
       bonusAmount: scored.bonusAmount,
       note: sanitizeStr(b.note, 200),
+      status: initialStatus,
       evaluatedAt: new Date().toISOString(),
     };
 
     st.roleKpis = [record, ...st.roleKpis.filter((k) => k.id !== record.id)].slice(0, 500);
     await saveState(st, 'roleKpis');
+
+    if (initialStatus === 'pending') {
+      try {
+        const shopInfo = await getAuthoritativeShopInfo();
+        const roleLabel = role === 'warehouse' ? 'Kho vận' : role === 'cskh' ? 'CSKH' : 'Quản lý';
+        const payload = buildKpiApprovalTelegramPayload({
+          id: record.id,
+          staffName: record.employeeName,
+          dateOrMonth: `Tháng ${record.month}`,
+          shiftOrRoleLabel: `KPI ${roleLabel}`,
+          summaryLine: `Điểm ${record.score}/100 (Hạng ${record.grade}) · Thưởng dự kiến +${Math.round(record.bonusAmount).toLocaleString('vi-VN')}đ`,
+          note: record.note,
+          brandName: shopInfo.brandName || 'SỢI STORE',
+        });
+        const sent = await sendTelegramApprovalMessage(payload.text, payload.replyMarkup, shopInfo);
+        if (sent.sent) {
+          record.telegramChatId = sent.chatId;
+          record.telegramMessageId = sent.messageId;
+          await saveState(st, 'roleKpis', false);
+        }
+      } catch {
+        // non-blocking telegram notify
+      }
+    }
+
     res.status(201).json({ kpi: record });
+  });
+
+  app.post('/api/hr/kpi/:id/decide', async (req: Request, res: Response) => {
+    const auth = await requireAdmin(req, res, 'manager');
+    if (!auth) return;
+    const id = sanitizeStr(req.params.id, 120);
+    const b = (req.body || {}) as Record<string, unknown>;
+    const decision = b.decision === 'rejected' ? 'reject' : 'approve';
+    const rejectedReason = sanitizeStr(b.rejectedReason, 200);
+    const result = await decideRoleKpiInternal(id, decision, auth.email || 'Quản lý', rejectedReason);
+    if (result.notFound) {
+      res.status(404).json({ error: 'Không tìm thấy đánh giá KPI.' });
+      return;
+    }
+    if (result.alreadyProcessed) {
+      res.status(409).json({ error: 'KPI này đã được xử lý trước đó.' });
+      return;
+    }
+    res.json({ kpi: result.item });
   });
 
   app.post('/api/hr/reviews', async (req: Request, res: Response) => {
@@ -1511,31 +1979,75 @@ export function registerHrWorkforce(params: {
     res.status(201).json({ notice });
   });
 
-  app.patch('/api/hr/notices/:id', async (req: Request, res: Response) => {
+  const updateNoticeRecord = async (req: Request, res: Response) => {
     const auth = await requireAdmin(req, res, 'manager');
     if (!auth) return;
     const id = sanitizeStr(req.params.id, 80);
-    const b = req.body as Record<string, unknown>;
+    const b = (req.body || {}) as Record<string, unknown>;
     const st = loadState();
     const n = st.notices.find((item) => item.id === id);
     if (!n) {
       res.status(404).json({ error: 'Không tìm thấy thông báo.' });
       return;
     }
+    if (typeof b.title === 'string') {
+      const nextTitle = sanitizeStr(b.title, 120);
+      if (!nextTitle) {
+        res.status(400).json({ error: 'Tiêu đề thông báo không được để trống.' });
+        return;
+      }
+      n.title = nextTitle;
+    }
+    if (typeof b.content === 'string') {
+      const nextContent = sanitizeStr(b.content, 800);
+      if (!nextContent) {
+        res.status(400).json({ error: 'Nội dung thông báo không được để trống.' });
+        return;
+      }
+      n.content = nextContent;
+    }
+    if (typeof b.category === 'string') {
+      const catRaw = sanitizeStr(b.category, 20);
+      if (['policy', 'monthly_goal', 'spot_bonus', 'ops'].includes(catRaw)) {
+        n.category = catRaw as NoticeCategory;
+      }
+    }
     if (typeof b.pinned === 'boolean') n.pinned = b.pinned;
+    if ('spotBonusRule' in b) {
+      n.spotBonusRule = typeof b.spotBonusRule === 'string' ? sanitizeStr(b.spotBonusRule, 160) || undefined : undefined;
+    }
+    if ('monthlyTargetRevenue' in b) {
+      const targetNum = Number(b.monthlyTargetRevenue);
+      n.monthlyTargetRevenue =
+        n.category === 'monthly_goal' && Number.isFinite(targetNum) && targetNum > 0
+          ? Math.round(clampNum(targetNum, 0, 0, 5_000_000_000))
+          : undefined;
+    } else if (n.category !== 'monthly_goal') {
+      n.monthlyTargetRevenue = undefined;
+    }
     await saveState(st, 'notices');
-    res.json({ notice: n });
-  });
+    res.json({ ok: true, notice: n });
+  };
 
-  app.delete('/api/hr/notices/:id', async (req: Request, res: Response) => {
+  const deleteNoticeRecord = async (req: Request, res: Response) => {
     const auth = await requireAdmin(req, res, 'manager');
     if (!auth) return;
     const id = sanitizeStr(req.params.id, 80);
     const st = loadState();
+    const exists = st.notices.some((item) => item.id === id);
+    if (!exists) {
+      res.status(404).json({ error: 'Không tìm thấy thông báo.' });
+      return;
+    }
     st.notices = st.notices.filter((item) => item.id !== id);
     await saveState(st, 'notices');
-    res.json({ ok: true });
-  });
+    res.json({ ok: true, id });
+  };
+
+  app.patch('/api/hr/notices/:id', updateNoticeRecord);
+  app.put('/api/admin/announcements/:id', updateNoticeRecord);
+  app.delete('/api/hr/notices/:id', deleteNoticeRecord);
+  app.delete('/api/admin/announcements/:id', deleteNoticeRecord);
 
   app.post('/api/hr/notices/:id/ack', async (req: Request, res: Response) => {
     const auth = await requireAdmin(req, res, 'staff');
@@ -1769,6 +2281,7 @@ export function registerHrWorkforce(params: {
       payslips: st.payslips,
       notices: st.notices,
       leaveSwapRequests: st.leaveSwapRequests,
+      otRequests: st.otRequests,
       updatedAt: st.updatedAt,
     });
   });
@@ -1776,19 +2289,33 @@ export function registerHrWorkforce(params: {
   app.post('/api/hr/workforce/sync-from-cloud', async (req: Request, res: Response) => {
     const auth = await requireAdmin(req, res, 'manager');
     if (!auth) return;
-    const body = (req.body || {}) as Partial<HrWorkforceState>;
+    const rawBody = (req.body || {}) as Record<string, unknown>;
+    const sectionsBag =
+      rawBody.sections && typeof rawBody.sections === 'object'
+        ? (rawBody.sections as Record<string, { config?: Record<string, unknown>; items?: unknown[] }>)
+        : null;
+    const body = rawBody as Partial<HrWorkforceState>;
     const st = loadState();
-    const sanitizedCloud = sanitizeHrWorkforceState({
-      ...st,
-      config: body.config && typeof body.config === 'object' ? { ...st.config, ...body.config } : st.config,
-    });
 
-    if (body.config && typeof body.config === 'object') {
+    const incomingConfig =
+      (sectionsBag?.config?.config && typeof sectionsBag.config.config === 'object'
+        ? sectionsBag.config.config
+        : body.config && typeof body.config === 'object'
+          ? body.config
+          : null);
+
+    if (incomingConfig) {
+      const sanitizedCloud = sanitizeHrWorkforceState({
+        ...st,
+        config: { ...st.config, ...incomingConfig },
+      });
       st.config = sanitizedCloud.config;
     }
 
     for (const section of HR_WORKFORCE_LIST_SECTIONS) {
-      const incoming = body[section];
+      const incoming = sectionsBag
+        ? sectionsBag[section]?.items
+        : body[section];
       if (!Array.isArray(incoming)) continue;
       if (section === 'shifts') {
         st.shifts = mergeHrWorkforceSectionItems(incoming as ShiftAssignment[], st.shifts, 2000);
@@ -1806,12 +2333,15 @@ export function registerHrWorkforce(params: {
         st.notices = mergeHrWorkforceSectionItems(incoming as InternalNoticeRecord[], st.notices, 200);
       } else if (section === 'leaveSwapRequests') {
         st.leaveSwapRequests = mergeHrWorkforceSectionItems(incoming as LeaveSwapRequest[], st.leaveSwapRequests, 500);
+      } else if (section === 'otRequests') {
+        st.otRequests = mergeHrWorkforceSectionItems(incoming as OtRequestRecord[], st.otRequests, 1000);
       }
     }
 
     await saveState(st, 'workforceCloudHydrate', false);
     res.json({
       ok: true,
+      state: st,
       config: st.config,
       shifts: st.shifts,
       attendance: st.attendance,
@@ -1821,9 +2351,424 @@ export function registerHrWorkforce(params: {
       payslips: st.payslips,
       notices: st.notices,
       leaveSwapRequests: st.leaveSwapRequests,
+      otRequests: st.otRequests,
       updatedAt: st.updatedAt,
     });
   });
+
+  async function decideOtInternal(
+    id: string,
+    decision: 'approve' | 'reject',
+    actorLabel: string,
+    rejectedReason?: string,
+  ): Promise<HrDecisionResult<OtRequestRecord>> {
+    const st = loadState();
+    const target = st.otRequests.find((r) => r.id === id);
+    if (!target) return { ok: false, notFound: true, toastText: 'Không tìm thấy báo cáo OT.' };
+    if (target.status !== 'pending') {
+      return {
+        ok: false,
+        alreadyProcessed: true,
+        currentStatus: target.status,
+        item: target,
+        toastText: target.status === 'approved' ? 'Báo cáo OT này đã được duyệt trước đó.' : 'Báo cáo OT này đã bị từ chối trước đó.',
+      };
+    }
+    const nowIso = new Date().toISOString();
+    const hhmm = formatVietnamTimeHHmm(nowIso);
+    const payText = `${Math.round(target.estimatedPay || 0).toLocaleString('vi-VN')}đ`;
+    target.status = decision === 'approve' ? 'approved' : 'rejected';
+    target.approvedBy = actorLabel;
+    target.approvedAt = nowIso;
+    target.updatedAt = nowIso;
+    target.rejectedReason = decision === 'reject' ? (rejectedReason || 'Không duyệt') : undefined;
+    await saveState(st, 'otDecision');
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    const baseText = buildOtTelegramMessageText(target, shopInfo.brandName || 'SỢI STORE');
+    const footer =
+      decision === 'approve'
+        ? `✅ ĐÃ DUYỆT bởi ${actorLabel} lúc ${hhmm} (+${payText})`
+        : `❌ KHÔNG DUYỆT bởi ${actorLabel} lúc ${hhmm}${target.rejectedReason ? ` (${target.rejectedReason})` : ''}`;
+
+    if (target.telegramChatId && target.telegramMessageId) {
+      void editTelegramMessageText(target.telegramChatId, target.telegramMessageId, `${baseText}\n\n${footer}`, shopInfo);
+    }
+
+    const resolveEmpEmail = (params: { employeeId?: string; employeeName?: string; employeeEmail?: string }): string | null => {
+      if (params.employeeEmail && params.employeeEmail.includes('@')) return params.employeeEmail.trim().toLowerCase();
+      const stateNow = loadState();
+      const byId = params.employeeId
+        ? stateNow.employees.find((e) => e.id === params.employeeId)
+        : undefined;
+      if (byId?.email) return byId.email.trim().toLowerCase();
+      const cleanName = (params.employeeName || '').trim().toLowerCase();
+      if (cleanName) {
+        const byName = stateNow.employees.find((e) => e.fullName.trim().toLowerCase() === cleanName);
+        if (byName?.email) return byName.email.trim().toLowerCase();
+      }
+      return null;
+    };
+
+    const targetEmail = resolveEmpEmail({
+      employeeId: target.employeeId,
+      employeeName: target.employeeName,
+      employeeEmail: target.employeeEmail,
+    });
+    if (targetEmail) {
+      void sendHrDecisionEmail({
+        to: targetEmail,
+        employeeName: target.employeeName,
+        requestKind: 'ot',
+        decision: decision === 'approve' ? 'approved' : 'rejected',
+        detailLines: [
+          `Ngày tăng ca: ${target.date}`,
+          `Khung giờ: ${target.startTime} – ${target.endTime} (${target.hours} giờ)`,
+          `Mức tính OT: ${(target.ratePerHour || DEFAULT_OT_HOURLY_RATE).toLocaleString('vi-VN')}₫/giờ · Dự kiến ${payText}`,
+          target.workDescription ? `Nội dung công việc: ${target.workDescription}` : '',
+        ],
+        approverName: actorLabel,
+        decidedAtVn: formatVietnamTimestamp(nowIso),
+        note: target.rejectedReason,
+        shopInfo,
+      }).catch((err) => {
+        console.error('[HR Email] Failed to send OT decision email:', err instanceof Error ? err.message : err);
+      });
+    }
+
+    return {
+      ok: true,
+      item: target,
+      toastText: decision === 'approve' ? `✅ Đã duyệt OT (+${payText})` : '❌ Đã từ chối báo cáo OT',
+      telegramFooter: footer,
+      telegramChatId: target.telegramChatId,
+      telegramMessageId: target.telegramMessageId,
+      telegramBaseText: baseText,
+    };
+  }
+
+  async function decideLeaveSwapInternal(
+    id: string,
+    decision: 'approve' | 'reject',
+    actorLabel: string,
+  ): Promise<HrDecisionResult<LeaveSwapRequest>> {
+    const st = loadState();
+    const target = st.leaveSwapRequests.find((r) => r.id === id);
+    if (!target) return { ok: false, notFound: true, toastText: 'Không tìm thấy đơn nghỉ phép / đổi ca.' };
+    if (target.status !== 'pending') {
+      return {
+        ok: false,
+        alreadyProcessed: true,
+        currentStatus: target.status,
+        item: target,
+        toastText: target.status === 'approved' ? 'Đơn này đã được duyệt trước đó.' : 'Đơn này đã bị từ chối trước đó.',
+      };
+    }
+    const nowIso = new Date().toISOString();
+    const hhmm = formatVietnamTimeHHmm(nowIso);
+    target.status = decision === 'approve' ? 'approved' : 'rejected';
+    target.reviewedBy = actorLabel;
+    target.reviewedAt = nowIso;
+    if (decision === 'approve') {
+      st.shifts = applyApprovedLeaveOrSwapToShifts(st.shifts, target);
+    }
+    await saveState(st, 'leaveSwapDecision');
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    const shiftLabel = SHIFT_LABELS[target.shift] || target.shift;
+    const baseText = buildLeaveSwapApprovalTelegramPayload({
+      id: target.id,
+      requesterName: target.requesterName,
+      type: target.type,
+      date: target.date,
+      shiftLabel,
+      targetEmployeeName: target.targetEmployeeName,
+      reason: target.reason,
+      brandName: shopInfo.brandName || 'SỢI STORE',
+    }).text;
+    const footer =
+      decision === 'approve'
+        ? `✅ ĐÃ DUYỆT NGHỈ/ĐỔI CA bởi ${actorLabel} lúc ${hhmm}`
+        : `❌ KHÔNG DUYỆT bởi ${actorLabel} lúc ${hhmm}`;
+
+    if (target.telegramChatId && target.telegramMessageId) {
+      void editTelegramMessageText(target.telegramChatId, target.telegramMessageId, `${baseText}\n\n${footer}`, shopInfo);
+    }
+
+    const empRec = st.employees.find(
+      (e) => e.id === target.requesterId || e.fullName.trim().toLowerCase() === target.requesterName.trim().toLowerCase(),
+    );
+    const requesterEmail = target.requesterEmail || empRec?.email || '';
+    if (requesterEmail) {
+      void sendHrDecisionEmail({
+        to: requesterEmail,
+        employeeName: target.requesterName,
+        requestKind: 'leave_swap',
+        decision: decision === 'approve' ? 'approved' : 'rejected',
+        detailLines: [
+          `Hình thức: ${target.type === 'swap' ? 'Đổi ca' : 'Nghỉ phép'}`,
+          `Ngày áp dụng: ${target.date} · ${shiftLabel}`,
+          target.targetEmployeeName ? `Đổi với nhân sự: ${target.targetEmployeeName}` : '',
+          target.reason ? `Lý do: ${target.reason}` : '',
+        ],
+        approverName: actorLabel,
+        decidedAtVn: formatVietnamTimestamp(nowIso),
+        shopInfo,
+      }).catch((err) => {
+        console.error('[HR Email] Failed to send leave/swap decision email:', err instanceof Error ? err.message : err);
+      });
+    }
+
+    return {
+      ok: true,
+      item: target,
+      toastText: decision === 'approve' ? '✅ Đã duyệt nghỉ/đổi ca' : '❌ Đã từ chối đơn nghỉ/đổi ca',
+      telegramFooter: footer,
+      telegramChatId: target.telegramChatId,
+      telegramMessageId: target.telegramMessageId,
+      telegramBaseText: baseText,
+    };
+  }
+
+  async function decideAdvanceInternal(
+    id: string,
+    decision: 'approve' | 'reject',
+    actorLabel: string,
+    rejectedReason?: string,
+  ): Promise<HrDecisionResult<SalaryAdvanceRecord>> {
+    const st = loadState();
+    const target = st.advances.find((a) => a.id === id);
+    if (!target) return { ok: false, notFound: true, toastText: 'Không tìm thấy yêu cầu tạm ứng lương.' };
+    const currentStatus = target.status || 'approved';
+    if (currentStatus !== 'pending') {
+      return {
+        ok: false,
+        alreadyProcessed: true,
+        currentStatus,
+        item: target,
+        toastText: currentStatus === 'approved' ? 'Yêu cầu tạm ứng này đã được duyệt trước đó.' : 'Yêu cầu tạm ứng này đã bị từ chối trước đó.',
+      };
+    }
+    const nowIso = new Date().toISOString();
+    const hhmm = formatVietnamTimeHHmm(nowIso);
+    const amtText = `${Math.round(target.amount || 0).toLocaleString('vi-VN')}đ`;
+    target.status = decision === 'approve' ? 'approved' : 'rejected';
+    target.approvedBy = actorLabel;
+    target.approvedAt = nowIso;
+    target.rejectedReason = decision === 'reject' ? (rejectedReason || 'Không duyệt') : undefined;
+    await saveState(st, 'advances');
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    const baseText = buildAdvanceApprovalTelegramPayload({
+      id: target.id,
+      employeeName: target.employeeName,
+      month: target.month,
+      amount: target.amount,
+      reason: target.reason,
+      brandName: shopInfo.brandName || 'SỢI STORE',
+    }).text;
+    const footer =
+      decision === 'approve'
+        ? `✅ ĐÃ DUYỆT TẠM ỨNG (${amtText}) bởi ${actorLabel} lúc ${hhmm} · Đã tự động trừ vào bảng lương ${target.month}`
+        : `❌ TỪ CHỐI TẠM ỨNG bởi ${actorLabel} lúc ${hhmm}`;
+
+    if (target.telegramChatId && target.telegramMessageId) {
+      void editTelegramMessageText(target.telegramChatId, target.telegramMessageId, `${baseText}\n\n${footer}`, shopInfo);
+    }
+
+    const empRec = st.employees.find(
+      (e) => e.id === target.employeeId || e.fullName.trim().toLowerCase() === target.employeeName.trim().toLowerCase(),
+    );
+    if (empRec?.email) {
+      void sendHrDecisionEmail({
+        to: empRec.email,
+        employeeName: target.employeeName,
+        requestKind: 'advance',
+        decision: decision === 'approve' ? 'approved' : 'rejected',
+        detailLines: [
+          `Kỳ lương: ${target.month}`,
+          `Số tiền tạm ứng: ${amtText}`,
+          target.reason ? `Lý do: ${target.reason}` : '',
+        ],
+        approverName: actorLabel,
+        decidedAtVn: formatVietnamTimestamp(nowIso),
+        note: target.rejectedReason,
+        shopInfo,
+      }).catch((err) => {
+        console.error('[HR Email] Failed to send advance decision email:', err instanceof Error ? err.message : err);
+      });
+    }
+
+    return {
+      ok: true,
+      item: target,
+      toastText: decision === 'approve' ? `✅ Đã duyệt ứng ${amtText}` : '❌ Đã từ chối tạm ứng',
+      telegramFooter: footer,
+      telegramChatId: target.telegramChatId,
+      telegramMessageId: target.telegramMessageId,
+      telegramBaseText: baseText,
+    };
+  }
+
+  async function decideRoleKpiInternal(
+    id: string,
+    decision: 'approve' | 'reject',
+    actorLabel: string,
+    rejectedReason?: string,
+  ): Promise<HrDecisionResult<RoleKpiEvaluation>> {
+    const st = loadState();
+    const target = st.roleKpis.find((k) => k.id === id);
+    if (!target) return { ok: false, notFound: true, toastText: 'Không tìm thấy đánh giá KPI.' };
+    const currentStatus = target.status || 'approved';
+    if (currentStatus !== 'pending') {
+      return {
+        ok: false,
+        alreadyProcessed: true,
+        currentStatus,
+        item: target,
+        toastText: currentStatus === 'approved' ? 'KPI này đã được duyệt trước đó.' : 'KPI này đã bị từ chối trước đó.',
+      };
+    }
+    const nowIso = new Date().toISOString();
+    const hhmm = formatVietnamTimeHHmm(nowIso);
+    target.status = decision === 'approve' ? 'approved' : 'rejected';
+    target.approvedBy = actorLabel;
+    target.approvedAt = nowIso;
+    target.rejectedReason = decision === 'reject' ? (rejectedReason || 'Không duyệt') : undefined;
+    await saveState(st, 'roleKpis');
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    const roleLabel = target.role === 'warehouse' ? 'Kho vận' : target.role === 'cskh' ? 'CSKH' : 'Quản lý';
+    const baseText = buildKpiApprovalTelegramPayload({
+      id: target.id,
+      staffName: target.employeeName,
+      dateOrMonth: `Tháng ${target.month}`,
+      shiftOrRoleLabel: `KPI ${roleLabel}`,
+      summaryLine: `Điểm ${target.score}/100 (Hạng ${target.grade}) · Thưởng +${Math.round(target.bonusAmount).toLocaleString('vi-VN')}đ`,
+      note: target.note,
+      brandName: shopInfo.brandName || 'SỢI STORE',
+    }).text;
+    const footer =
+      decision === 'approve'
+        ? `✅ ĐÃ DUYỆT KPI bởi ${actorLabel} lúc ${hhmm}`
+        : `❌ KHÔNG DUYỆT KPI bởi ${actorLabel} lúc ${hhmm}`;
+
+    if (target.telegramChatId && target.telegramMessageId) {
+      void editTelegramMessageText(target.telegramChatId, target.telegramMessageId, `${baseText}\n\n${footer}`, shopInfo);
+    }
+
+    const empRec = st.employees.find(
+      (e) => e.id === target.employeeId || e.fullName.trim().toLowerCase() === target.employeeName.trim().toLowerCase(),
+    );
+    if (empRec?.email) {
+      void sendHrDecisionEmail({
+        to: empRec.email,
+        employeeName: target.employeeName,
+        requestKind: 'role_kpi',
+        decision: decision === 'approve' ? 'approved' : 'rejected',
+        detailLines: [
+          `Kỳ đánh giá: Tháng ${target.month} · Vai trò ${roleLabel}`,
+          `Điểm KPI: ${target.score}/100 (Hạng ${target.grade})`,
+          `Thưởng dự kiến: +${Math.round(target.bonusAmount || 0).toLocaleString('vi-VN')}₫`,
+          target.note ? `Nhận xét: ${target.note}` : '',
+        ],
+        approverName: actorLabel,
+        decidedAtVn: formatVietnamTimestamp(nowIso),
+        note: target.rejectedReason,
+        shopInfo,
+      }).catch((err) => {
+        console.error('[HR Email] Failed to send role KPI decision email:', err instanceof Error ? err.message : err);
+      });
+    }
+
+    return {
+      ok: true,
+      item: target,
+      toastText: decision === 'approve' ? '✅ Đã duyệt KPI' : '❌ Đã từ chối KPI',
+      telegramFooter: footer,
+      telegramChatId: target.telegramChatId,
+      telegramMessageId: target.telegramMessageId,
+      telegramBaseText: baseText,
+    };
+  }
+
+  activeHrApprovalBridge = {
+    decideOt: decideOtInternal,
+    decideLeaveSwap: decideLeaveSwapInternal,
+    decideAdvance: decideAdvanceInternal,
+    decideRoleKpi: decideRoleKpiInternal,
+    findEmployeeEmail: (params) => {
+      if (params.employeeEmail && params.employeeEmail.includes('@')) {
+        return params.employeeEmail.trim().toLowerCase();
+      }
+      const st = loadState();
+      if (params.employeeId) {
+        const byId = st.employees.find((e) => e.id === params.employeeId);
+        if (byId?.email) return byId.email.trim().toLowerCase();
+      }
+      const cleanName = (params.employeeName || '').trim().toLowerCase();
+      if (cleanName) {
+        const byName = st.employees.find((e) => e.fullName.trim().toLowerCase() === cleanName);
+        if (byName?.email) return byName.email.trim().toLowerCase();
+      }
+      return null;
+    },
+    getPendingSnapshot: () => {
+      const st = filterHrStateToRealEmployees(loadState());
+      return {
+        otRequests: st.otRequests.filter((r) => r.status === 'pending'),
+        leaveSwapRequests: st.leaveSwapRequests.filter((r) => r.status === 'pending'),
+        advances: st.advances.filter((a) => a.status === 'pending'),
+        roleKpis: st.roleKpis.filter((k) => k.status === 'pending'),
+      };
+    },
+    getDailySnapshot: (dateYmd: string) => {
+      const st = filterHrStateToRealEmployees(loadState());
+      return {
+        attendanceRecords: st.attendance.filter((a) => a.date === dateYmd),
+        otRequests: st.otRequests.filter((r) => r.date === dateYmd),
+        activeEmployees: st.employees
+          .filter((e) => e.active !== false)
+          .map((e) => ({ id: e.id, email: e.email, fullName: e.fullName, active: e.active })),
+      };
+    },
+    cleanupDemoHr: async () => {
+      const before = loadState();
+      const cleaned = filterHrStateToRealEmployees(before);
+      const keptEmpIds = new Set(cleaned.employees.map((e) => e.id));
+      const deletedEmployees = before.employees.filter((e) => !keptEmpIds.has(e.id));
+      const result: HrDemoCleanupResult = {
+        employeesDeleted: deletedEmployees.length,
+        deletedEmployeeNames: deletedEmployees.map((e) => e.fullName || e.email || e.id),
+        attendanceDeleted: Math.max(0, before.attendance.length - cleaned.attendance.length),
+        shiftsDeleted: Math.max(0, before.shifts.length - cleaned.shifts.length),
+        leaveSwapDeleted: Math.max(0, before.leaveSwapRequests.length - cleaned.leaveSwapRequests.length),
+        otDeleted: Math.max(0, before.otRequests.length - cleaned.otRequests.length),
+        advancesDeleted: Math.max(0, before.advances.length - cleaned.advances.length),
+        roleKpisDeleted: Math.max(0, before.roleKpis.length - cleaned.roleKpis.length),
+        quarterlyReviewsDeleted: Math.max(0, before.quarterlyReviews.length - cleaned.quarterlyReviews.length),
+        payslipsDeleted: Math.max(0, before.payslips.length - cleaned.payslips.length),
+        noticesDeleted: Math.max(0, before.notices.length - cleaned.notices.length),
+        totalDeleted: 0,
+      };
+      result.totalDeleted =
+        result.employeesDeleted +
+        result.attendanceDeleted +
+        result.shiftsDeleted +
+        result.leaveSwapDeleted +
+        result.otDeleted +
+        result.advancesDeleted +
+        result.roleKpisDeleted +
+        result.quarterlyReviewsDeleted +
+        result.payslipsDeleted +
+        result.noticesDeleted;
+
+      if (result.totalDeleted > 0) {
+        await saveState(cleaned, 'init', true);
+      }
+      return result;
+    },
+  };
 
   return {
     isDeviceSessionRevoked,

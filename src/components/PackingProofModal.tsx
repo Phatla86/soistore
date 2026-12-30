@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Check, CheckSquare, Loader2, ShieldCheck, Square, Upload, X } from 'lucide-react';
+import { BodyPortal } from './BodyPortal';
 import { useApp } from '../contexts/AppContext';
 import type { Order } from '../types';
 import { formatVND, isSafeImageUrl } from '../utils/commerce';
@@ -130,8 +131,9 @@ export function PackingProofModal({ order, open, onClose }: PackingProofModalPro
   const allChecked = order.items.length > 0 && checkedCount === order.items.length;
 
   return (
-    <div
-      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/55 backdrop-blur-[2px] sm:items-center sm:p-4"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 pt-[calc(1rem+env(safe-area-inset-top,0px))] backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Chụp ảnh đóng gói đơn ${order.orderCode}`}
@@ -140,7 +142,7 @@ export function PackingProofModal({ order, open, onClose }: PackingProofModalPro
       }}
     >
       <div
-        className="soi-sheet-in flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:max-w-xl sm:rounded-2xl"
+        className="soi-sheet-in flex max-h-[calc(100dvh-env(safe-area-inset-top,0px)-1rem)] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)] shadow-2xl sm:max-h-[92dvh] sm:max-w-xl sm:rounded-2xl sm:pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
@@ -368,5 +370,6 @@ export function PackingProofModal({ order, open, onClose }: PackingProofModalPro
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

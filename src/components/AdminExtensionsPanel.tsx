@@ -318,15 +318,15 @@ export function AdminExtensionsPanel() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-xl font-bold text-slate-900">Tính năng mở rộng &amp; Vận hành</h2>
-          <p className="text-xs text-slate-500">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
+          <h2 className="font-display text-xl font-bold text-slate-900 break-words">Tính năng mở rộng &amp; Vận hành</h2>
+          <p className="text-xs text-slate-500 break-words">
             CMS trang chủ, Pre-Order Drop, Gallery/Video &amp; CSV, NCC/PO &amp; Tồn chậm, Hỏi đáp Q&amp;A, Hóa đơn VAT, Cohort &amp; AI.
           </p>
         </div>
         {mediaConfig.cloudinaryEnabled ? (
-          <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-700">
+          <span className="self-start rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-700 sm:shrink-0">
             Cloudinary sẵn sàng ({mediaConfig.cloudName})
           </span>
         ) : (
@@ -796,11 +796,11 @@ export function AdminExtensionsPanel() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-display text-base font-bold text-slate-900">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                  <h3 className="min-w-0 flex-1 font-display text-base font-bold text-slate-900 break-words">
                     Cảnh báo tồn kho chậm (&gt;60 ngày) · {deadStock.length} sản phẩm
                   </h3>
-                  <span className="font-mono text-xs font-bold text-amber-800">
+                  <span className="self-start font-mono text-xs font-bold text-amber-800 sm:shrink-0">
                     Vốn đọng: {formatVND(slowStockReport.slowStockCapital)}
                   </span>
                 </div>

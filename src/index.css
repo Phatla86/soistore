@@ -17,6 +17,14 @@
 }
 
 @layer base {
+  html,
+  body {
+    overflow-x: clip;
+    max-width: 100%;
+    touch-action: manipulation;
+    -webkit-text-size-adjust: 100%;
+  }
+
   html {
     background-color: var(--color-canvas);
     color: var(--color-ink);
@@ -28,7 +36,6 @@
   body {
     margin: 0;
     min-height: 100dvh;
-    overflow-x: clip;
     background-color: var(--color-canvas);
     color: var(--color-ink);
     font-size: 14px;
@@ -41,14 +48,6 @@
   a,
   select {
     touch-action: manipulation;
-  }
-
-  @media (max-width: 767px) {
-    input:not([type="checkbox"]):not([type="radio"]),
-    select,
-    textarea {
-      font-size: 16px;
-    }
   }
 
   ::selection {
@@ -70,8 +69,46 @@
   }
 }
 
+/* Hard-block iOS Safari / PWA auto-zoom on form controls & modal horizontal overflow on mobile */
+@media (max-width: 768px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  [role="dialog"],
+  [role="dialog"] > div {
+    max-width: 100vw;
+    box-sizing: border-box;
+  }
+
+  .fixed.inset-0.z-\[60\]:not([data-drawer="edge"]),
+  [role="dialog"].fixed.inset-0:not([data-drawer="edge"]) {
+    padding-top: max(1rem, env(safe-area-inset-top, 0px));
+  }
+}
+
+:root {
+  --app-header-offset: calc(56px + env(safe-area-inset-top, 0px));
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --app-header-offset: calc(64px + env(safe-area-inset-top, 0px));
+  }
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.ios-scroll-pane {
+  -webkit-overflow-scrolling: touch;
 }
 
 .no-scrollbar {
@@ -545,6 +582,21 @@ html.store-dark select {
   animation: soiDrawerIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes soiLeftDrawerIn {
+  from {
+    opacity: 0.7;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.soi-left-drawer-in {
+  animation: soiLeftDrawerIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @keyframes soiModalIn {
   from {
     opacity: 0;
@@ -691,6 +743,7 @@ html.store-dark .soi-bento-flat {
   .soi-drop-in,
   .soi-toast-in,
   .soi-drawer-in,
+  .soi-left-drawer-in,
   .soi-modal-in,
   .soi-sheet-in,
   .soi-badge-pop,
@@ -704,3 +757,326 @@ html.store-dark .soi-bento-flat {
   }
 }
 
+@media print {
+  @page {
+    size: 100mm 150mm;
+    margin: 0;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .a6-packing-slip {
+    width: 100mm !important;
+    min-height: 148mm !important;
+    max-width: 100mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    break-inside: avoid;
+  }
+}
+
+/* Sticky first column for horizontally scrollable data tables in /admin, /staff, /kol & HR */
+.portal-sticky-tables .overflow-x-auto table thead th:first-child:not([colspan]) {
+  position: sticky;
+  left: 0;
+  z-index: 20;
+  background-color: #f8fafc;
+  box-shadow: 2px 0 6px -2px rgba(0, 0, 0, 0.08);
+}
+
+.portal-sticky-tables .overflow-x-auto table tbody td:first-child:not([colspan]) {
+  position: sticky;
+  left: 0;
+  z-index: 10;
+  background-color: #ffffff;
+  box-shadow: 2px 0 6px -2px rgba(0, 0, 0, 0.06);
+}
+
+.portal-sticky-tables .overflow-x-auto table tbody tr:hover td:first-child:not([colspan]) {
+  background-color: #f8fafc;
+}
+
+@media (max-width: 639px) {
+  .portal-sticky-tables .overflow-x-auto table thead th:first-child:not([colspan]),
+  .portal-sticky-tables .overflow-x-auto table tbody td:first-child:not([colspan]) {
+    max-width: 112px;
+  }
+
+  .portal-sticky-tables .overflow-x-auto table thead th:nth-child(2),
+  .portal-sticky-tables .overflow-x-auto table tbody td:nth-child(2) {
+    padding-left: 1rem;
+  }
+}
+
+@media print {
+  .portal-sticky-tables .overflow-x-auto table thead th:first-child,
+  .portal-sticky-tables .overflow-x-auto table tbody td:first-child {
+    position: static !important;
+    box-shadow: none !important;
+  }
+}
+
+/* iOS Safari intrinsic width normalization for date/time inputs */
+.ot-ios-input,
+input[type='date'].ot-ios-input,
+input[type='time'].ot-ios-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+}
+
+input[type='date'].ot-ios-input::-webkit-date-and-time-value,
+input[type='time'].ot-ios-input::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.25rem;
+}
+
+input[type='date'].ot-ios-input::-webkit-datetime-edit,
+input[type='time'].ot-ios-input::-webkit-datetime-edit {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+}
+
+input[type='date'].ot-ios-input::-webkit-datetime-edit-fields-wrapper,
+input[type='time'].ot-ios-input::-webkit-datetime-edit-fields-wrapper {
+  min-width: 0;
+  padding: 0;
+}
+
+/* Single Source of Truth: Thermal Receipt Preview & Print (K80 / K58) */
+.receipt-sheet {
+  margin: 0 auto;
+  background: #ffffff;
+  color: #000000;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Plus Jakarta Sans', Arial, sans-serif;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.1);
+}
+
+.receipt-k80 {
+  width: 72mm;
+  max-width: 100%;
+  padding: 3mm 2mm;
+  font-size: 11.5px;
+}
+
+.receipt-k58 {
+  width: 48mm;
+  max-width: 100%;
+  padding: 2.5mm 1.5mm;
+  font-size: 10.5px;
+}
+
+.receipt-header {
+  text-align: center;
+  padding-bottom: 8px;
+}
+
+.receipt-brand {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Plus Jakarta Sans', Arial, sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  color: #000000;
+}
+
+.receipt-k80 .receipt-brand {
+  font-size: 18px;
+}
+
+.receipt-k58 .receipt-brand {
+  font-size: 15px;
+}
+
+.receipt-sub {
+  margin: 2px 0 0;
+  line-height: 1.35;
+  color: #000000;
+}
+
+.receipt-k80 .receipt-sub {
+  font-size: 10.5px;
+}
+
+.receipt-k58 .receipt-sub {
+  font-size: 9.5px;
+}
+
+.receipt-title {
+  margin: 8px 0 0;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #000000;
+}
+
+.receipt-k80 .receipt-title {
+  font-size: 12.5px;
+}
+
+.receipt-k58 .receipt-title {
+  font-size: 11px;
+}
+
+.receipt-divider {
+  border: 0;
+  border-top: 1px dashed #000000;
+  margin: 8px 0;
+}
+
+.receipt-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0;
+}
+
+.receipt-meta-label {
+  flex-shrink: 0;
+}
+
+.receipt-meta-value {
+  text-align: right;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.receipt-item {
+  padding: 4px 0;
+}
+
+.receipt-item + .receipt-item {
+  border-top: 1px dotted #000000;
+}
+
+.receipt-item-name {
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.receipt-item-variant {
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.receipt-item-price-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 1px;
+}
+
+.receipt-item-total {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.receipt-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin: 2px 0;
+}
+
+.receipt-total-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid #000000;
+  font-weight: 800;
+}
+
+.receipt-k80 .receipt-total-row {
+  font-size: 15px;
+}
+
+.receipt-k58 .receipt-total-row {
+  font-size: 13.5px;
+}
+
+.receipt-status-box {
+  margin: 10px auto 0;
+  padding: 4px 8px;
+  border: 1px solid #000000;
+  text-align: center;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.receipt-footer {
+  margin-top: 8px;
+  text-align: center;
+  line-height: 1.45;
+  color: #000000;
+}
+
+.receipt-k80 .receipt-footer {
+  font-size: 10.5px;
+}
+
+.receipt-k58 .receipt-footer {
+  font-size: 9.5px;
+}
+
+.receipt-footer p {
+  margin: 2px 0;
+}
+
+@media print {
+  body:has(.thermal-print-backdrop) > *:not(.thermal-print-backdrop) {
+    display: none;
+  }
+
+  body:has(.thermal-print-backdrop) .thermal-print-backdrop {
+    position: static;
+    display: block;
+    background: #ffffff;
+    padding: 0;
+  }
+
+  body:has(.thermal-print-backdrop) .thermal-print-backdrop > div {
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  body:has(.thermal-print-backdrop) .thermal-print-backdrop > div > *:not(.receipt-preview-stage) {
+    display: none;
+  }
+
+  body:has(.thermal-print-backdrop) .receipt-preview-stage {
+    overflow: visible;
+    background: #ffffff;
+    padding: 0;
+  }
+
+  .receipt-sheet {
+    box-shadow: none;
+    margin: 0 auto;
+    background: #ffffff;
+    color: #000000;
+  }
+}

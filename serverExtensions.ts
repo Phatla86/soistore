@@ -62,6 +62,7 @@ import {
   type LiveOrderHold,
 } from './src/utils/growthAutomation';
 import {
+  deleteCollectionDoc,
   getCollectionDocs,
   getServerStateDoc,
   isFirestoreConnected,
@@ -70,6 +71,105 @@ import {
   syncCollectionDocs,
   toFirestoreTimestamp,
 } from './serverFirestoreStore';
+import { getAuthoritativeShopInfo } from './server/repositories/firestoreRepository';
+import {
+  isValidCustomerEmail,
+  sendGiftCardEmail,
+  sendHrDecisionEmail,
+  sendKolPayoutEmail,
+} from './server/services/emailService';
+import {
+  buildKolPayoutApprovalTelegramPayload,
+  buildKpiApprovalTelegramPayload,
+  editTelegramMessageText,
+  formatVietnamTimeHHmm,
+  sendTelegramApprovalMessage,
+} from './server/services/telegramService';
+import { applyInventoryTransaction, formatVietnamTimestamp } from './server/services/orderStateService';
+import { findHrEmployeeEmail } from './serverHrWorkforce';
+
+export interface ExtensionDecisionResult<T = unknown> {
+  ok: boolean;
+  notFound?: boolean;
+  alreadyProcessed?: boolean;
+  currentStatus?: string;
+  item?: T;
+  extra?: Record<string, unknown>;
+  toastText: string;
+  telegramFooter?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
+  telegramBaseText?: string;
+}
+
+interface ExtensionsApprovalBridge {
+  decideShiftKpi: (id: string, decision: 'approve' | 'reject', actorLabel: string, rejectedReason?: string) => Promise<ExtensionDecisionResult<ShiftKpiRecord>>;
+  decideKolPayout: (id: string, decision: 'approve' | 'reject', actorLabel: string) => Promise<ExtensionDecisionResult<AffiliatePayoutRequest>>;
+  getPendingSnapshot: () => {
+    shiftKpis: ShiftKpiRecord[];
+    payoutRequests: AffiliatePayoutRequest[];
+  };
+  getPosReceiptsSnapshot: () => PosReceiptRecord[];
+  cleanupDemoExtensions: () => Promise<ExtensionsDemoCleanupResult>;
+}
+
+export interface ExtensionsDemoCleanupResult {
+  affiliatesDeleted: number;
+  payoutsDeleted: number;
+  mediaKitDeleted: number;
+  questionsDeleted: number;
+  giftCardsDeleted: number;
+  deletedAffiliateCodes: string[];
+}
+
+let activeExtensionsApprovalBridge: ExtensionsApprovalBridge | null = null;
+
+export async function decideShiftKpi(
+  id: string,
+  decision: 'approve' | 'reject',
+  actorLabel: string,
+  rejectedReason?: string,
+): Promise<ExtensionDecisionResult<ShiftKpiRecord>> {
+  if (!activeExtensionsApprovalBridge) return { ok: false, notFound: true, toastText: 'Hệ thống KPI chưa sẵn sàng.' };
+  return activeExtensionsApprovalBridge.decideShiftKpi(id, decision, actorLabel, rejectedReason);
+}
+
+export async function decideKolPayout(
+  id: string,
+  decision: 'approve' | 'reject',
+  actorLabel: string,
+): Promise<ExtensionDecisionResult<AffiliatePayoutRequest>> {
+  if (!activeExtensionsApprovalBridge) return { ok: false, notFound: true, toastText: 'Hệ thống hoa hồng KOL chưa sẵn sàng.' };
+  return activeExtensionsApprovalBridge.decideKolPayout(id, decision, actorLabel);
+}
+
+export function getExtensionsPendingApprovalsSnapshot() {
+  if (!activeExtensionsApprovalBridge) {
+    return { shiftKpis: [], payoutRequests: [] };
+  }
+  return activeExtensionsApprovalBridge.getPendingSnapshot();
+}
+
+export function getPosReceiptsSnapshot(): PosReceiptRecord[] {
+  if (!activeExtensionsApprovalBridge) {
+    return [];
+  }
+  return activeExtensionsApprovalBridge.getPosReceiptsSnapshot();
+}
+
+export async function cleanupDemoExtensionsData(): Promise<ExtensionsDemoCleanupResult> {
+  if (!activeExtensionsApprovalBridge) {
+    return {
+      affiliatesDeleted: 0,
+      payoutsDeleted: 0,
+      mediaKitDeleted: 0,
+      questionsDeleted: 0,
+      giftCardsDeleted: 0,
+      deletedAffiliateCodes: [],
+    };
+  }
+  return activeExtensionsApprovalBridge.cleanupDemoExtensions();
+}
 
 interface AffiliateVerifierEntry {
   verifierHash?: string;
@@ -288,87 +388,24 @@ async function persistAffiliateAuthToFirestore(authData: AffiliateCredentialsSto
   ]);
 }
 
-function createDemoAffiliate(): AffiliateStat {
-  const now = Date.now();
-  const twelveDaysAgo = new Date(now - 12 * 86400 * 1000).toISOString();
-  const tenDaysAgo = new Date(now - 10 * 86400 * 1000).toISOString();
-  const eightDaysAgo = new Date(now - 8 * 86400 * 1000).toISOString();
-  const twoDaysAgo = new Date(now - 2 * 86400 * 1000).toISOString();
-  const oneHourAgo = new Date(now - 3600 * 1000).toISOString();
-  const base: AffiliateStat = {
-    code: 'KOL-LINHCHI',
-    displayName: 'Linh Chi Minimal',
-    contactPhone: '0909888881',
-    email: 'linhchi.kol@soistudio.vn',
-    bankInfo: 'Vietcombank · ****6868',
-    baseCommissionRatePct: 10,
-    commissionRatePct: 10,
-    clicks: 128,
-    orders: 3,
-    revenueTotal: 1970000,
-    commissionTotal: 197000,
-    commissionPaid: 40000,
-    active: true,
-    notifications: [
-      {
-        id: 'kol-notif-demo-1',
-        title: 'Đơn hàng mới #SOI-LK9205',
-        body: 'Đơn 490.000₫ đã ghi nhận qua link KOL-LINHCHI (đang giao).',
-        type: 'order',
-        createdAt: oneHourAgo,
-      },
-      {
-        id: 'kol-notif-demo-2',
-        title: 'Hoa hồng đơn #SOI-LK9184 đã mở khóa',
-        body: 'Đơn 390.000₫ đã qua 7 ngày kiểm tra đổi/trả và sẵn sàng rút.',
-        type: 'payout',
-        createdAt: twoDaysAgo,
-      },
-    ],
-    createdAt: '2026-12-01T00:00:00.000Z',
-    updatedAt: oneHourAgo,
-  };
-  return recomputeAffiliateStatFromOrders(
-    base,
-    [
-      {
-        orderCode: 'SOI-LK9162',
-        referralCode: 'KOL-LINHCHI',
-        orderTotal: 890000,
-        status: 'delivered',
-        paymentStatus: 'paid',
-        deliveredAt: twelveDaysAgo,
-        createdAt: twelveDaysAgo,
-      },
-      {
-        orderCode: 'SOI-LK9184',
-        referralCode: 'KOL-LINHCHI',
-        orderTotal: 390000,
-        status: 'delivered',
-        paymentStatus: 'paid',
-        deliveredAt: eightDaysAgo,
-        createdAt: tenDaysAgo,
-      },
-      {
-        orderCode: 'SOI-LK9201',
-        referralCode: 'KOL-LINHCHI',
-        orderTotal: 690000,
-        status: 'delivered',
-        paymentStatus: 'paid',
-        deliveredAt: twoDaysAgo,
-        createdAt: twoDaysAgo,
-      },
-      {
-        orderCode: 'SOI-LK9205',
-        referralCode: 'KOL-LINHCHI',
-        orderTotal: 490000,
-        status: 'shipping',
-        paymentStatus: 'unpaid',
-        createdAt: oneHourAgo,
-      },
-    ],
-    oneHourAgo,
-  );
+const DEMO_KOL_CODES = new Set(['KOL-LINHCHI']);
+const DEMO_KOL_MEDIA_KIT_IDS = new Set(['mk-heavy-boxy-01', 'mk-combo-3-02']);
+
+function isDemoId(id: unknown): boolean {
+  if (typeof id !== 'string') return false;
+  const clean = id.trim().toLowerCase();
+  return clean.includes('-seed-') || clean.startsWith('seed-') || clean.startsWith('demo-');
+}
+
+function isDemoAffiliateRecord(aff: Partial<AffiliateStat> | null | undefined, codeKey?: string): boolean {
+  const code = normalizeAffiliateCode(aff?.code || codeKey || '');
+  const email = (aff?.email || '').trim().toLowerCase();
+  if (DEMO_KOL_CODES.has(code)) return true;
+  if (email.endsWith('@soistudio.vn')) return true;
+  if (isDemoId(code)) return true;
+  const raw = aff as (Partial<AffiliateStat> & { isDemo?: boolean; isSeed?: boolean }) | null | undefined;
+  if (raw?.isDemo === true || raw?.isSeed === true) return true;
+  return false;
 }
 
 function defaultExtensions(): StoreExtensionsPayload {
@@ -383,9 +420,7 @@ function defaultExtensions(): StoreExtensionsPayload {
     giftCards: [],
     vatInvoices: [],
     redemptions: [],
-    affiliates: {
-      'KOL-LINHCHI': createDemoAffiliate(),
-    },
+    affiliates: {},
     payoutRequests: [],
     preOrderDrops: DEFAULT_PREORDER_DROPS.map((d) => ({
       ...d,
@@ -399,30 +434,7 @@ function defaultExtensions(): StoreExtensionsPayload {
     pushSubscribers: [],
     adminChecklist: DEFAULT_ADMIN_CHECKLIST.map((item) => ({ ...item })),
     groupOrders: [],
-    kolMediaKit: [
-      {
-        id: 'mk-heavy-boxy-01',
-        title: 'Lookbook Boxy Heavyweight 280GSM — Ảnh Studio',
-        mediaType: 'image',
-        mediaUrl: '/assets/hero_tshirt_campaign.jpg',
-        productCode: 'SOI-280',
-        captionTemplate:
-          'Áo thun Heavyweight Boxy 280GSM từ SỢI Studio — vải cotton chải kỹ dày đứng form, cổ bo dệt khít không bai giãn sau nhiều lần giặt. Nhắn link bên dưới để chọn đúng size của bạn nhé!',
-        hashtags: '#SOIStudio #BoxyTee #Cotton280GSM #OOTDVietnam',
-        updatedAt: '2026-12-20T00:00:00.000Z',
-      },
-      {
-        id: 'mk-combo-3-02',
-        title: 'Kịch bản Reels / TikTok Phối 3 Áo Trơn Basic',
-        mediaType: 'pack',
-        mediaUrl: '',
-        productCode: 'COMBO-3',
-        captionTemplate:
-          '3 ngày phối 3 outfit tối giản chỉ với combo áo thun trơn Heavyweight của SỢI Studio. Đang có ưu đãi Combo 2–3 áo + freeship tại link bio!',
-        hashtags: '#MinimalStyle #OutfitOfTheDay #SOIStudio #ThoiTrangToiGian',
-        updatedAt: '2026-12-20T00:00:00.000Z',
-      },
-    ],
+    kolMediaKit: [],
     liveHolds: [],
     abandonedCarts: [],
   };
@@ -509,16 +521,11 @@ function loadStoreSnapshotForAffiliate(dataDir: string): {
   return { storeFile, store: normalized };
 }
 
-function writeStoreSnapshotForAffiliate(storeFile: string, store: StoreExtensionsPayload) {
+function writeStoreSnapshotForAffiliate(_storeFile: string, store: StoreExtensionsPayload) {
   sharedExtensionsCache = store;
   if (isFirestoreConnected()) {
     void persistExtensionsToFirestore(store, 'affiliates');
-    return;
   }
-  fs.mkdirSync(path.dirname(storeFile), { recursive: true });
-  const tmp = `${storeFile}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmp, storeFile);
 }
 
 function appendKolNotification(
@@ -802,7 +809,9 @@ export function registerStoreExtensions(params: {
     adminGateHeader: unknown,
   ) => Promise<{
     ok: boolean;
+    uid?: string;
     email?: string;
+    displayName?: string;
     roleTitle?: 'owner' | 'manager' | 'staff';
     allowedSections?: string[] | null;
     error?: string;
@@ -1138,12 +1147,7 @@ export function registerStoreExtensions(params: {
     sharedAffiliateAuthCache = authData;
     if (isFirestoreConnected()) {
       await persistAffiliateAuthToFirestore(authData);
-      return;
     }
-    fs.mkdirSync(dataDir, { recursive: true });
-    const tmp = `${affiliateAuthFile}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(authData, null, 2), 'utf8');
-    fs.renameSync(tmp, affiliateAuthFile);
   }
 
   function hashAffiliatePassword(password: string): string {
@@ -1238,11 +1242,6 @@ export function registerStoreExtensions(params: {
     sharedExtensionsCache = data;
     if (isFirestoreConnected()) {
       await persistExtensionsToFirestore(data, reason);
-    } else {
-      fs.mkdirSync(dataDir, { recursive: true });
-      const tmp = `${storeFile}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-      fs.renameSync(tmp, storeFile);
     }
     broadcast({
       type: 'product:updated',
@@ -1514,6 +1513,64 @@ export function registerStoreExtensions(params: {
     res.status(201).json({ article: art });
   });
 
+  app.put('/api/features/articles/:id', async (req: Request, res: Response) => {
+    if (verifyAdminRequest) {
+      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!check.ok) {
+        res.status(401).json({ error: check.error || 'Yêu cầu quyền quản trị để cập nhật bài viết.' });
+        return;
+      }
+    }
+    const rawId = clampStr(req.params.id, 64);
+    const id = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!id) {
+      res.status(400).json({ error: 'Mã bài viết không hợp lệ.' });
+      return;
+    }
+    const b = req.body as Record<string, unknown>;
+    const title = clampStr(b.title, 160);
+    const content = clampStr(b.content, 5000);
+    const coverImageUrl = clampStr(b.coverImageUrl, 500);
+    if (!title || !content) {
+      res.status(400).json({ error: 'Vui lòng nhập tiêu đề và nội dung bài viết.' });
+      return;
+    }
+    if (!isSafeUrl(coverImageUrl)) {
+      res.status(400).json({ error: 'Đường dẫn ảnh bìa không hợp lệ.' });
+      return;
+    }
+    const slug =
+      title
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 60) || id;
+
+    const store = loadStore();
+    const existingIdx = store.articles.findIndex((a) => a.id === id);
+    const existing = existingIdx >= 0 ? store.articles[existingIdx] : null;
+    const updated: JournalArticle = {
+      id,
+      slug,
+      title,
+      category: clampStr(b.category, 40) || existing?.category || 'Phối đồ',
+      readTimeMin: clampNum(b.readTimeMin, existing?.readTimeMin || 3, 1, 30),
+      coverImageUrl,
+      excerpt: clampStr(b.excerpt, 280) || content.slice(0, 140),
+      content,
+      publishedAt: existing?.publishedAt || new Date().toISOString().slice(0, 10),
+    };
+    if (existingIdx >= 0) {
+      store.articles = store.articles.map((a, idx) => (idx === existingIdx ? updated : a));
+    } else {
+      store.articles = [updated, ...store.articles].slice(0, 50);
+    }
+    await saveStore(store, 'articles');
+    res.status(existingIdx >= 0 ? 200 : 201).json({ article: updated, created: existingIdx < 0 });
+  });
+
   app.delete('/api/features/articles/:id', async (req: Request, res: Response) => {
     if (verifyAdminRequest) {
       const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
@@ -1604,12 +1661,16 @@ export function registerStoreExtensions(params: {
 
   // POS Walk-in Receipts
   app.post('/api/features/pos', async (req: Request, res: Response) => {
+    let actorUid = 'pos-cashier';
+    let actorNameFallback = 'Thu ngân';
     if (verifyAdminRequest) {
       const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
       if (!check.ok) {
         res.status(401).json({ error: check.error || 'Yêu cầu quyền thu ngân / quản trị.' });
         return;
       }
+      actorUid = check.uid || actorUid;
+      actorNameFallback = check.displayName || check.email || actorNameFallback;
     }
     const b = req.body as Record<string, unknown>;
     const rawItems = Array.isArray(b.items) ? b.items : [];
@@ -1638,9 +1699,35 @@ export function registerStoreExtensions(params: {
     const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
     const discount = Math.min(subtotal, Math.round(clampNum(b.discount, 0, 0, subtotal)));
     const pm = clampStr(b.paymentMethod, 20);
+    const receiptCode = `POS-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+    const cashierName = clampStr(b.cashierName, 60) || actorNameFallback;
+
+    const invTx = await applyInventoryTransaction({
+      items: items
+        .filter((i) => i.productId)
+        .map((i) => ({
+          productId: i.productId,
+          name: i.name,
+          color: i.color,
+          size: i.size,
+          quantity: i.quantity,
+        })),
+      direction: 'deduct',
+      reason: `Xuất bán tại quầy (POS) #${receiptCode}`,
+      actorUid,
+      actorName: cashierName,
+      enforceAvailability: true,
+    });
+    if (!invTx.ok) {
+      res.status(409).json({
+        error: invTx.error || 'Tồn kho không đủ để hoàn tất hóa đơn POS.',
+      });
+      return;
+    }
+
     const receipt: PosReceiptRecord = {
       id: `pos-${crypto.randomBytes(4).toString('hex')}`,
-      receiptCode: `POS-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      receiptCode,
       items,
       subtotal,
       discount,
@@ -1648,7 +1735,7 @@ export function registerStoreExtensions(params: {
       paymentMethod: pm === 'vietqr' || pm === 'card' ? pm : 'cash',
       customerPhone: clampStr(b.customerPhone, 20),
       note: clampStr(b.note, 240),
-      cashierName: clampStr(b.cashierName, 60) || 'Thu ngân',
+      cashierName,
       createdAt: new Date().toISOString(),
     };
     const store = loadStore();
@@ -1663,7 +1750,10 @@ export function registerStoreExtensions(params: {
         console.warn('[POS Telegram] Lỗi gửi thông báo đơn POS:', err instanceof Error ? err.message : err);
       });
     }
-    res.status(201).json({ receipt });
+    res.status(201).json({
+      receipt,
+      stockDeductedOnServer: invTx.appliedCount > 0 || isFirestoreConnected(),
+    });
   });
 
   // Gift Cards (admin-only issue; public check + redeem at checkout)
@@ -1703,7 +1793,144 @@ export function registerStoreExtensions(params: {
     const store = loadStore();
     store.giftCards = [card, ...store.giftCards].slice(0, 300);
     await saveStore(store, 'giftCards');
-    res.status(201).json({ giftCard: card });
+
+    let emailStatus: 'sent' | 'failed' | 'skipped' = 'skipped';
+    let emailError = '';
+    let emailProvider = '';
+    const recipientEmailTrimmed = (card.recipientEmail || '').trim();
+    if (recipientEmailTrimmed) {
+      if (!isValidCustomerEmail(recipientEmailTrimmed)) {
+        emailStatus = 'failed';
+        emailError = 'Địa chỉ email người nhận không hợp lệ.';
+      } else {
+        try {
+          const shopInfo = getShopInfo ? await getShopInfo() : await getAuthoritativeShopInfo();
+          const mailResult = await sendGiftCardEmail({
+            code: card.code,
+            initialAmount: card.initialAmount,
+            balance: card.balance,
+            recipientName: card.recipientName,
+            recipientEmail: recipientEmailTrimmed,
+            senderName: card.senderName,
+            message: card.message,
+            expiresAt: card.expiresAt,
+            shopInfo,
+          });
+          emailProvider = mailResult.providerLabel || mailResult.provider || '';
+          if (mailResult.ok) {
+            emailStatus = 'sent';
+          } else {
+            emailStatus = 'failed';
+            emailError = mailResult.error || 'Không thể gửi email thẻ quà tặng.';
+          }
+        } catch (err) {
+          emailStatus = 'failed';
+          emailError = err instanceof Error ? err.message : 'Lỗi kết nối dịch vụ email.';
+        }
+      }
+    }
+
+    res.status(201).json({
+      giftCard: card,
+      emailSent: emailStatus === 'sent',
+      emailStatus,
+      emailTo: recipientEmailTrimmed,
+      ...(emailProvider ? { emailProvider } : {}),
+      ...(emailError ? { emailError } : {}),
+    });
+  });
+
+  app.post('/api/admin/gift-cards/:id/resend-email', async (req: Request, res: Response) => {
+    if (verifyAdminRequest) {
+      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!check.ok) {
+        res.status(401).json({ error: check.error || 'Chỉ quản trị viên mới được gửi lại email thẻ quà tặng.' });
+        return;
+      }
+    }
+    const id = clampStr(req.params.id, 64);
+    const store = loadStore();
+    const found = store.giftCards.find((c) => c.id === id);
+    if (!found) {
+      res.status(404).json({ error: 'Không tìm thấy thẻ quà tặng.' });
+      return;
+    }
+    const recipientEmailTrimmed = (found.recipientEmail || '').trim();
+    if (!isValidCustomerEmail(recipientEmailTrimmed)) {
+      res.status(400).json({ error: 'Thẻ quà tặng này chưa có email người nhận hợp lệ.' });
+      return;
+    }
+    try {
+      const shopInfo = getShopInfo ? await getShopInfo() : await getAuthoritativeShopInfo();
+      const mailResult = await sendGiftCardEmail({
+        code: found.code,
+        initialAmount: found.initialAmount,
+        balance: found.balance,
+        recipientName: found.recipientName,
+        recipientEmail: recipientEmailTrimmed,
+        senderName: found.senderName,
+        message: found.message,
+        expiresAt: found.expiresAt,
+        shopInfo,
+      });
+      if (!mailResult.ok) {
+        res.status(502).json({
+          ok: false,
+          emailSent: false,
+          emailStatus: 'failed',
+          error: mailResult.error || 'Không thể gửi email thẻ quà tặng.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        emailSent: true,
+        emailStatus: 'sent',
+        emailTo: recipientEmailTrimmed,
+        emailProvider: mailResult.providerLabel || mailResult.provider || 'Resend API',
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        emailSent: false,
+        emailStatus: 'failed',
+        error: err instanceof Error ? err.message : 'Lỗi kết nối khi gửi lại email.',
+      });
+    }
+  });
+
+  app.delete('/api/admin/gift-cards/:id', async (req: Request, res: Response) => {
+    if (verifyAdminRequest) {
+      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!check.ok) {
+        res.status(401).json({ error: check.error || 'Yêu cầu xác thực quản trị viên.' });
+        return;
+      }
+      const callerRole = String(check.roleTitle || '').trim().toLowerCase();
+      if (callerRole !== 'owner' && callerRole !== 'admin') {
+        res.status(403).json({
+          error: 'Chỉ Admin hoặc Chủ shop (Owner) mới được phép xóa thẻ quà tặng.',
+        });
+        return;
+      }
+    }
+    const id = clampStr(req.params.id, 64);
+    if (!id) {
+      res.status(400).json({ error: 'Mã định danh thẻ quà tặng không hợp lệ.' });
+      return;
+    }
+    const store = loadStore();
+    const targetIndex = store.giftCards.findIndex((c) => c.id === id);
+    if (targetIndex < 0) {
+      res.status(404).json({ error: 'Không tìm thấy thẻ quà tặng.' });
+      return;
+    }
+    const [removed] = store.giftCards.splice(targetIndex, 1);
+    await saveStore(store, 'giftCards');
+    if (isFirestoreConnected()) {
+      await deleteCollectionDoc('giftCards', id);
+    }
+    res.json({ ok: true, deletedId: id, giftCard: removed });
   });
 
   app.patch('/api/features/gift-cards/:id/lock', async (req: Request, res: Response) => {
@@ -2120,36 +2347,9 @@ export function registerStoreExtensions(params: {
     });
   });
 
-  app.post('/api/features/affiliates/demo', async (_req: Request, res: Response) => {
-    const store = loadStore();
-    const authData = loadAffiliateAuth();
-    const demoCode = 'KOL-LINHCHI';
-    if (authData.passwords[demoCode] || authData.deletedCodes.includes(demoCode)) {
-      res.status(403).json({ error: 'Tài khoản mẫu không khả dụng, vui lòng đăng nhập bằng tài khoản của bạn.' });
-      return;
-    }
-    let demoAff = store.affiliates[demoCode];
-    if (!demoAff) {
-      demoAff = createDemoAffiliate();
-      store.affiliates[demoCode] = demoAff;
-      await saveStore(store, 'affiliate:demo-seed');
-    } else if (
-      (demoAff.commissionPaid || 0) > (demoAff.unlockedCommissionTotal ?? 0) &&
-      (demoAff.orders || 0) <= 2 &&
-      store.payoutRequests.filter((p) => p.affiliateCode.toUpperCase() === demoCode).length === 0
-    ) {
-      demoAff = createDemoAffiliate();
-      store.affiliates[demoCode] = demoAff;
-      await saveStore(store, 'affiliate:demo-upgrade');
-    }
-    const summary = computeAffiliateAvailableCommission(demoAff, store.payoutRequests, demoCode);
-    const payouts = store.payoutRequests.filter((p) => p.affiliateCode.toUpperCase() === demoCode);
-    const token = signAffiliateToken(demoCode);
-    res.json({
-      affiliate: decorateAffiliate(demoAff, authData.passwords),
-      summary,
-      payouts,
-      token,
+  app.post('/api/features/affiliates/demo', (_req: Request, res: Response) => {
+    res.status(410).json({
+      error: 'Tài khoản mẫu KOL đã được tắt. Vui lòng đăng nhập hoặc tạo tài khoản CTV / KOL thật.',
     });
   });
 
@@ -2569,6 +2769,28 @@ export function registerStoreExtensions(params: {
     }
     store.payoutRequests = [reqItem, ...store.payoutRequests].slice(0, 300);
     await saveStore(store, 'payoutRequests');
+
+    try {
+      const shopInfo = await getAuthoritativeShopInfo();
+      const payload = buildKolPayoutApprovalTelegramPayload({
+        id: reqItem.id,
+        kolName: reqItem.displayName,
+        affiliateCode: reqItem.affiliateCode,
+        amount: reqItem.amount,
+        bankInfo: reqItem.bankInfo,
+        note: reqItem.note,
+        brandName: shopInfo.brandName || 'SỢI STORE',
+      });
+      const sent = await sendTelegramApprovalMessage(payload.text, payload.replyMarkup, shopInfo);
+      if (sent.sent) {
+        reqItem.telegramChatId = sent.chatId;
+        reqItem.telegramMessageId = sent.messageId;
+        await saveStore(store, 'payoutRequests');
+      }
+    } catch {
+      // non-blocking telegram notify
+    }
+
     res.status(201).json({
       payoutRequest: reqItem,
       summary: computeAffiliateAvailableCommission(aff, store.payoutRequests, code),
@@ -2679,39 +2901,16 @@ export function registerStoreExtensions(params: {
       res.status(400).json({ error: 'Trạng thái không hợp lệ.' });
       return;
     }
-    const store = loadStore();
-    const payout = store.payoutRequests.find((p) => p.id === id);
-    if (!payout) {
+    const result = await decideKolPayoutInternal(id, status === 'paid' ? 'approve' : 'reject', 'Quản trị viên');
+    if (result.notFound) {
       res.status(404).json({ error: 'Không tìm thấy yêu cầu rút hoa hồng.' });
       return;
     }
-    const nowIso = new Date().toISOString();
-    const prevStatus = payout.status;
-    payout.status = status;
-    payout.processedAt = nowIso;
-    const aff = store.affiliates[payout.affiliateCode.toUpperCase()];
-    if (aff && prevStatus === 'pending' && status === 'paid') {
-      aff.commissionPaid = (aff.commissionPaid || 0) + payout.amount;
-      aff.updatedAt = nowIso;
-      const title = 'Đã chuyển khoản hoa hồng thành công';
-      const body = `Yêu cầu rút hoa hồng ${payout.amount.toLocaleString('vi-VN')}₫ của bạn đã được chuyển khoản vào tài khoản ngân hàng. Vui lòng kiểm tra biến động số dư.`;
-      aff.notifications = appendKolNotification(aff, { title, body, type: 'payout' }, nowIso);
-      broadcast({
-        type: 'kol:notification',
-        payload: {
-          recipient: payout.affiliateCode,
-          title,
-          body,
-        },
-        timestamp: Date.now(),
-      });
-    } else if (aff && prevStatus === 'pending' && status === 'rejected') {
-      const title = 'Yêu cầu rút hoa hồng bị từ chối';
-      const body = `Yêu cầu rút ${payout.amount.toLocaleString('vi-VN')}₫ không được duyệt. Vui lòng kiểm tra lại thông tin tài khoản hoặc số dư khả dụng.`;
-      aff.notifications = appendKolNotification(aff, { title, body, type: 'payout' }, nowIso);
+    if (result.alreadyProcessed) {
+      res.status(409).json({ error: 'Yêu cầu rút hoa hồng này đã được xử lý trước đó.' });
+      return;
     }
-    await saveStore(store, 'payoutRequests');
-    res.json({ payoutRequest: payout, affiliate: aff || null });
+    res.json({ payoutRequest: result.item, affiliate: result.extra?.affiliate || null });
   });
 
   // KOL Media Kit & Caption Templates (with Firestore REST recovery on rebuild)
@@ -3032,14 +3231,16 @@ export function registerStoreExtensions(params: {
     res.json({ reservation: target, drop: drop || null });
   });
 
-  // Staff Shift KPI log
+  // Staff Shift KPI log (mandatory pending approval)
   app.post('/api/features/shift-kpis', async (req: Request, res: Response) => {
+    let staffEmail = '';
     if (verifyAdminRequest) {
       const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
       if (!check.ok) {
         res.status(401).json({ error: check.error || 'Yêu cầu quyền quản trị viên.' });
         return;
       }
+      staffEmail = check.email || '';
     }
     const b = req.body as Record<string, unknown>;
     const staffName = clampStr(b.staffName, 80);
@@ -3048,21 +3249,74 @@ export function registerStoreExtensions(params: {
       return;
     }
     const shiftRaw = clampStr(b.shift, 20);
+    const shift: 'morning' | 'afternoon' | 'evening' =
+      shiftRaw === 'afternoon' || shiftRaw === 'evening' ? shiftRaw : 'morning';
     const record: ShiftKpiRecord = {
       id: `kpi-${crypto.randomBytes(4).toString('hex')}`,
       staffName,
+      staffEmail: staffEmail || undefined,
       date: clampStr(b.date, 20) || new Date().toISOString().slice(0, 10),
-      shift: shiftRaw === 'afternoon' || shiftRaw === 'evening' ? shiftRaw : 'morning',
+      shift,
       ordersHandled: Math.floor(clampNum(b.ordersHandled, 0, 0, 5000)),
       revenueClosed: Math.round(clampNum(b.revenueClosed, 0, 0, 5000000000)),
       chatsAnswered: Math.floor(clampNum(b.chatsAnswered, 0, 0, 5000)),
       note: clampStr(b.note, 240),
+      status: 'pending',
       createdAt: new Date().toISOString(),
     };
     const store = loadStore();
     store.shiftKpis = [record, ...store.shiftKpis].slice(0, 300);
     await saveStore(store, 'shiftKpis');
-    res.status(201).json({ shiftKpi: record });
+
+    try {
+      const shopInfo = await getAuthoritativeShopInfo();
+      const shiftLabel = shift === 'morning' ? 'Ca Sáng' : shift === 'afternoon' ? 'Ca Chiều' : 'Ca Tối';
+      const payload = buildKpiApprovalTelegramPayload({
+        id: record.id,
+        staffName: record.staffName,
+        dateOrMonth: record.date,
+        shiftOrRoleLabel: shiftLabel,
+        summaryLine: `${record.ordersHandled} đơn · Doanh thu ${record.revenueClosed.toLocaleString('vi-VN')}đ · ${record.chatsAnswered} chat`,
+        note: record.note,
+        brandName: shopInfo.brandName || 'SỢI STORE',
+      });
+      const sent = await sendTelegramApprovalMessage(payload.text, payload.replyMarkup, shopInfo);
+      if (sent.sent) {
+        record.telegramChatId = sent.chatId;
+        record.telegramMessageId = sent.messageId;
+        await saveStore(store, 'shiftKpis');
+      }
+    } catch {
+      // non-blocking telegram notify
+    }
+
+    res.status(201).json({ shiftKpi: record, item: record });
+  });
+
+  app.post('/api/features/shift-kpis/:id/decide', async (req: Request, res: Response) => {
+    let actorLabel = 'Quản lý';
+    if (verifyAdminRequest) {
+      const check = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!check.ok || (check.roleTitle && check.roleTitle === 'staff')) {
+        res.status(403).json({ error: 'Chỉ Chủ shop hoặc Quản lý mới có quyền duyệt KPI.' });
+        return;
+      }
+      actorLabel = check.email || 'Quản lý';
+    }
+    const id = clampStr(req.params.id, 80);
+    const b = (req.body || {}) as Record<string, unknown>;
+    const decision = b.decision === 'rejected' ? 'reject' : 'approve';
+    const rejectedReason = clampStr(b.rejectedReason, 200);
+    const result = await decideShiftKpiInternal(id, decision, actorLabel, rejectedReason);
+    if (result.notFound) {
+      res.status(404).json({ error: 'Không tìm thấy báo cáo KPI ca trực.' });
+      return;
+    }
+    if (result.alreadyProcessed) {
+      res.status(409).json({ error: 'Báo cáo KPI này đã được xử lý trước đó.' });
+      return;
+    }
+    res.json({ shiftKpi: result.item, item: result.item });
   });
 
   // Web Push notification opt-in registry
@@ -4020,4 +4274,327 @@ export function registerStoreExtensions(params: {
     await saveStore(store, 'abandonedCarts');
     res.json({ ok: true, cart });
   });
+
+  async function decideShiftKpiInternal(
+    id: string,
+    decision: 'approve' | 'reject',
+    actorLabel: string,
+    rejectedReason?: string,
+  ): Promise<ExtensionDecisionResult<ShiftKpiRecord>> {
+    const store = loadStore();
+    const target = store.shiftKpis.find((k) => k.id === id);
+    if (!target) return { ok: false, notFound: true, toastText: 'Không tìm thấy báo cáo KPI ca trực.' };
+    const currentStatus = target.status || 'approved';
+    if (currentStatus !== 'pending') {
+      return {
+        ok: false,
+        alreadyProcessed: true,
+        currentStatus,
+        item: target,
+        toastText: currentStatus === 'approved' ? 'Báo cáo KPI này đã được duyệt trước đó.' : 'Báo cáo KPI này đã bị từ chối trước đó.',
+      };
+    }
+    const nowIso = new Date().toISOString();
+    const hhmm = formatVietnamTimeHHmm(nowIso);
+    target.status = decision === 'approve' ? 'approved' : 'rejected';
+    target.approvedBy = actorLabel;
+    target.approvedAt = nowIso;
+    target.rejectedReason = decision === 'reject' ? (rejectedReason || 'Không duyệt') : undefined;
+    await saveStore(store, 'shiftKpis');
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    const shiftLabel = target.shift === 'morning' ? 'Ca Sáng' : target.shift === 'afternoon' ? 'Ca Chiều' : 'Ca Tối';
+    const baseText = buildKpiApprovalTelegramPayload({
+      id: target.id,
+      staffName: target.staffName,
+      dateOrMonth: target.date,
+      shiftOrRoleLabel: shiftLabel,
+      summaryLine: `${target.ordersHandled} đơn · Doanh thu ${target.revenueClosed.toLocaleString('vi-VN')}đ · ${target.chatsAnswered} chat`,
+      note: target.note,
+      brandName: shopInfo.brandName || 'SỢI STORE',
+    }).text;
+    const footer =
+      decision === 'approve'
+        ? `✅ ĐÃ DUYỆT KPI bởi ${actorLabel} lúc ${hhmm}`
+        : `❌ KHÔNG DUYỆT KPI bởi ${actorLabel} lúc ${hhmm}`;
+
+    if (target.telegramChatId && target.telegramMessageId) {
+      void editTelegramMessageText(target.telegramChatId, target.telegramMessageId, `${baseText}\n\n${footer}`, shopInfo);
+    }
+
+    const staffEmail = findHrEmployeeEmail({
+      employeeName: target.staffName,
+      employeeEmail: (target as unknown as { staffEmail?: string }).staffEmail,
+    });
+    if (staffEmail) {
+      void sendHrDecisionEmail({
+        to: staffEmail,
+        employeeName: target.staffName,
+        requestKind: 'shift_kpi',
+        decision: decision === 'approve' ? 'approved' : 'rejected',
+        detailLines: [
+          `Ngày trực: ${target.date} · ${shiftLabel}`,
+          `Kết quả ca: ${target.ordersHandled} đơn · Doanh thu ${target.revenueClosed.toLocaleString('vi-VN')}₫ · ${target.chatsAnswered} chat`,
+          target.note ? `Ghi chú ca: ${target.note}` : '',
+        ],
+        approverName: actorLabel,
+        decidedAtVn: formatVietnamTimestamp(nowIso),
+        note: target.rejectedReason,
+        shopInfo,
+      }).catch((err) => {
+        console.error('[HR Email] Failed to send shift KPI decision email:', err instanceof Error ? err.message : err);
+      });
+    }
+
+    return {
+      ok: true,
+      item: target,
+      toastText: decision === 'approve' ? '✅ Đã duyệt KPI ca trực' : '❌ Không duyệt KPI ca trực',
+      telegramFooter: footer,
+      telegramChatId: target.telegramChatId,
+      telegramMessageId: target.telegramMessageId,
+      telegramBaseText: baseText,
+    };
+  }
+
+  async function decideKolPayoutInternal(
+    id: string,
+    decision: 'approve' | 'reject',
+    actorLabel: string,
+  ): Promise<ExtensionDecisionResult<AffiliatePayoutRequest>> {
+    const store = loadStore();
+    const payout = store.payoutRequests.find((p) => p.id === id);
+    if (!payout) return { ok: false, notFound: true, toastText: 'Không tìm thấy yêu cầu rút hoa hồng.' };
+    if (payout.status !== 'pending') {
+      return {
+        ok: false,
+        alreadyProcessed: true,
+        currentStatus: payout.status,
+        item: payout,
+        toastText: payout.status === 'paid' ? 'Yêu cầu rút hoa hồng này đã được chuyển khoản trước đó.' : 'Yêu cầu rút hoa hồng này đã bị từ chối trước đó.',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const hhmm = formatVietnamTimeHHmm(nowIso);
+    const nextStatus: 'paid' | 'rejected' = decision === 'approve' ? 'paid' : 'rejected';
+    payout.status = nextStatus;
+    payout.processedAt = nowIso;
+    payout.processedBy = actorLabel;
+
+    const aff = store.affiliates[payout.affiliateCode.toUpperCase()];
+    if (aff && nextStatus === 'paid') {
+      aff.commissionPaid = (aff.commissionPaid || 0) + payout.amount;
+      aff.updatedAt = nowIso;
+      const title = 'Đã chuyển khoản hoa hồng thành công';
+      const body = `Yêu cầu rút hoa hồng ${payout.amount.toLocaleString('vi-VN')}₫ của bạn đã được chuyển khoản vào tài khoản ngân hàng. Vui lòng kiểm tra biến động số dư.`;
+      aff.notifications = appendKolNotification(aff, { title, body, type: 'payout' }, nowIso);
+      broadcast({
+        type: 'kol:notification',
+        payload: {
+          recipient: payout.affiliateCode,
+          title,
+          body,
+        },
+        timestamp: Date.now(),
+      });
+    } else if (aff && nextStatus === 'rejected') {
+      const title = 'Yêu cầu rút hoa hồng bị từ chối';
+      const body = `Yêu cầu rút ${payout.amount.toLocaleString('vi-VN')}₫ không được duyệt. Vui lòng kiểm tra lại thông tin tài khoản hoặc số dư khả dụng.`;
+      aff.notifications = appendKolNotification(aff, { title, body, type: 'payout' }, nowIso);
+    }
+
+    await saveStore(store, 'payoutRequests');
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    if (aff?.email) {
+      void sendKolPayoutEmail({
+        shopInfo,
+        to: aff.email,
+        kolName: payout.displayName || aff.displayName || payout.affiliateCode,
+        affiliateCode: payout.affiliateCode,
+        amount: payout.amount,
+        bankInfo: payout.bankInfo,
+        decision: nextStatus,
+        note: payout.note,
+      });
+    }
+
+    const baseText = buildKolPayoutApprovalTelegramPayload({
+      id: payout.id,
+      kolName: payout.displayName,
+      affiliateCode: payout.affiliateCode,
+      amount: payout.amount,
+      bankInfo: payout.bankInfo,
+      note: payout.note,
+      brandName: shopInfo.brandName || 'SỢI STORE',
+    }).text;
+    const amtText = `${Math.round(payout.amount || 0).toLocaleString('vi-VN')}đ`;
+    const footer =
+      nextStatus === 'paid'
+        ? `✅ ĐÃ CHUYỂN KHOẢN ${amtText} bởi ${actorLabel} lúc ${hhmm} · Đã trừ ví KOL & gửi email`
+        : `❌ TỪ CHỐI RÚT ${amtText} bởi ${actorLabel} lúc ${hhmm}`;
+
+    if (payout.telegramChatId && payout.telegramMessageId) {
+      void editTelegramMessageText(payout.telegramChatId, payout.telegramMessageId, `${baseText}\n\n${footer}`, shopInfo);
+    }
+
+    return {
+      ok: true,
+      item: payout,
+      extra: { affiliate: aff || null },
+      toastText: nextStatus === 'paid' ? `✅ Đã xác nhận CK ${amtText}` : '❌ Đã từ chối rút hoa hồng',
+      telegramFooter: footer,
+      telegramChatId: payout.telegramChatId,
+      telegramMessageId: payout.telegramMessageId,
+      telegramBaseText: baseText,
+    };
+  }
+
+  activeExtensionsApprovalBridge = {
+    decideShiftKpi: decideShiftKpiInternal,
+    decideKolPayout: decideKolPayoutInternal,
+    getPendingSnapshot: () => {
+      const store = loadStore();
+      return {
+        shiftKpis: store.shiftKpis.filter((k) => k.status === 'pending'),
+        payoutRequests: store.payoutRequests.filter((p) => p.status === 'pending'),
+      };
+    },
+    getPosReceiptsSnapshot: () => {
+      const store = loadStore();
+      return Array.isArray(store.posReceipts) ? store.posReceipts : [];
+    },
+    cleanupDemoExtensions: async () => {
+      const store = loadStore();
+      const authData = loadAffiliateAuth();
+      const deletedCodesSet = new Set<string>();
+
+      for (const [codeKey, aff] of Object.entries(store.affiliates || {})) {
+        const normalizedCode = normalizeAffiliateCode(aff?.code || codeKey);
+        const hasRealPassword = Boolean(authData.passwords[normalizedCode]);
+        const isExplicitDemoCode = DEMO_KOL_CODES.has(normalizedCode) && !hasRealPassword;
+        if (isExplicitDemoCode || (isDemoAffiliateRecord(aff, codeKey) && (!hasRealPassword || (aff?.email || '').toLowerCase().endsWith('@soistudio.vn')))) {
+          deletedCodesSet.add(normalizedCode);
+          delete store.affiliates[codeKey];
+          if (normalizedCode !== codeKey) delete store.affiliates[normalizedCode];
+        }
+      }
+
+      if (isFirestoreConnected()) {
+        const fsAffs = await getCollectionDocs<Record<string, unknown>>('affiliates', 500);
+        for (const doc of fsAffs) {
+          const code = normalizeAffiliateCode(String(doc.data.code || doc.id));
+          const hasRealPassword = Boolean(authData.passwords[code]);
+          const email = String(doc.data.email || '').trim().toLowerCase();
+          if (
+            (DEMO_KOL_CODES.has(code) && !hasRealPassword) ||
+            email.endsWith('@soistudio.vn') ||
+            isDemoId(doc.id) ||
+            doc.data.isDemo === true ||
+            doc.data.isSeed === true
+          ) {
+            deletedCodesSet.add(code);
+            await deleteCollectionDoc('affiliates', doc.id);
+          }
+        }
+      }
+
+      const deletedAffiliateCodes = Array.from(deletedCodesSet);
+      let authChanged = false;
+      for (const code of deletedAffiliateCodes) {
+        if (authData.passwords[code]) {
+          delete authData.passwords[code];
+          authChanged = true;
+        }
+        if (authData.verifiers[code]) {
+          delete authData.verifiers[code];
+          authChanged = true;
+        }
+        if (!authData.deletedCodes.includes(code)) {
+          authData.deletedCodes.push(code);
+          authChanged = true;
+        }
+        if (isFirestoreConnected()) {
+          await deleteCollectionDoc('affiliateCredentials', code);
+          await deleteCollectionDoc('affiliatePublicAuth', code);
+        }
+      }
+
+      const beforePayouts = (store.payoutRequests || []).length;
+      store.payoutRequests = (store.payoutRequests || []).filter((p) => {
+        const affCode = normalizeAffiliateCode(p?.affiliateCode || '');
+        if (deletedCodesSet.has(affCode)) return false;
+        if (isDemoId(p?.id)) return false;
+        return true;
+      });
+      const payoutsDeleted = beforePayouts - store.payoutRequests.length;
+
+      const beforeMediaKit = (store.kolMediaKit || []).length;
+      store.kolMediaKit = (store.kolMediaKit || []).filter((m) => {
+        if (!m?.id) return false;
+        if (DEMO_KOL_MEDIA_KIT_IDS.has(m.id)) return false;
+        if (isDemoId(m.id)) return false;
+        return true;
+      });
+      const mediaKitDeleted = beforeMediaKit - store.kolMediaKit.length;
+
+      const beforeQuestions = (store.questions || []).length;
+      store.questions = (store.questions || []).filter((q) => {
+        if (isDemoId(q?.id)) return false;
+        const rec = q as ProductQuestion & { isDemo?: boolean; isSeed?: boolean };
+        return !(rec.isDemo === true || rec.isSeed === true);
+      });
+      const questionsDeleted = beforeQuestions - store.questions.length;
+
+      const beforeGiftCards = (store.giftCards || []).length;
+      store.giftCards = (store.giftCards || []).filter((g) => {
+        if (isDemoId(g?.id) || isDemoId(g?.code)) return false;
+        const rec = g as GiftCardRecord & { isDemo?: boolean; isSeed?: boolean };
+        return !(rec.isDemo === true || rec.isSeed === true);
+      });
+      const giftCardsDeleted = beforeGiftCards - store.giftCards.length;
+
+      if (deletedAffiliateCodes.length > 0) {
+        await saveStore(store, 'affiliates');
+      }
+      if (payoutsDeleted > 0) {
+        await saveStore(store, 'payoutRequests');
+      }
+      if (mediaKitDeleted > 0) {
+        await saveStore(store, 'kolMediaKit');
+      }
+      if (questionsDeleted > 0 || giftCardsDeleted > 0 || deletedAffiliateCodes.length > 0) {
+        await saveStore(store, 'cleanup');
+      }
+      if (authChanged) {
+        await saveAffiliateAuth(authData);
+      }
+
+      if (isFirestoreConnected()) {
+        const fsPayouts = await getCollectionDocs<Record<string, unknown>>('affiliatePayouts', 500);
+        for (const doc of fsPayouts) {
+          const affCode = normalizeAffiliateCode(String(doc.data.affiliateCode || ''));
+          if (deletedCodesSet.has(affCode) || isDemoId(doc.id) || doc.data.isDemo === true || doc.data.isSeed === true) {
+            await deleteCollectionDoc('affiliatePayouts', doc.id);
+          }
+        }
+        const fsMedia = await getCollectionDocs<Record<string, unknown>>('kolMediaKit', 200);
+        for (const doc of fsMedia) {
+          if (DEMO_KOL_MEDIA_KIT_IDS.has(doc.id) || isDemoId(doc.id) || doc.data.isDemo === true || doc.data.isSeed === true) {
+            await deleteCollectionDoc('kolMediaKit', doc.id);
+          }
+        }
+      }
+
+      return {
+        affiliatesDeleted: deletedAffiliateCodes.length,
+        payoutsDeleted,
+        mediaKitDeleted,
+        questionsDeleted,
+        giftCardsDeleted,
+        deletedAffiliateCodes,
+      };
+    },
+  };
 }

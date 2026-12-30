@@ -1,10 +1,10 @@
 {
   "id": "/staff",
-  "name": "SỢI Staff — Bán Hàng & POS",
+  "name": "SỢI STORE — Staff",
   "short_name": "SỢI Staff",
-  "description": "Ứng dụng nhân viên SỢI STORE: quét mã đóng gói, bán hàng tại quầy POS, chốt đơn live và chấm công /chamcong.",
+  "description": "Ứng dụng nhân viên SỢI STORE: quét mã đóng gói, bán hàng tại quầy POS và chốt đơn live.",
   "start_url": "/staff",
-  "scope": "/",
+  "scope": "/staff",
   "display": "standalone",
   "orientation": "portrait-primary",
   "theme_color": "#0f766e",

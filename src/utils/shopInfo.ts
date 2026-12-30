@@ -1,4 +1,5 @@
 import type { ShopInfo } from '../types';
+import { DEFAULT_GA4_MEASUREMENT_ID, isValidGaMeasurementId, sanitizeGaMeasurementId } from './analytics';
 import { sanitizePixelId } from './attribution';
 import { normalizeCarrier } from './shipping';
 
@@ -48,6 +49,7 @@ export const DEFAULT_SHOP_INFO: ShopInfo = {
   telegramChatId: '',
   facebookPixelId: '',
   tiktokPixelId: '',
+  gaMeasurementId: DEFAULT_GA4_MEASUREMENT_ID,
   combo2DiscountPct: 10,
   combo3DiscountPct: 15,
   wholesale5DiscountPct: 20,
@@ -63,6 +65,8 @@ export const DEFAULT_SHOP_INFO: ShopInfo = {
   allowCustomerThemeSwitch: true,
   codDepositThreshold: 0,
   codDepositPct: 20,
+  enableAutoDailyReport: true,
+  lastDailyReportDate: '',
 };
 
 export const POPULAR_VN_BANKS: Array<{ code: string; name: string }> = [
@@ -185,6 +189,10 @@ export function mergeShopInfo(raw?: Partial<ShopInfo> | null): ShopInfo {
     telegramChatId: str(raw.telegramChatId, DEFAULT_SHOP_INFO.telegramChatId, 64).trim(),
     facebookPixelId: sanitizePixelId(str(raw.facebookPixelId, DEFAULT_SHOP_INFO.facebookPixelId, 32)),
     tiktokPixelId: sanitizePixelId(str(raw.tiktokPixelId, DEFAULT_SHOP_INFO.tiktokPixelId, 32)),
+    gaMeasurementId:
+      typeof raw.gaMeasurementId === 'string'
+        ? sanitizeGaMeasurementId(raw.gaMeasurementId)
+        : DEFAULT_SHOP_INFO.gaMeasurementId || DEFAULT_GA4_MEASUREMENT_ID,
     combo2DiscountPct: num(raw.combo2DiscountPct, DEFAULT_SHOP_INFO.combo2DiscountPct, 0, 50),
     combo3DiscountPct: num(raw.combo3DiscountPct, DEFAULT_SHOP_INFO.combo3DiscountPct, 0, 50),
     wholesale5DiscountPct: num(raw.wholesale5DiscountPct, DEFAULT_SHOP_INFO.wholesale5DiscountPct, 0, 60),
@@ -206,6 +214,8 @@ export function mergeShopInfo(raw?: Partial<ShopInfo> | null): ShopInfo {
     ),
     codDepositThreshold: num(raw.codDepositThreshold, DEFAULT_SHOP_INFO.codDepositThreshold ?? 0, 0, 50000000),
     codDepositPct: num(raw.codDepositPct, DEFAULT_SHOP_INFO.codDepositPct ?? 20, 0, 100),
+    enableAutoDailyReport: bool(raw.enableAutoDailyReport, DEFAULT_SHOP_INFO.enableAutoDailyReport ?? true),
+    lastDailyReportDate: str(raw.lastDailyReportDate, DEFAULT_SHOP_INFO.lastDailyReportDate ?? '', 16).trim(),
     updatedAt: raw.updatedAt,
   };
 }
@@ -242,8 +252,10 @@ export function validateShopInfoPayload(d: Omit<ShopInfo, 'updatedAt'>): string 
     ['Telegram Chat ID', d.telegramChatId, 0, 64],
     ['Facebook Pixel ID', d.facebookPixelId, 0, 32],
     ['TikTok Pixel ID', d.tiktokPixelId, 0, 32],
+    ['Mã Google Analytics 4 (GA4)', d.gaMeasurementId ?? '', 0, 32],
     ['Chính sách đổi trả', d.returnPolicy, 0, 500],
     ['Chân trang hóa đơn', d.invoiceFooter, 0, 300],
+    ['Ngày báo cáo cuối ngày gần nhất', d.lastDailyReportDate ?? '', 0, 16],
   ];
   for (const [label, value, min, max] of strChecks) {
     if (typeof value !== 'string') return `${label} không hợp lệ.`;
@@ -267,6 +279,10 @@ export function validateShopInfoPayload(d: Omit<ShopInfo, 'updatedAt'>): string 
   }
   if (!['standard', 'ghn', 'ghtk', 'vtp'].includes(d.defaultCarrier)) {
     return 'Hãng vận chuyển mặc định không hợp lệ.';
+  }
+  const cleanGaId = sanitizeGaMeasurementId(d.gaMeasurementId ?? '');
+  if (cleanGaId && !isValidGaMeasurementId(cleanGaId)) {
+    return 'Mã Google Analytics 4 (GA4) không đúng định dạng (ví dụ: G-G53DMTN538).';
   }
   return null;
 }

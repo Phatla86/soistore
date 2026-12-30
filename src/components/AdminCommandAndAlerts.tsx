@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BodyPortal } from './BodyPortal';
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowRight,
   BellRing,
@@ -7,13 +9,15 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
-  Mail,
+  Loader2,
   MessageCircle,
   Search,
+  Send,
   Sparkles,
   X,
 } from 'lucide-react';
-import type { Order, Product } from '../types';
+import { useApp } from '../contexts/AppContext';
+import type { InAppNotification, Order, Product } from '../types';
 import { formatVND } from '../utils/commerce';
 import type { AffiliatePayoutRequest, AffiliateStat } from '../utils/features';
 import type { EmployeeCompProfile, PayslipRecord } from '../utils/hrWorkforce';
@@ -105,8 +109,9 @@ export function AdminCommandPaletteModal({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-16 backdrop-blur-xs sm:pt-24"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-start justify-center bg-black/55 px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-[calc(3.5rem+env(safe-area-inset-top,0px))] backdrop-blur-xs sm:pt-24"
       role="dialog"
       aria-modal="true"
       aria-label="Tìm kiếm nhanh quản trị"
@@ -187,33 +192,54 @@ export function AdminCommandPaletteModal({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }
 
-/* ── 2. Live Operations Alert Popover ── */
+/* Live Operations Alert Popover */
 interface AdminRealtimeAlertsPopoverProps {
   alerts: AdminRealtimeAlert[];
+  inAppNotifications?: InAppNotification[];
+  onMarkNotificationsRead?: (ids?: string[]) => Promise<void> | void;
   onJumpToSection: (sectionId: string) => void;
+  variant?: 'default' | 'dark-icon';
 }
 
 export function AdminRealtimeAlertsButton({
   alerts,
+  inAppNotifications = [],
+  onMarkNotificationsRead,
   onJumpToSection,
+  variant = 'default',
 }: AdminRealtimeAlertsPopoverProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const totalCount = alerts.reduce((sum, a) => sum + a.count, 0);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const unreadNotifs = inAppNotifications.filter((n) => !n.read);
+  const totalCount = alerts.reduce((sum, a) => sum + a.count, 0) + unreadNotifs.length;
 
   useEffect(() => {
     if (!open) return;
     const handleOutside = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inButton = Boolean(wrapRef.current && wrapRef.current.contains(target));
+      const inPopover = Boolean(popoverRef.current && popoverRef.current.contains(target));
+      if (!inButton && !inPopover) {
         setOpen(false);
       }
     };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEscape);
+    };
   }, [open]);
+
+  const isDarkIcon = variant === 'dark-icon';
 
   return (
     <div ref={wrapRef} className="relative">
@@ -221,31 +247,46 @@ export function AdminRealtimeAlertsButton({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={`Thông báo vận hành (${totalCount})`}
-        className={`relative inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
-          totalCount > 0
-            ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-            : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-zinc-400'
-        }`}
+        className={
+          isDarkIcon
+            ? 'relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 transition-colors hover:bg-white/15 hover:text-white'
+            : `relative inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                totalCount > 0
+                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                  : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-zinc-400'
+              }`
+        }
       >
         <BellRing className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="hidden md:inline">Cần xử lý</span>
+        {!isDarkIcon && <span className="hidden md:inline">Cần xử lý</span>}
         {totalCount > 0 && (
-          <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md bg-rose-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums">
-            {totalCount}
+          <span
+            className={
+              isDarkIcon
+                ? 'absolute -right-1 -top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white ring-2 ring-[#0f172a] tabular-nums'
+                : 'inline-flex h-5 min-w-[20px] items-center justify-center rounded-md bg-rose-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums'
+            }
+          >
+            {totalCount > 99 ? '99+' : totalCount}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-80 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl sm:w-96">
+        <BodyPortal>
+          <div
+            ref={popoverRef}
+            className="fixed left-3 right-3 top-[calc(var(--app-header-offset)+8px)] z-[60] rounded-2xl border border-slate-200 bg-white p-3.5 text-slate-900 shadow-2xl sm:left-auto sm:right-5 sm:w-96 lg:right-8"
+          >
           <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-            <div>
+            <div className="min-w-0">
               <p className="font-display text-sm font-bold text-slate-900">Trung tâm việc cần xử lý</p>
               <p className="text-[11px] text-slate-500">Tổng hợp tức thời từ đơn hàng, HR, KOL và kho.</p>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
+              aria-label="Đóng thông báo"
               className="rounded p-1 text-slate-400 hover:bg-slate-100"
             >
               <X className="h-4 w-4" />
@@ -253,7 +294,53 @@ export function AdminRealtimeAlertsButton({
           </div>
 
           <div className="mt-2.5 max-h-80 space-y-2 overflow-y-auto">
-            {alerts.length === 0 ? (
+            {inAppNotifications.length > 0 && (
+              <div className="space-y-1.5 border-b border-slate-100 pb-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Cập nhật thời gian thực ({unreadNotifs.length} mới)
+                  </p>
+                  {unreadNotifs.length > 0 && onMarkNotificationsRead && (
+                    <button
+                      type="button"
+                      onClick={() => void onMarkNotificationsRead()}
+                      className="text-[11px] font-semibold text-[#1D4ED8] hover:underline"
+                    >
+                      Đánh dấu đã đọc
+                    </button>
+                  )}
+                </div>
+                {inAppNotifications.slice(0, 8).map((notif) => (
+                  <button
+                    key={notif.id}
+                    type="button"
+                    onClick={() => {
+                      if (!notif.read && onMarkNotificationsRead) {
+                        void onMarkNotificationsRead([notif.id]);
+                      }
+                      onJumpToSection(notif.section || 'orders');
+                      setOpen(false);
+                    }}
+                    className={`flex w-full items-start justify-between gap-2 rounded-xl border p-2.5 text-left transition-colors ${
+                      notif.read
+                        ? 'border-slate-100 bg-white hover:bg-slate-50'
+                        : 'border-rose-200 bg-rose-50/70 hover:border-rose-300'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        {!notif.read && <span className="h-2 w-2 shrink-0 rounded-full bg-rose-600" aria-hidden="true" />}
+                        <p className="truncate text-xs font-bold text-slate-900">{notif.title}</p>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-600">{notif.body}</p>
+                    </div>
+                    <ArrowRight className="mt-1 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {alerts.length === 0 && inAppNotifications.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-6 text-center text-xs text-slate-500">
                 <CheckCircle2 className="h-6 w-6 text-emerald-600" aria-hidden="true" />
                 <p className="mt-2 font-semibold text-slate-800">Mọi đầu việc đều đã xử lý xong!</p>
@@ -291,6 +378,7 @@ export function AdminRealtimeAlertsButton({
             )}
           </div>
         </div>
+        </BodyPortal>
       )}
     </div>
   );
@@ -365,13 +453,13 @@ export function AdminMonthlyAccountingCard({
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-            <FileSpreadsheet className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-            Báo cáo P&amp;L tổng hợp kế toán tháng
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
+          <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
+            <FileSpreadsheet className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+            <span className="min-w-0 flex-1">Báo cáo P&amp;L tổng hợp kế toán tháng</span>
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-slate-500 break-words">
             Gộp Doanh thu Web + POS, Giá vốn (COGS), Chi phí vận hành, Hoa hồng KOL đã chi &amp; Quỹ lương nhân sự.
           </p>
         </div>
@@ -465,11 +553,14 @@ export function CustomerAutomationComposer({
   orders,
   notify,
 }: CustomerAutomationComposerProps) {
+  const { getAdminAuthHeaders } = useApp();
   const [kind, setKind] = useState<AutomationTemplateKind>('shipping_tracking');
   const [selectedOrderId, setSelectedOrderId] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [voucherCode, setVoucherCode] = useState('SOI10');
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [sendStatus, setSendStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const candidateOrders = useMemo(() => {
     if (kind === 'shipping_tracking') {
@@ -503,6 +594,10 @@ export function CustomerAutomationComposer({
 
   const targetEmail = (customerEmail || activeOrder?.customerEmail || '').trim();
 
+  useEffect(() => {
+    setSendStatus(null);
+  }, [kind, selectedOrderId, customerEmail]);
+
   const handleCopyZalo = async () => {
     try {
       await navigator.clipboard.writeText(`${preview.subject}\n\n${preview.body}`);
@@ -512,15 +607,72 @@ export function CustomerAutomationComposer({
     }
   };
 
+  const handleSendResendEmail = async () => {
+    if (!targetEmail) {
+      const msg = 'Vui lòng nhập Email khách hàng trước khi gửi.';
+      setSendStatus({ type: 'error', message: msg });
+      notify(msg, 'error');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      const msg = 'Địa chỉ email không hợp lệ.';
+      setSendStatus({ type: 'error', message: msg });
+      notify(msg, 'error');
+      return;
+    }
+    setSendingEmail(true);
+    setSendStatus(null);
+    try {
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(await getAdminAuthHeaders()),
+      };
+      const resp = await fetch('/api/admin/cskh/send-email', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          toEmail: targetEmail,
+          subject: preview.subject,
+          body: preview.body,
+          customerName: customerName || activeOrder?.customerName || '',
+          orderCode: activeOrder?.orderCode || '',
+          voucherCode: voucherCode.trim().toUpperCase(),
+          kind,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        sent?: boolean;
+        from?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.sent) {
+        const errMsg = data.error || 'Không thể gửi email qua Resend. Vui lòng kiểm tra cấu hình máy chủ.';
+        setSendStatus({ type: 'error', message: errMsg });
+        notify(errMsg, 'error');
+        return;
+      }
+      const okMsg = `Đã gửi email HTML thành công tới ${targetEmail}${data.from ? ` (từ ${data.from})` : ''}.`;
+      setSendStatus({ type: 'success', message: okMsg });
+      notify(okMsg, 'success');
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Lỗi kết nối khi gửi email.';
+      setSendStatus({ type: 'error', message: errMsg });
+      notify(errMsg, 'error');
+    } finally {
+      setSendingEmail(false);
+    }
+  };
+
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
-            <Sparkles className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-            Soạn tin nhắn CSKH tự động (Zalo ZNS &amp; Email)
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
+          <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+            <span className="min-w-0 flex-1">Soạn tin nhắn CSKH tự động (Zalo ZNS &amp; Email)</span>
           </h2>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-500 break-words">
             Chọn kịch bản chăm sóc để tạo sẵn nội dung kèm mã vận đơn, nhắc thanh toán VietQR hoặc tặng voucher sinh nhật.
           </p>
         </div>
@@ -554,7 +706,7 @@ export function CustomerAutomationComposer({
           <select
             value={activeOrder?.id || ''}
             onChange={(e) => setSelectedOrderId(e.target.value)}
-            className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+            className="h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-base md:h-9 md:text-xs"
           >
             {candidateOrders.length === 0 ? (
               <option value="">Không có đơn phù hợp — dùng mẫu mặc định</option>
@@ -574,55 +726,82 @@ export function CustomerAutomationComposer({
             value={customerName}
             onChange={(e) => setCustomerName(e.target.value)}
             placeholder={activeOrder?.customerName || 'Tên khách hàng'}
-            className="h-9 w-full rounded-lg border border-slate-200 px-3 text-xs"
+            className="h-10 w-full rounded-lg border border-slate-200 px-3 text-base md:h-9 md:text-xs"
           />
         </div>
         <div>
           <label className="mb-1 block text-[11px] font-semibold text-slate-600">Email / Mã ưu đãi</label>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,1fr)_96px]">
             <input
               type="email"
               value={customerEmail}
               onChange={(e) => setCustomerEmail(e.target.value)}
               placeholder={activeOrder?.customerEmail || 'email@khach'}
-              className="h-9 w-full rounded-lg border border-slate-200 px-2.5 text-xs"
+              className="h-10 w-full min-w-0 rounded-lg border border-slate-200 px-2.5 text-base md:h-9 md:text-xs"
             />
             <input
               type="text"
               value={voucherCode}
               onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
               placeholder="SOI10"
-              className="h-9 w-full rounded-lg border border-slate-200 px-2.5 font-mono text-xs uppercase"
+              className="h-10 w-full rounded-lg border border-slate-200 px-2.5 font-mono text-base uppercase md:h-9 md:text-xs"
             />
           </div>
         </div>
       </div>
 
       <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-        <p className="font-bold text-slate-900">Tiêu đề: {preview.subject}</p>
-        <p className="mt-1.5 whitespace-pre-line leading-relaxed text-slate-700">{preview.body}</p>
+        <p className="font-bold text-slate-900 break-words">Tiêu đề: {preview.subject}</p>
+        <p className="mt-1.5 whitespace-pre-line leading-relaxed text-slate-700 break-words">{preview.body}</p>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => void handleCopyZalo()}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#141413] px-3.5 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#141413] px-3.5 text-xs font-bold text-white hover:bg-[#1D4ED8] md:h-9"
         >
-          <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+          <MessageCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           Sao chép gửi Zalo
         </button>
+        <button
+          type="button"
+          disabled={sendingEmail || !targetEmail}
+          onClick={() => void handleSendResendEmail()}
+          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50 md:h-9"
+        >
+          {sendingEmail ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+          ) : (
+            <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )}
+          {sendingEmail ? 'Đang gửi Email...' : 'Gửi nhanh Email (Resend)'}
+        </button>
         {targetEmail && (
-          <a
-            href={`mailto:${encodeURIComponent(targetEmail)}?subject=${encodeURIComponent(preview.subject)}&body=${encodeURIComponent(preview.body)}`}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:border-slate-900"
-          >
-            <Mail className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
-            Mở ứng dụng Email ({targetEmail})
-          </a>
+          <span className="text-[11px] text-slate-500 break-all">
+            Người nhận: <strong className="text-slate-700">{targetEmail}</strong>
+          </span>
         )}
       </div>
+
+      {sendStatus && (
+        <div
+          role="status"
+          className={`mt-3 flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs font-medium ${
+            sendStatus.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          {sendStatus.type === 'success' ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+          ) : (
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+          )}
+          <span className="min-w-0 flex-1 break-words">{sendStatus.message}</span>
+        </div>
+      )}
     </section>
   );
 }

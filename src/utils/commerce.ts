@@ -13,6 +13,18 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   cancelled: 'Đã hủy',
 };
 
+export const CUSTOMER_CANCEL_LOCKED_NOTE =
+  'Đơn đã xác nhận — cần hỗ trợ đổi/hủy vui lòng liên hệ shop.';
+
+export function canCustomerCancelOrder(status: string | undefined | null): boolean {
+  return String(status || '').trim().toLowerCase() === 'pending';
+}
+
+export function shouldShowOrderConfirmedLockNote(status: string | undefined | null): boolean {
+  const normalized = String(status || '').trim().toLowerCase();
+  return normalized !== '' && normalized !== 'pending' && normalized !== 'cancelled';
+}
+
 export const CATEGORY_LABELS = {
   all: 'Tất cả',
   men: 'Nam',
@@ -791,6 +803,7 @@ export const ADMIN_PERMISSION_SECTIONS: AdminPermissionOption[] = [
   { id: 'gift_cards', label: 'Thẻ quà tặng', group: 'Bán hàng' },
   { id: 'kol', label: 'Quản lý KOL / CTV', group: 'Bán hàng' },
   { id: 'products', label: 'Sản phẩm & Kho', group: 'Kho & Sản phẩm' },
+  { id: 'homepage', label: 'Nội dung trang chủ', group: 'Nội dung & Đánh giá' },
   { id: 'articles', label: 'Bài viết & Tạp chí', group: 'Nội dung & Đánh giá' },
   { id: 'reviews', label: 'Đánh giá sản phẩm', group: 'Nội dung & Đánh giá' },
   { id: 'crm', label: 'Khách hàng (CRM)', group: 'Nội dung & Đánh giá' },
@@ -818,7 +831,7 @@ export const DEFAULT_STAFF_SECTIONS = [
 ];
 
 export const DEFAULT_MANAGER_SECTIONS = ADMIN_PERMISSION_SECTIONS.map((s) => s.id).filter(
-  (id) => id !== 'audit' && id !== 'shop' && id !== 'extensions',
+  (id) => id !== 'audit' && id !== 'shop' && id !== 'extensions' && id !== 'homepage',
 );
 
 export const ROLE_PERMISSION_PRESETS: Record<
@@ -883,6 +896,13 @@ export function canAccessAdminSection(
             ? 'extensions'
             : section;
 
+  if (normalizedSection === 'approvals') {
+    return isBootstrapAdmin || roleTitle === 'manager';
+  }
+  if (normalizedSection === 'homepage') {
+    return false;
+  }
+
   // When explicit custom permissions are assigned on the employee profile, enforce them strictly
   if (Array.isArray(customAllowedSections) && customAllowedSections.length > 0) {
     const allowedSet = new Set(normalizeAllowedSections(customAllowedSections) || []);
@@ -894,11 +914,12 @@ export function canAccessAdminSection(
   }
 
   if (roleTitle === 'manager') {
-    // Manager cannot access roles, audit log, edit shop info, or feature extension tabs
+    // Manager cannot access roles, audit log, edit shop info, homepage CMS, or feature extension tabs
     return (
       normalizedSection !== 'roles' &&
       normalizedSection !== 'audit' &&
       normalizedSection !== 'shop' &&
+      normalizedSection !== 'homepage' &&
       normalizedSection !== 'extensions'
     );
   }

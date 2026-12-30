@@ -3,6 +3,7 @@ import { Camera, Loader2, Sparkles, X } from 'lucide-react';
 import type { Product } from '../types';
 import { formatVND } from '../utils/commerce';
 import { prepareImageDataUrlForUpload } from '../utils/mediaUpload';
+import { BodyPortal } from './BodyPortal';
 import { ProductImage } from './ProductImage';
 
 interface VisualSearchModalProps {
@@ -88,8 +89,9 @@ export function VisualSearchModal({
     : [];
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Tìm áo bằng hình ảnh AI"
@@ -208,5 +210,6 @@ export function VisualSearchModal({
         )}
       </div>
     </div>
+    </BodyPortal>
   );
 }

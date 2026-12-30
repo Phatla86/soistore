@@ -156,7 +156,7 @@ export function StaffAnalyticsPanel({ onJumpToProducts }: { onJumpToProducts?: (
             value={expDate}
             onChange={(e) => setExpDate(e.target.value)}
             required
-            className="h-9 rounded-lg border border-slate-200 px-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
+            className="h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 px-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
           />
           <select
             value={expCat}
@@ -377,12 +377,12 @@ export function StaffProductsPanel() {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-        <div>
-          <h1 className="font-display text-lg font-extrabold text-slate-900">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
+          <h1 className="font-display text-lg font-extrabold text-slate-900 break-words">
             Sản phẩm &amp; Quản lý kho
           </h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-500 break-words">
             Bạn đã được phân quyền đầy đủ để thêm/sửa sản phẩm, điều chỉnh tồn kho theo màu/size và xem lịch sử xuất nhập.
           </p>
         </div>
@@ -814,9 +814,9 @@ export function StaffVouchersPanel() {
         }}
         className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-sm font-bold text-slate-900">Flash Sale toàn cửa hàng</h2>
-          <label className="inline-flex items-center gap-1.5 font-semibold">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <h2 className="min-w-0 flex-1 font-display text-sm font-bold text-slate-900 break-words">Flash Sale toàn cửa hàng</h2>
+          <label className="inline-flex self-start items-center gap-1.5 font-semibold sm:shrink-0">
             <input type="checkbox" checked={fsEnabled} onChange={(e) => setFsEnabled(e.target.checked)} className="accent-[#1D4ED8]" />
             Đang bật
           </label>
@@ -849,7 +849,7 @@ export function StaffVouchersPanel() {
           <input type="number" min="0" value={minOrder} onChange={(e) => setMinOrder(e.target.value)} placeholder="Đơn tối thiểu" className="h-9 rounded-lg border border-slate-200 px-3" />
           <input type="number" min="0" value={maxDiscount} onChange={(e) => setMaxDiscount(e.target.value)} placeholder="Giảm tối đa" className="h-9 rounded-lg border border-slate-200 px-3" />
           <input type="number" min="1" value={usageLimit} onChange={(e) => setUsageLimit(e.target.value)} placeholder="Lượt dùng tối đa" className="h-9 rounded-lg border border-slate-200 px-3" />
-          <input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} className="h-9 rounded-lg border border-slate-200 px-3" />
+          <input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} className="h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 px-3" />
         </div>
         <div className="flex gap-2">
           <button type="submit" className="h-9 rounded-lg bg-[#1D4ED8] px-4 font-bold text-white">
@@ -997,13 +997,13 @@ export function StaffCrmPanel() {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-        <div>
-          <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900">
-            <Users className="h-5 w-5 text-[#1D4ED8]" aria-hidden="true" />
-            Khách hàng (CRM)
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
+          <h1 className="flex items-start gap-2 font-display text-lg font-extrabold text-slate-900 break-words">
+            <Users className="mt-0.5 h-5 w-5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+            <span className="min-w-0 flex-1">Khách hàng (CRM)</span>
           </h1>
-          <p className="text-xs text-slate-500">Tra cứu lịch sử mua, ghi chú nội bộ, size hay mặc và gắn nhãn khách hàng.</p>
+          <p className="text-xs text-slate-500 break-words">Tra cứu lịch sử mua, ghi chú nội bộ, size hay mặc và gắn nhãn khách hàng.</p>
         </div>
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -1382,13 +1382,13 @@ export function StaffSupportPanel() {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4">
-        <div>
-          <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900">
-            <Headphones className="h-5 w-5 text-[#1D4ED8]" aria-hidden="true" />
-            Hỗ trợ khách hàng &amp; Tin nhắn nhanh
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
+          <h1 className="flex items-start gap-2 font-display text-lg font-extrabold text-slate-900 break-words">
+            <Headphones className="mt-0.5 h-5 w-5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+            <span className="min-w-0 flex-1">Hỗ trợ khách hàng &amp; Tin nhắn nhanh</span>
           </h1>
-          <p className="text-xs text-slate-500">Phản hồi chat trực tiếp với khách và quản lý mẫu tin nhắn trả lời nhanh.</p>
+          <p className="text-xs text-slate-500 break-words">Phản hồi chat trực tiếp với khách và quản lý mẫu tin nhắn trả lời nhanh.</p>
         </div>
         <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs">
           <button

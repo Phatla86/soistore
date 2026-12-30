@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BodyPortal } from './BodyPortal';
 import {
   CheckCircle2,
   ImagePlus,
@@ -468,8 +469,9 @@ export function CustomPrintStudioModal({
   const scaleFactor = Math.max(0.6, Math.min(1.4, printScale / 100));
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4 backdrop-blur-xs"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-3 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="print-studio-title"
@@ -1047,5 +1049,6 @@ export function CustomPrintStudioModal({
         )}
       </div>
     </div>
+    </BodyPortal>
   );
 }

@@ -65,6 +65,7 @@ test('mergeShopInfo defaults and sanitizes carrier shipping, alerts, and ads pix
   assert.equal(defaults.defaultCarrier, DEFAULT_SHOP_INFO.defaultCarrier);
   assert.equal(defaults.enableOrderAlerts, DEFAULT_SHOP_INFO.enableOrderAlerts);
   assert.equal(defaults.facebookPixelId, '');
+  assert.equal(defaults.gaMeasurementId, 'G-G53DMTN538');
 
   const custom = mergeShopInfo({
     enableCarrierShipping: false,
@@ -73,6 +74,7 @@ test('mergeShopInfo defaults and sanitizes carrier shipping, alerts, and ads pix
     telegramChatId: '-100998877',
     facebookPixelId: '123456789012345',
     tiktokPixelId: 'C8ABC999',
+    gaMeasurementId: ' g-test12345 ',
   });
   assert.equal(custom.enableCarrierShipping, false);
   assert.equal(custom.defaultCarrier, 'vtp');
@@ -80,6 +82,7 @@ test('mergeShopInfo defaults and sanitizes carrier shipping, alerts, and ads pix
   assert.equal(custom.telegramChatId, '-100998877');
   assert.equal(custom.facebookPixelId, '123456789012345');
   assert.equal(custom.tiktokPixelId, 'C8ABC999');
+  assert.equal(custom.gaMeasurementId, 'G-TEST12345');
 });
 
 test('mergeShopInfo populates and clamps wholesale tiers and customer notification flags', () => {

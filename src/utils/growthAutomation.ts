@@ -458,14 +458,37 @@ const RESEND_BLOCKED_FREE_DOMAINS = new Set([
 
 /**
  * Resolves the canonical public storefront URL for order tracking, invoices, and KOL links.
- * Defaults to https://soistore.id.vn whenever APP_URL is unset or invalid.
+ * Defaults to https://soistore.id.vn whenever APP_URL is unset, invalid, or points to an internal runtime host (*.run.app, localhost).
  */
 export function resolvePublicStoreUrl(rawAppUrl?: string | null): string {
   const clean = (rawAppUrl || '').trim().replace(/\/+$/, '');
-  if (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(clean)) {
-    return clean;
+  if (!clean) return DEFAULT_PUBLIC_APP_URL;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return DEFAULT_PUBLIC_APP_URL;
+    }
+    const h = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !h ||
+      !h.includes('.') ||
+      h === 'localhost' ||
+      h.endsWith('.localhost') ||
+      h === '0.0.0.0' ||
+      h === '::1' ||
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(h) ||
+      h === 'run.app' ||
+      h.endsWith('.run.app') ||
+      h.endsWith('.aistudio.google.com') ||
+      h.endsWith('.googleusercontent.com') ||
+      h.endsWith('.appspot.com')
+    ) {
+      return DEFAULT_PUBLIC_APP_URL;
+    }
+    return parsed.origin;
+  } catch {
+    return DEFAULT_PUBLIC_APP_URL;
   }
-  return DEFAULT_PUBLIC_APP_URL;
 }
 
 /**

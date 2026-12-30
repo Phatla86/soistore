@@ -188,13 +188,13 @@ export function AdminQuickRepliesTab() {
   return (
     <div className="space-y-6">
       {/* Header action bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5">
-        <div className="flex items-start gap-3">
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex w-full min-w-0 flex-1 items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1D4ED8]/10 text-[#1D4ED8]">
             <Zap className="h-5 w-5" aria-hidden="true" />
           </div>
-          <div>
-            <h2 className="font-display text-lg font-bold text-slate-900">
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-lg font-bold text-slate-900 break-words">
               {isStaffOnly ? 'Danh sách tin nhắn nhanh CSKH' : 'Thiết đặt tin nhắn nhanh CSKH'} ({draft.length}/{MAX_QUICK_REPLIES})
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">

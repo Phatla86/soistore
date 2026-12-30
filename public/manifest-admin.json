@@ -1,6 +1,6 @@
 {
   "id": "/admin",
-  "name": "SỢI Admin — Quản Trị Shop",
+  "name": "SỢI STORE — Admin",
   "short_name": "SỢI Admin",
   "description": "Cổng quản trị cửa hàng SỢI STORE: đơn hàng, POS, tồn kho, nhân sự, KOL và báo cáo doanh thu thời gian thực.",
   "start_url": "/admin",

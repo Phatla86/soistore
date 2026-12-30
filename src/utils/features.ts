@@ -266,6 +266,9 @@ export interface AffiliatePayoutRequest {
   status: 'pending' | 'paid' | 'rejected';
   createdAt: string;
   processedAt?: string;
+  processedBy?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
 }
 
 export interface PreOrderDrop {
@@ -311,12 +314,19 @@ export interface PreOrderReservation {
 export interface ShiftKpiRecord {
   id: string;
   staffName: string;
+  staffEmail?: string;
   date: string;
   shift: 'morning' | 'afternoon' | 'evening';
   ordersHandled: number;
   revenueClosed: number;
   chatsAnswered: number;
   note: string;
+  status?: 'pending' | 'approved' | 'rejected';
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectedReason?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
   createdAt: string;
 }
 
@@ -419,44 +429,7 @@ export const DEFAULT_CMS_SETTINGS: StoreCmsSettings = {
   showThemeSwitcher: true,
 };
 
-export const DEFAULT_JOURNAL_ARTICLES: JournalArticle[] = [
-  {
-    id: 'art-gsm-guide',
-    slug: 'phan-biet-cotton-250gsm-va-280gsm',
-    title: 'Phân biệt Cotton 250GSM và 280GSM: Chọn độ dày nào cho thời tiết Việt Nam?',
-    category: 'Chất liệu',
-    readTimeMin: 4,
-    coverImageUrl: '',
-    excerpt: 'Định lượng GSM quyết định độ đứng phom, độ thoáng và khả năng chống lộ của một chiếc áo thun trơn tối giản.',
-    content:
-      'GSM (Grams per Square Meter) là trọng lượng vải tính trên 1 mét vuông. Với áo thun hằng ngày tại khí hậu nóng ẩm Việt Nam:\n\n• 220–250GSM: Nhẹ, thoáng khí nhanh, phù hợp mặc trong sơ mi/blazer hoặc đi làm cả ngày.\n• 260–280GSM (Heavyweight): Bề mặt dệt chặt, tay áo và vai đứng dáng rõ rệt, ít nhăn, không lộ nội y khi mặc màu sáng.\n\nTại SỢI STORE, các dòng Boxy Unisex ưu tiên cotton chải kỹ 280GSM đã xử lý co rút để cổ bo dệt khít giữ dáng qua nhiều lần giặt.',
-    publishedAt: '2026-12-01',
-  },
-  {
-    id: 'art-boxy-styling',
-    slug: '3-cach-phoi-ao-thun-boxy-minimal',
-    title: '3 công thức phối áo thun Boxy tối giản đi học, đi làm và cà phê cuối tuần',
-    category: 'Phối đồ',
-    readTimeMin: 3,
-    coverImageUrl: '',
-    excerpt: 'Tận dụng tỉ lệ thân ngắn vừa – vai thả nhẹ để tôn dáng dù phối cùng quần âu, denim hay short kaki.',
-    content:
-      '1. Smart Casual đi làm: Áo thun trắng ngà 250GSM sơ vin hờ cùng quần âu ống đứng xám than, khoác thêm blazer dáng suông.\n\n2. Urban Minimal cuối tuần: Áo thun Boxy đen 280GSM phối quần cargo hoặc denim xanh nhạt, đi kèm sneaker trắng tối giản.\n\n3. Couple Tone-sur-Tone: Nam chọn xám đá (Slate), nữ chọn baby tee hoặc boxy cùng bảng màu trung tính để ăn ý mà vẫn giữ cá tính riêng.',
-    publishedAt: '2026-12-08',
-  },
-  {
-    id: 'art-care-guide',
-    slug: 'bi-quyet-giat-ao-thun-cotton-khong-gian-co',
-    title: '5 mẹo giặt & bảo quản áo thun cotton không bị giãn cổ, xù lông sau 1 năm',
-    category: 'Bảo quản',
-    readTimeMin: 3,
-    coverImageUrl: '',
-    excerpt: 'Chỉ cần thay đổi cách phơi và nhiệt độ nước giặt, chiếc áo cotton yêu thích có thể bền đẹp gấp đôi.',
-    content:
-      '• Luôn lộn trái áo trước khi cho vào máy giặt để hạn chế ma sát mặt vải.\n• Chọn chế độ giặt nhẹ với nước lạnh dưới 30°C và không dùng chất tẩy mạnh.\n• Không vắt xoắn cổ áo bằng tay quá mạnh.\n• Khi phơi, gập đôi thân áo vắt ngang dây hoặc dùng móc vai bản rộng thay vì treo móc nhựa nhọn làm chảy vai.\n• Ưu tiên sấy gió tự nhiên và tránh nắng gắt trực tiếp trên áo màu đen/navy.',
-    publishedAt: '2026-12-15',
-  },
-];
+export const DEFAULT_JOURNAL_ARTICLES: JournalArticle[] = [];
 
 export const TRENDING_SEARCH_KEYWORDS = [
   '280GSM',
@@ -861,26 +834,7 @@ export function computeReviewQuickSummary(reviews: Review[]): {
   };
 }
 
-export const DEFAULT_PREORDER_DROPS: PreOrderDrop[] = [
-  {
-    id: 'drop-heavy-04',
-    slug: 'heavyweight-mineral-drop-04',
-    title: 'Heavyweight Capsule 300GSM — Đợt 04',
-    subtitle: 'Phiên bản dệt đặc biệt nhuộm khoáng tự nhiên, xử lý enzyme chống xù. Nhận giữ suất giới hạn từng size trước ngày mở bán.',
-    imageUrl: '',
-    material: '100% Cotton Chải Kỹ 300GSM',
-    fit: 'Boxy Drop Shoulder',
-    colors: ['Than Khoáng', 'Kem Gạo', 'Xanh Rêu Trầm'],
-    retailPrice: 389000,
-    depositAmount: 150000,
-    releaseAt: new Date(Date.now() + 7 * 86400 * 1000).toISOString(),
-    estimatedShipDate: 'Sau 7 ngày mở bán',
-    sizeQuotas: { S: 15, M: 30, L: 30, XL: 20, XXL: 10 },
-    sizeReserved: { S: 6, M: 14, L: 19, XL: 8, XXL: 3 },
-    active: true,
-    createdAt: '2026-12-20T00:00:00.000Z',
-  },
-];
+export const DEFAULT_PREORDER_DROPS: PreOrderDrop[] = [];
 
 export function getPreOrderSizeRemaining(drop: PreOrderDrop, size: SizeOption): number {
   const quota = Math.max(0, Math.floor(Number(drop.sizeQuotas?.[size] || 0)));
@@ -1409,78 +1363,7 @@ export function recomputeAffiliateStatFromOrders(
   };
 }
 
-export const DEFAULT_ADMIN_CHECKLIST: AdminChecklistItem[] = [
-  {
-    id: 'chk-confirm-orders',
-    title: 'Xác nhận đơn hàng mới & kiểm tra thông tin giao nhận',
-    category: 'orders',
-    note: 'Ưu tiên đơn VietQR đã thanh toán và đơn hỏa tốc.',
-    recurring: true,
-    completed: false,
-    createdAt: '2026-12-24T00:00:00.000Z',
-    updatedAt: '2026-12-24T00:00:00.000Z',
-  },
-  {
-    id: 'chk-pack-proof',
-    title: 'Đóng gói, tạo mã vận đơn & chụp ảnh xác nhận đóng hàng',
-    category: 'orders',
-    note: 'Dán đúng phiếu A6/K80 và đính kèm ảnh đóng gói.',
-    recurring: true,
-    completed: false,
-    createdAt: '2026-12-24T00:00:00.000Z',
-    updatedAt: '2026-12-24T00:00:00.000Z',
-  },
-  {
-    id: 'chk-failed-restock',
-    title: 'Rà soát đơn giao không thành công / hủy & xác nhận hoàn kho',
-    category: 'inventory',
-    note: 'Bấm "Giao thất bại" để tự động cộng lại tồn kho & về 0₫ hoa hồng KOL.',
-    recurring: true,
-    completed: false,
-    createdAt: '2026-12-24T00:00:00.000Z',
-    updatedAt: '2026-12-24T00:00:00.000Z',
-  },
-  {
-    id: 'chk-low-stock',
-    title: 'Kiểm tra các mẫu / size sắp hết hàng dưới ngưỡng cảnh báo',
-    category: 'inventory',
-    note: 'Lên kế hoạch nhập hàng hoặc báo xưởng may.',
-    recurring: true,
-    completed: false,
-    createdAt: '2026-12-24T00:00:00.000Z',
-    updatedAt: '2026-12-24T00:00:00.000Z',
-  },
-  {
-    id: 'chk-support-chat',
-    title: 'Trả lời hết tin nhắn CSKH, Q&A sản phẩm và yêu cầu đổi size',
-    category: 'support',
-    note: 'Đảm bảo không để sót tin nhắn khách chờ quá 30 phút.',
-    recurring: true,
-    completed: false,
-    createdAt: '2026-12-24T00:00:00.000Z',
-    updatedAt: '2026-12-24T00:00:00.000Z',
-  },
-  {
-    id: 'chk-kol-sync',
-    title: 'Đồng bộ đơn hàng KOL/CTV & duyệt yêu cầu rút hoa hồng đủ điều kiện',
-    category: 'finance',
-    note: 'Chỉ duyệt hoa hồng từ đơn đã giao thành công, không hoàn tiền.',
-    recurring: true,
-    completed: false,
-    createdAt: '2026-12-24T00:00:00.000Z',
-    updatedAt: '2026-12-24T00:00:00.000Z',
-  },
-  {
-    id: 'chk-eod-revenue',
-    title: 'Đối soát chuyển khoản VietQR & chốt báo cáo doanh thu cuối ngày',
-    category: 'finance',
-    note: 'Xuất CSV đơn hàng hoặc gửi báo cáo chốt ca.',
-    recurring: true,
-    completed: false,
-    createdAt: '2026-12-24T00:00:00.000Z',
-    updatedAt: '2026-12-24T00:00:00.000Z',
-  },
-];
+export const DEFAULT_ADMIN_CHECKLIST: AdminChecklistItem[] = [];
 
 export function computeChecklistProgress(items: AdminChecklistItem[]): {
   total: number;

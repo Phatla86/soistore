@@ -8,6 +8,7 @@ import {
   ATTENDANCE_DOCUMENT_TITLE,
   CARE_DOCUMENT_TITLE,
   extractCareSkuFromPath,
+  POS_DOCUMENT_TITLE,
   STAFF_DOCUMENT_TITLE,
   getPathForRoute,
   resolveAppRoute,
@@ -22,6 +23,9 @@ const AdminPortal = lazy(() =>
 );
 const StaffPortal = lazy(() =>
   import('./components/StaffPortal').then((m) => ({ default: m.StaffPortal })),
+);
+const PosPortal = lazy(() =>
+  import('./components/PosPortal').then((m) => ({ default: m.PosPortal })),
 );
 const AttendancePortal = lazy(() =>
   import('./components/AttendancePortal').then((m) => ({ default: m.AttendancePortal })),
@@ -95,15 +99,17 @@ function AppRouter() {
     document.title =
       route === 'admin'
         ? ADMIN_DOCUMENT_TITLE
-        : route === 'staff'
-          ? STAFF_DOCUMENT_TITLE
-          : route === 'attendance'
-            ? ATTENDANCE_DOCUMENT_TITLE
-            : route === 'affiliate'
-              ? AFFILIATE_DOCUMENT_TITLE
-              : route === 'care'
-                ? CARE_DOCUMENT_TITLE
-                : STORE_DOCUMENT_TITLE;
+        : route === 'pos'
+          ? POS_DOCUMENT_TITLE
+          : route === 'staff'
+            ? STAFF_DOCUMENT_TITLE
+            : route === 'attendance'
+              ? ATTENDANCE_DOCUMENT_TITLE
+              : route === 'affiliate'
+                ? AFFILIATE_DOCUMENT_TITLE
+                : route === 'care'
+                  ? CARE_DOCUMENT_TITLE
+                  : STORE_DOCUMENT_TITLE;
   }, [route, pathname]);
 
   const navigateTo = (next: AppRoute) => {
@@ -121,6 +127,18 @@ function AppRouter() {
         <AdminPortal
           onExitToStore={() => navigateTo('store')}
           onGoStaff={() => navigateTo('staff')}
+        />
+      </Suspense>
+    );
+  }
+
+  if (route === 'pos') {
+    return (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <PosPortal
+          onExitToStore={() => navigateTo('store')}
+          onGoStaff={() => navigateTo('staff')}
+          onGoAdmin={() => navigateTo('admin')}
         />
       </Suspense>
     );

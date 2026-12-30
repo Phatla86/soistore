@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Ruler, X } from 'lucide-react';
 import { recommendSize } from '../utils/commerce';
 import type { SizeOption } from '../types';
+import { BodyPortal } from './BodyPortal';
 
 interface SizeGuideModalProps {
   open: boolean;
@@ -46,8 +47,9 @@ export function SizeGuideModal({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="size-guide-title"
@@ -162,6 +164,7 @@ export function SizeGuideModal({
           </table>
         </div>
       </div>
-    </div>
+      </div>
+    </BodyPortal>
   );
 }

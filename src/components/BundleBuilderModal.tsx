@@ -3,6 +3,7 @@ import { Check, Layers, Paintbrush, ShoppingBag, Sparkles, X } from 'lucide-reac
 import { useApp } from '../contexts/AppContext';
 import { computeComboDiscount, formatVND } from '../utils/commerce';
 import type { SizeOption } from '../types';
+import { BodyPortal } from './BodyPortal';
 import { ProductImage } from './ProductImage';
 
 interface BundleBuilderModalProps {
@@ -125,8 +126,9 @@ export function BundleBuilderModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="bundle-builder-title"
@@ -343,5 +345,6 @@ export function BundleBuilderModal({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

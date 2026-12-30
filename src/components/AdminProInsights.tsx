@@ -49,17 +49,17 @@ export function AdminNetProfitAndDeadStockPanel({
     <div className="space-y-4">
       {/* Per-Product True Net Profit Table */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="flex items-center gap-2 font-display text-sm font-bold text-slate-900">
-              <TrendingUp className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-              Lợi nhuận ròng thực tế theo từng sản phẩm
+        <div className="flex flex-col gap-2 border-b border-slate-100 pb-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="w-full min-w-0 flex-1">
+            <h3 className="flex items-start gap-2 font-display text-sm font-bold text-slate-900 break-words">
+              <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+              <span className="min-w-0 flex-1">Lợi nhuận ròng thực tế theo từng sản phẩm</span>
             </h3>
-            <p className="mt-0.5 text-[11px] text-slate-500">
+            <p className="mt-0.5 text-[11px] text-slate-500 break-words">
               Đã trừ phân bổ voucher/combo, giá vốn (COGS), chi phí vận hành và hoa hồng CTV/KOL dự tính (10%).
             </p>
           </div>
-          <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-bold text-slate-700">
+          <span className="self-start rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-bold text-slate-700 sm:shrink-0">
             {profitRows.length} mã phát sinh đơn
           </span>
         </div>
@@ -136,13 +136,13 @@ export function AdminNetProfitAndDeadStockPanel({
 
       {/* Dead Stock Clearance Flags */}
       <section className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="flex items-center gap-2 font-display text-sm font-bold text-slate-900">
-              <AlertTriangle className="h-4 w-4 text-amber-600" aria-hidden="true" />
-              Cảnh báo hàng tồn chậm cần xả kho (&ge;30 ngày)
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div className="w-full min-w-0 flex-1">
+            <h3 className="flex items-start gap-2 font-display text-sm font-bold text-slate-900 break-words">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+              <span className="min-w-0 flex-1">Cảnh báo hàng tồn chậm cần xả kho (&ge;30 ngày)</span>
             </h3>
-            <p className="mt-0.5 text-[11px] text-slate-600">
+            <p className="mt-0.5 text-[11px] text-slate-600 break-words">
               Tổng vốn đang đọng:{' '}
               <strong className="font-mono text-amber-900">{formatVND(totalTiedCapital)}</strong> (
               {deadStockItems.length} mã tồn &ge;5 áo chưa bán ra)
@@ -262,17 +262,17 @@ export function AdminFollowUpsAndGroupOrdersPanel() {
     <div className="space-y-4">
       {/* Post-Purchase +3 Day Follow-Up Queue */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="flex items-center gap-2 font-display text-sm font-bold text-slate-900">
-              <MessageCircle className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-              Chăm sóc sau giao hàng (+3 ngày)
+        <div className="flex flex-col gap-2 border-b border-slate-100 pb-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="w-full min-w-0 flex-1">
+            <h3 className="flex items-start gap-2 font-display text-sm font-bold text-slate-900 break-words">
+              <MessageCircle className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+              <span className="min-w-0 flex-1">Chăm sóc sau giao hàng (+3 ngày)</span>
             </h3>
-            <p className="mt-0.5 text-[11px] text-slate-500">
+            <p className="mt-0.5 text-[11px] text-slate-500 break-words">
               Nhắc khách đánh giá nhận điểm thưởng và hỏi thăm phom áo để giữ khách quay lại.
             </p>
           </div>
-          <span className="rounded-lg bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-800">
+          <span className="self-start rounded-lg bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-800 sm:shrink-0">
             {followUps.length} đơn sẵn sàng
           </span>
         </div>
@@ -336,13 +336,13 @@ export function AdminFollowUpsAndGroupOrdersPanel() {
 
       {/* Group Orders Management List */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="flex items-center gap-2 font-display text-sm font-bold text-slate-900">
-              <Users className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-              Danh sách phòng Mua chung chia size (Group Orders)
+        <div className="flex flex-col gap-2 border-b border-slate-100 pb-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="w-full min-w-0 flex-1">
+            <h3 className="flex items-start gap-2 font-display text-sm font-bold text-slate-900 break-words">
+              <Users className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+              <span className="min-w-0 flex-1">Danh sách phòng Mua chung chia size (Group Orders)</span>
             </h3>
-            <p className="mt-0.5 text-[11px] text-slate-500">
+            <p className="mt-0.5 text-[11px] text-slate-500 break-words">
               Theo dõi nhóm lớp / CLB gom size tự động, xuất CSV và chuyển trạng thái chốt đơn sỉ.
             </p>
           </div>

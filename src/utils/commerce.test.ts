@@ -4,7 +4,10 @@ import {
   calculateOrderTotals,
   calculateSubtotal,
   canAccessAdminSection,
+  canCustomerCancelOrder,
   computeComboDiscount,
+  CUSTOMER_CANCEL_LOCKED_NOTE,
+  shouldShowOrderConfirmedLockNote,
   computeLoyaltyStatus,
   computeRatingSummary,
   computeRevenueStats,
@@ -306,6 +309,10 @@ test('canAccessAdminSection enforces owner, manager, and staff permissions', () 
   assert.equal(canAccessAdminSection('staff', false, 'pos', ['products', 'orders']), false);
   assert.equal(canAccessAdminSection('staff', false, 'hr', ['products', 'orders']), true);
   assert.equal(canAccessAdminSection('staff', false, 'roles', ['products', 'roles']), false);
+  assert.equal(canAccessAdminSection('owner', false, 'approvals'), true);
+  assert.equal(canAccessAdminSection('manager', false, 'approvals'), true);
+  assert.equal(canAccessAdminSection('staff', false, 'approvals'), false);
+  assert.equal(canAccessAdminSection('staff', false, 'approvals', ['approvals']), false);
 });
 
 test('getAllowedAdminSectionIds returns exact granted sections for /staff portal', () => {
@@ -743,3 +750,28 @@ test('evaluateVoucher enforces perUserLimit, scopeCategory, and scopeProductIds'
   assert.equal(ok.valid, true);
   assert.equal(ok.discount, 40000);
 });
+
+test('canCustomerCancelOrder allows pending only and locks confirmed onwards with exact shop note', () => {
+  assert.equal(canCustomerCancelOrder('pending'), true);
+  assert.equal(canCustomerCancelOrder('confirmed'), false);
+  assert.equal(canCustomerCancelOrder('packing'), false);
+  assert.equal(canCustomerCancelOrder('shipping'), false);
+  assert.equal(canCustomerCancelOrder('delivered'), false);
+  assert.equal(canCustomerCancelOrder('returned'), false);
+  assert.equal(canCustomerCancelOrder('cancelled'), false);
+  assert.equal(canCustomerCancelOrder(''), false);
+
+  assert.equal(shouldShowOrderConfirmedLockNote('pending'), false);
+  assert.equal(shouldShowOrderConfirmedLockNote('cancelled'), false);
+  assert.equal(shouldShowOrderConfirmedLockNote('confirmed'), true);
+  assert.equal(shouldShowOrderConfirmedLockNote('packing'), true);
+  assert.equal(shouldShowOrderConfirmedLockNote('shipping'), true);
+  assert.equal(shouldShowOrderConfirmedLockNote('delivered'), true);
+  assert.equal(shouldShowOrderConfirmedLockNote('returned'), true);
+
+  assert.equal(
+    CUSTOMER_CANCEL_LOCKED_NOTE,
+    'Đơn đã xác nhận — cần hỗ trợ đổi/hủy vui lòng liên hệ shop.'
+  );
+});
+

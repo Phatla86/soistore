@@ -88,6 +88,8 @@ export const STAFF_POSITION_LABELS: Record<'cashier' | 'packer' | 'support' | 'm
   manager: 'Quản lý ca',
 };
 
+export type OtRequestStatus = 'pending' | 'approved' | 'rejected';
+
 export interface HrShopConfig {
   shopLat: number;
   shopLng: number;
@@ -95,6 +97,7 @@ export interface HrShopConfig {
   qrSecret: string;
   defaultMealAllowancePerDay: number;
   defaultOvertimeMultiplier: number;
+  defaultOtHourlyRate: number;
   defaultLatePenaltyPerMinute: number;
 }
 
@@ -117,6 +120,8 @@ export interface EmployeeCompProfile {
   latePenaltyPerMinute: number;
   salesCommissionPct: number;
   gradeLevel: number;
+  birthday?: string;
+  lastBirthdaySentYear?: number;
   active: boolean;
 }
 
@@ -166,6 +171,8 @@ export interface LeaveSwapRequest {
   status: LeaveSwapStatus;
   reviewedBy?: string;
   reviewedAt?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
   createdAt: string;
 }
 
@@ -173,9 +180,16 @@ export interface SalaryAdvanceRecord {
   id: string;
   employeeId: string;
   employeeName: string;
+  employeeEmail?: string;
   month: string; // YYYY-MM
   amount: number;
   reason: string;
+  status?: 'pending' | 'approved' | 'rejected';
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectedReason?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
   createdAt: string;
 }
 
@@ -198,6 +212,12 @@ export interface RoleKpiEvaluation {
   grade: 'S' | 'A' | 'B' | 'C';
   bonusAmount: number;
   note?: string;
+  status?: 'pending' | 'approved' | 'rejected';
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectedReason?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
   evaluatedAt: string;
 }
 
@@ -219,6 +239,29 @@ export interface QuarterlyReviewRecord {
   createdAt: string;
 }
 
+export interface OtRequestRecord {
+  id: string;
+  employeeId: string;
+  employeeEmail: string;
+  employeeName: string;
+  positionLabel: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  hours: number;
+  ratePerHour: number;
+  estimatedPay: number;
+  workDescription: string;
+  status: OtRequestStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectedReason?: string;
+  telegramChatId?: string;
+  telegramMessageId?: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface PayslipRecord {
   id: string;
   month: string; // YYYY-MM
@@ -231,6 +274,8 @@ export interface PayslipRecord {
   workedDays: number;
   workedHours: number;
   overtimeHours: number;
+  overtimeRatePerHour?: number;
+  approvedOtCount?: number;
   lateMinutes: number;
   basePay: number;
   overtimePay: number;
@@ -284,6 +329,7 @@ export interface HrWorkforceState {
   attendance: AttendanceRecord[];
   shifts: ShiftAssignment[];
   leaveSwapRequests: LeaveSwapRequest[];
+  otRequests: OtRequestRecord[];
   advances: SalaryAdvanceRecord[];
   roleKpis: RoleKpiEvaluation[];
   quarterlyReviews: QuarterlyReviewRecord[];
@@ -293,6 +339,8 @@ export interface HrWorkforceState {
   updatedAt: string;
 }
 
+export const DEFAULT_OT_HOURLY_RATE = 50_000;
+
 export const DEFAULT_HR_CONFIG: HrShopConfig = {
   shopLat: 10.776889, // Q1 TP.HCM default
   shopLng: 106.700806,
@@ -300,8 +348,92 @@ export const DEFAULT_HR_CONFIG: HrShopConfig = {
   qrSecret: 'soi-studio-hr-qr-secret-2026',
   defaultMealAllowancePerDay: 35000,
   defaultOvertimeMultiplier: 1.5,
+  defaultOtHourlyRate: DEFAULT_OT_HOURLY_RATE,
   defaultLatePenaltyPerMinute: 2000,
 };
+
+export function computeOtHoursFromRange(startTime: string, endTime: string): number {
+  const parseHm = (raw: string): number | null => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(raw || '').trim());
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (!Number.isInteger(h) || !Number.isInteger(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+      return null;
+    }
+    return h * 60 + min;
+  };
+  const startMin = parseHm(startTime);
+  const endMin = parseHm(endTime);
+  if (startMin === null || endMin === null || startMin === endMin) return 0;
+  let diffMin = endMin - startMin;
+  if (diffMin < 0) {
+    // Support overnight OT (e.g. 22:30 -> 00:30)
+    diffMin += 24 * 60;
+  }
+  if (diffMin <= 0 || diffMin > 16 * 60) return 0;
+  return Math.round((diffMin / 60) * 100) / 100;
+}
+
+export function numberToVietnameseWords(amount: number): string {
+  const rounded = Math.round(Math.abs(Number(amount) || 0));
+  if (rounded === 0) return 'Không đồng';
+
+  const digits = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
+  const units = ['', 'nghìn', 'triệu', 'tỷ', 'nghìn tỷ', 'triệu tỷ'];
+
+  const readThreeDigits = (num: number, showFullHundred: boolean): string => {
+    const h = Math.floor(num / 100);
+    const t = Math.floor((num % 100) / 10);
+    const o = num % 10;
+    const parts: string[] = [];
+
+    if (h > 0 || showFullHundred) {
+      parts.push(`${digits[h]} trăm`);
+    }
+    if (t > 1) {
+      parts.push(`${digits[t]} mươi`);
+      if (o === 1) parts.push('mốt');
+      else if (o === 4) parts.push('tư');
+      else if (o === 5) parts.push('lăm');
+      else if (o > 0) parts.push(digits[o]);
+    } else if (t === 1) {
+      parts.push('mười');
+      if (o === 5) parts.push('lăm');
+      else if (o > 0) parts.push(digits[o]);
+    } else if (t === 0 && o > 0) {
+      if (h > 0 || showFullHundred) parts.push('linh');
+      parts.push(digits[o]);
+    }
+
+    return parts.join(' ').trim();
+  };
+
+  const groups: number[] = [];
+  let remaining = rounded;
+  while (remaining > 0) {
+    groups.push(remaining % 1000);
+    remaining = Math.floor(remaining / 1000);
+  }
+
+  const phrases: string[] = [];
+  for (let i = groups.length - 1; i >= 0; i -= 1) {
+    const g = groups[i];
+    if (g === 0) continue;
+    const isMostSignificant = i === groups.length - 1;
+    const text = readThreeDigits(g, !isMostSignificant);
+    if (text) {
+      const unit = units[i] || '';
+      phrases.push(unit ? `${text} ${unit}` : text);
+    }
+  }
+
+  const joined = phrases.join(' ').replace(/\s+/g, ' ').trim();
+  if (!joined) return 'Không đồng';
+  const prefix = amount < 0 ? 'Âm ' : '';
+  const capitalized = joined.charAt(0).toUpperCase() + joined.slice(1);
+  return `${prefix}${capitalized} đồng`;
+}
 
 export function sanitizeStr(v: unknown, max = 200): string {
   return typeof v === 'string' ? v.trim().slice(0, max) : '';
@@ -565,6 +697,8 @@ export function calculateMonthlyPayroll(params: {
   attendance: AttendanceRecord[];
   kpis: RoleKpiEvaluation[];
   advances: SalaryAdvanceRecord[];
+  otRequests?: OtRequestRecord[];
+  otHourlyRate?: number;
   attributedSalesRevenue?: number;
 }): PayslipRecord {
   const { month, employee } = params;
@@ -577,20 +711,19 @@ export function calculateMonthlyPayroll(params: {
   const distinctDays = new Set(empLogs.map((l) => l.date));
   const workedDays = distinctDays.size;
   const workedHours = Math.round(empLogs.reduce((s, l) => s + (l.workedHours || 0), 0) * 100) / 100;
-  const overtimeHours = Math.round(empLogs.reduce((s, l) => s + (l.overtimeHours || 0), 0) * 100) / 100;
   const lateMinutes = Math.round(empLogs.reduce((s, l) => s + (l.lateMinutes || 0), 0));
 
   const ladder =
     CAREER_SALARY_LADDER.find((g) => g.level === employee.gradeLevel) || CAREER_SALARY_LADDER[0];
 
-  // If employee has baseMonthlySalary > 0 and worked at least 1 shift (or full-time), prorate if hourlyRate is 0, else blend hourly + base
+  // Standard shift hours pay only — NEVER auto-add OT pay from late check-out logs
   const standardHours = 26 * 6; // 156h/month baseline
   const effectiveHourly =
     employee.hourlyRate > 0
       ? employee.hourlyRate * ladder.baseMultiplier
       : Math.round((employee.baseMonthlySalary * ladder.baseMultiplier) / standardHours);
 
-  const regularHours = Math.max(0, workedHours - overtimeHours);
+  const regularHours = Math.max(0, workedHours);
   const basePay =
     employee.hourlyRate > 0
       ? Math.round(regularHours * effectiveHourly)
@@ -603,12 +736,38 @@ export function calculateMonthlyPayroll(params: {
           )
         : 0;
 
-  const overtimePay = Math.round(overtimeHours * effectiveHourly * (employee.overtimeMultiplier || 1.5));
+  // OT pay is computed EXCLUSIVELY from approved OT reports (rate default 50,000 VND/hour)
+  const effectiveOtRate = Math.max(
+    0,
+    Math.round(
+      typeof params.otHourlyRate === 'number' && Number.isFinite(params.otHourlyRate)
+        ? params.otHourlyRate
+        : DEFAULT_OT_HOURLY_RATE,
+    ),
+  );
+  const approvedOtRequests = (params.otRequests || []).filter(
+    (r) =>
+      r.status === 'approved' &&
+      r.date.startsWith(month) &&
+      (r.employeeId === employee.id ||
+        r.employeeEmail.toLowerCase() === employee.email.toLowerCase()),
+  );
+  const overtimeHours =
+    Math.round(approvedOtRequests.reduce((s, r) => s + Math.max(0, Number(r.hours) || 0), 0) * 100) / 100;
+  const overtimePay = approvedOtRequests.reduce((s, r) => {
+    const hrs = Math.max(0, Number(r.hours) || 0);
+    const rate = r.ratePerHour > 0 ? r.ratePerHour : effectiveOtRate;
+    return s + Math.round(hrs * rate);
+  }, 0);
+  const overtimeRatePerHour =
+    overtimeHours > 0 ? Math.round(overtimePay / overtimeHours) : effectiveOtRate;
+
   const mealAllowance = workedDays * Math.max(0, employee.mealAllowancePerDay || 0);
 
   const empKpis = params.kpis.filter(
     (k) =>
       k.month === month &&
+      (k.status === 'approved' || k.status === undefined) &&
       (k.employeeId === employee.id ||
         k.employeeEmail.toLowerCase() === employee.email.toLowerCase()),
   );
@@ -623,6 +782,7 @@ export function calculateMonthlyPayroll(params: {
     .filter(
       (a) =>
         a.month === month &&
+        (a.status === 'approved' || a.status === undefined) &&
         (a.employeeId === employee.id ||
           a.employeeName.toLowerCase() === employee.fullName.toLowerCase()),
     )
@@ -643,6 +803,8 @@ export function calculateMonthlyPayroll(params: {
     workedDays,
     workedHours,
     overtimeHours,
+    overtimeRatePerHour,
+    approvedOtCount: approvedOtRequests.length,
     lateMinutes,
     basePay,
     overtimePay,
@@ -725,64 +887,580 @@ function fmtVndPlain(n: number): string {
   return `${Math.round(n || 0).toLocaleString('vi-VN')}₫`;
 }
 
-export function buildPrintablePayslipHtml(p: PayslipRecord, brandName = 'SỢI STORE'): string {
+export type PayslipPaperSize = 'A5' | 'A6';
+
+export interface PrintablePayslipOptions {
+  brandName?: string;
+  hotline?: string;
+  address?: string;
+  website?: string;
+  issuedAt?: string;
+  paperSize?: PayslipPaperSize;
+}
+
+function fmtHoursVn(hours: number): string {
+  const rounded = Math.round((Number(hours) || 0) * 100) / 100;
+  return Number.isInteger(rounded) ? `${rounded}` : `${rounded}`.replace(/\.0+$/, '');
+}
+
+export function buildPrintablePayslipHtml(
+  p: PayslipRecord,
+  brandOrOptions: string | PrintablePayslipOptions = 'SỢI STORE',
+): string {
+  const opts: PrintablePayslipOptions =
+    typeof brandOrOptions === 'string' ? { brandName: brandOrOptions } : brandOrOptions || {};
+  const brandName = (opts.brandName || 'SỢI STORE').trim() || 'SỢI STORE';
+  const hotline = (opts.hotline || '0901 234 567').trim();
+  const address = (opts.address || 'TP. Hồ Chí Minh · Việt Nam').trim();
+  const website = (opts.website || 'https://soistore.id.vn').trim();
+  const issuedDate = opts.issuedAt
+    ? new Date(opts.issuedAt)
+    : new Date();
+  const issuedStr = Number.isFinite(issuedDate.getTime())
+    ? issuedDate.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
+    : new Date().toLocaleDateString('vi-VN');
+
+  const otRate = p.overtimeRatePerHour && p.overtimeRatePerHour > 0 ? p.overtimeRatePerHour : DEFAULT_OT_HOURLY_RATE;
+  const totalDeductions = Math.max(0, Math.round((p.latePenalty || 0) + (p.advanceDeducted || 0)));
+  const totalGross = Math.max(
+    0,
+    Math.round(
+      p.grossPay ||
+        (p.basePay || 0) + (p.overtimePay || 0) + (p.mealAllowance || 0) + (p.kpiBonus || 0) + (p.salesCommission || 0),
+    ),
+  );
+  const netWords = numberToVietnameseWords(p.netPay || 0);
+  const slipCode = `PL-${p.month.replace(/[^0-9]/g, '')}-${p.employeeId.slice(-6).toUpperCase()}`;
+  const ackDateText = p.acknowledgedAt
+    ? new Date(p.acknowledgedAt).toLocaleString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      })
+    : '';
+
+  const paperSize: PayslipPaperSize = opts.paperSize === 'A6' ? 'A6' : 'A5';
+  const isA6 = paperSize === 'A6';
+  const pageMargin = isA6 ? '4.5mm' : '7mm';
+  const sheetMaxWidth = isA6 ? '96mm' : '134mm';
+  const baseFontPx = isA6 ? '8.5px' : '10.5px';
+  const tableFontPx = isA6 ? '8px' : '10px';
+  const headerBrandPx = isA6 ? '12.5px' : '15px';
+  const docTitlePx = isA6 ? '11.5px' : '14px';
+  const netAmountPx = isA6 ? '15px' : '18.5px';
+  const cellPad = isA6 ? '3.5px 5px' : '5px 7px';
+  const empPad = isA6 ? '4px 6px' : '5px 8px';
+  const sigHeight = isA6 ? '38px' : '48px';
+
   return `<!doctype html>
 <html lang="vi">
 <head>
   <meta charset="utf-8" />
-  <title>Phiếu lương ${escHtml(p.month)} - ${escHtml(p.employeeName)}</title>
+  <title>Phiếu lương ${paperSize} ${escHtml(p.month)} - ${escHtml(p.employeeName)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
-    body { font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; color: #141413; margin: 24px; line-height: 1.5; }
-    .box { max-width: 680px; margin: 0 auto; border: 2px solid #141413; padding: 24px; }
-    .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #141413; padding-bottom: 14px; }
-    h1 { margin: 0; font-size: 20px; line-height: 1.15; text-transform: uppercase; letter-spacing: 0.04em; }
-    .mono { font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; }
-    table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 13px; }
-    th, td { border-bottom: 1px solid #e4e4e0; padding: 8px 4px; text-align: left; }
-    td.num, th.num { text-align: right; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; }
-    .net { margin-top: 18px; background: #141413; color: #D9FF00; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; font-weight: 800; font-size: 17px; }
-    .meta { font-size: 12px; color: #52525b; margin-top: 14px; }
+    @page {
+      size: ${paperSize} portrait;
+      margin: ${pageMargin};
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+      font-size: ${baseFontPx};
+      line-height: 1.35;
+    }
+    .sheet {
+      width: 100%;
+      max-width: ${sheetMaxWidth};
+      margin: 0 auto;
+      padding: 0;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .header {
+      display: table;
+      width: 100%;
+      border-bottom: 1.5px solid #0f172a;
+      padding-bottom: ${isA6 ? '6px' : '8px'};
+      margin-bottom: ${isA6 ? '7px' : '10px'};
+    }
+    .header-left, .header-right {
+      display: table-cell;
+      vertical-align: top;
+    }
+    .header-left {
+      width: 56%;
+      padding-right: 8px;
+    }
+    .header-right {
+      width: 44%;
+      text-align: right;
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: ${isA6 ? '5px' : '7px'};
+      margin-bottom: 4px;
+    }
+    .brand-mark {
+      width: ${isA6 ? '22px' : '28px'};
+      height: ${isA6 ? '22px' : '28px'};
+      background: #0f172a;
+      color: #ffffff;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: ${isA6 ? '11px' : '13px'};
+      letter-spacing: 0.04em;
+    }
+    .brand-name {
+      font-size: ${headerBrandPx};
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      color: #0f172a;
+      line-height: 1.1;
+    }
+    .brand-sub {
+      font-size: ${isA6 ? '7.5px' : '8.5px'};
+      color: #475569;
+      letter-spacing: 0.02em;
+      font-weight: 600;
+      margin-top: 1px;
+    }
+    .brand-info {
+      font-size: ${isA6 ? '7.5px' : '9px'};
+      color: #475569;
+      line-height: 1.35;
+    }
+    .doc-badge {
+      display: inline-block;
+      background: #0f172a;
+      color: #ffffff;
+      font-size: ${isA6 ? '7px' : '8px'};
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 2px 6px;
+      border-radius: 3px;
+      margin-bottom: 3px;
+    }
+    .doc-title {
+      margin: 0;
+      font-size: ${docTitlePx};
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      color: #0f172a;
+      line-height: 1.15;
+    }
+    .doc-meta {
+      margin-top: 3px;
+      font-size: ${isA6 ? '7.5px' : '9.5px'};
+      color: #334155;
+      line-height: 1.4;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .emp-grid {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: ${isA6 ? '7px' : '10px'};
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+    }
+    .emp-grid td {
+      padding: ${empPad};
+      border-bottom: 1px solid #e2e8f0;
+      vertical-align: top;
+      font-size: ${tableFontPx};
+    }
+    .emp-grid tr:last-child td {
+      border-bottom: none;
+    }
+    .emp-label {
+      display: block;
+      font-size: ${isA6 ? '7px' : '8.5px'};
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #64748b;
+      margin-bottom: 1px;
+    }
+    .emp-val {
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .pay-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid #cbd5e1;
+      font-size: ${tableFontPx};
+      margin-bottom: ${isA6 ? '6px' : '9px'};
+    }
+    .pay-table thead th {
+      background: #0f172a;
+      color: #ffffff;
+      padding: ${cellPad};
+      text-align: left;
+      font-size: ${isA6 ? '7.5px' : '9px'};
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .pay-table th.num, .pay-table td.num {
+      text-align: right;
+      font-family: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .pay-table td {
+      padding: ${cellPad};
+      border-bottom: 1px solid #e2e8f0;
+      color: #1e293b;
+    }
+    .section-row td {
+      background: #f1f5f9;
+      font-weight: 800;
+      font-size: ${isA6 ? '7.5px' : '9px'};
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #0f172a;
+      padding: ${cellPad};
+      border-top: 1px solid #cbd5e1;
+      border-bottom: 1px solid #cbd5e1;
+    }
+    .earn-amt {
+      color: #047857;
+      font-weight: 700;
+    }
+    .deduct-amt {
+      color: #dc2626;
+      font-weight: 700;
+    }
+    .subtotal-row td {
+      background: #f8fafc;
+      font-weight: 700;
+      border-top: 1px solid #cbd5e1;
+      color: #0f172a;
+    }
+    .detail-muted {
+      color: #64748b;
+      font-size: ${isA6 ? '7.5px' : '9.5px'};
+      font-variant-numeric: tabular-nums;
+    }
+    .net-card {
+      background: #0f172a;
+      color: #ffffff;
+      border-radius: 6px;
+      padding: ${isA6 ? '7px 9px' : '10px 12px'};
+      margin-bottom: ${isA6 ? '8px' : '10px'};
+      page-break-inside: avoid;
+    }
+    .net-top {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .net-top td {
+      padding: 0;
+      vertical-align: middle;
+    }
+    .net-label {
+      font-size: ${isA6 ? '8px' : '9.5px'};
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #cbd5e1;
+    }
+    .net-sub {
+      font-size: ${isA6 ? '7.5px' : '9px'};
+      color: #94a3b8;
+      margin-top: 1px;
+    }
+    .net-amount {
+      text-align: right;
+      font-family: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: ${netAmountPx};
+      font-weight: 800;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .net-words {
+      margin-top: 5px;
+      padding-top: 5px;
+      border-top: 1px solid rgba(255, 255, 255, 0.16);
+      font-size: ${isA6 ? '7.5px' : '9.5px'};
+      color: #e2e8f0;
+    }
+    .net-words strong {
+      color: #ffffff;
+    }
+    .sig-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 4px;
+      page-break-inside: avoid;
+    }
+    .sig-table td {
+      width: 50%;
+      vertical-align: top;
+      text-align: center;
+      padding: 3px 8px;
+    }
+    .sig-title {
+      font-size: ${isA6 ? '8px' : '9.5px'};
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #0f172a;
+    }
+    .sig-sub {
+      font-size: ${isA6 ? '7px' : '8.5px'};
+      color: #64748b;
+      font-style: italic;
+      margin-top: 1px;
+    }
+    .sig-space {
+      height: ${sigHeight};
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 4px 0 3px;
+    }
+    .digital-stamp {
+      display: inline-block;
+      border: 1.5px solid #047857;
+      background: #ecfdf5;
+      color: #047857;
+      border-radius: 5px;
+      padding: ${isA6 ? '3px 6px' : '5px 9px'};
+      text-align: center;
+      transform: rotate(-2deg);
+    }
+    .digital-stamp-title {
+      font-size: ${isA6 ? '7px' : '8.5px'};
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .digital-stamp-name {
+      font-size: ${isA6 ? '7.5px' : '9.5px'};
+      font-weight: 700;
+      color: #065f46;
+      margin-top: 1px;
+    }
+    .digital-stamp-time {
+      font-size: ${isA6 ? '7px' : '8px'};
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      color: #047857;
+      margin-top: 1px;
+    }
+    .sig-line {
+      width: ${isA6 ? '95px' : '125px'};
+      border-bottom: 1px dashed #94a3b8;
+      margin: 0 auto 3px;
+    }
+    .sig-name {
+      font-size: ${isA6 ? '8px' : '9.5px'};
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .footer-note {
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px solid #e2e8f0;
+      font-size: ${isA6 ? '7px' : '8.5px'};
+      color: #64748b;
+      text-align: center;
+    }
+    @media screen {
+      body {
+        background: #f1f5f9;
+        padding: 20px;
+      }
+      .sheet {
+        background: #ffffff;
+        padding: 14mm;
+        box-shadow: 0 8px 30px rgba(15, 23, 42, 0.1);
+        border-radius: 8px;
+      }
+    }
   </style>
 </head>
 <body>
-  <div class="box">
-    <div class="top">
-      <div>
-        <h1>${escHtml(brandName)} · PHIẾU LƯƠNG BẢO MẬT</h1>
-        <p style="margin:4px 0 0;font-size:13px;">Kỳ lương: <strong class="mono">${escHtml(p.month)}</strong></p>
+  <div class="sheet">
+    <div class="header">
+      <div class="header-left">
+        <div class="brand-row">
+          <div class="brand-mark">S</div>
+          <div>
+            <div class="brand-name">${escHtml(brandName)}</div>
+            <div class="brand-sub">Bộ phận Nhân sự &amp; Kế toán Tiền lương</div>
+          </div>
+        </div>
+        <div class="brand-info">
+          Địa chỉ: ${escHtml(address)}<br />
+          Hotline: ${escHtml(hotline)} &nbsp;·&nbsp; Website: ${escHtml(website)}
+        </div>
       </div>
-      <div style="text-align:right;font-size:12px;">
-        <div><strong>${escHtml(p.employeeName)}</strong></div>
-        <div>${escHtml(p.positionLabel)} · Bậc ${p.gradeLevel}</div>
-        <div>${escHtml(p.employeeEmail)}</div>
+      <div class="header-right">
+        <span class="doc-badge">BẢO MẬT · CONFIDENTIAL</span>
+        <h1 class="doc-title">PHIẾU LƯƠNG NHÂN VIÊN</h1>
+        <div class="doc-meta">
+          Kỳ lương: <strong class="mono">${escHtml(p.month)}</strong><br />
+          Mã phiếu: <strong class="mono">${escHtml(slipCode)}</strong><br />
+          Ngày xuất: <span class="mono">${escHtml(issuedStr)}</span>
+        </div>
       </div>
     </div>
 
-    <table>
+    <table class="emp-grid">
+      <tr>
+        <td style="width:50%;border-right:1px solid #e2e8f0;">
+          <span class="emp-label">Họ và tên nhân viên</span>
+          <span class="emp-val">${escHtml(p.employeeName)}</span>
+        </td>
+        <td style="width:50%;">
+          <span class="emp-label">Chức vụ &amp; Bậc lương</span>
+          <span class="emp-val">${escHtml(p.positionLabel)} · Bậc ${p.gradeLevel}</span>
+        </td>
+      </tr>
+      <tr>
+        <td style="border-right:1px solid #e2e8f0;">
+          <span class="emp-label">Email nhận phiếu lương</span>
+          <span class="emp-val">${escHtml(p.employeeEmail)}</span>
+        </td>
+        <td>
+          <span class="emp-label">Ngày công chuẩn &amp; OT đã duyệt</span>
+          <span class="emp-val mono">${p.workedDays} ngày (${fmtHoursVn(p.workedHours)}h) · OT ${fmtHoursVn(p.overtimeHours)}h</span>
+        </td>
+      </tr>
+    </table>
+
+    <table class="pay-table">
       <thead>
-        <tr><th>Khoản mục</th><th class="num">Chi tiết</th><th class="num">Thành tiền</th></tr>
+        <tr>
+          <th style="width:38%;">Khoản mục thu nhập / khấu trừ</th>
+          <th style="width:38%;">Diễn giải chi tiết</th>
+          <th class="num" style="width:24%;">Thành tiền (VNĐ)</th>
+        </tr>
       </thead>
       <tbody>
-        <tr><td>Lương giờ công chuẩn</td><td class="num">${p.workedDays} ngày · ${p.workedHours}h</td><td class="num">${fmtVndPlain(p.basePay)}</td></tr>
-        <tr><td>Tăng ca (OT)</td><td class="num">${p.overtimeHours}h</td><td class="num">+${fmtVndPlain(p.overtimePay)}</td></tr>
-        <tr><td>Phụ cấp ăn trưa</td><td class="num">${p.workedDays} ngày công</td><td class="num">+${fmtVndPlain(p.mealAllowance)}</td></tr>
-        <tr><td>Thưởng KPI vai trò</td><td class="num">Theo kỳ</td><td class="num">+${fmtVndPlain(p.kpiBonus)}</td></tr>
-        <tr><td>Hoa hồng doanh số</td><td class="num">Đơn chốt</td><td class="num">+${fmtVndPlain(p.salesCommission)}</td></tr>
-        <tr><td>Khấu trừ đi muộn</td><td class="num">${p.lateMinutes} phút</td><td class="num">-${fmtVndPlain(p.latePenalty)}</td></tr>
-        <tr><td>Đã tạm ứng trong kỳ</td><td class="num">Phiếu ứng</td><td class="num">-${fmtVndPlain(p.advanceDeducted)}</td></tr>
+        <tr class="section-row">
+          <td colspan="3">I. Khoản thu nhập (+)</td>
+        </tr>
+        <tr>
+          <td>Lương giờ công chuẩn</td>
+          <td class="detail-muted">${p.workedDays} ngày công · ${fmtHoursVn(p.workedHours)} giờ chuẩn</td>
+          <td class="num earn-amt">${fmtVndPlain(p.basePay)}</td>
+        </tr>
+        <tr>
+          <td>Tăng ca (OT đã duyệt)</td>
+          <td class="detail-muted">${fmtHoursVn(p.overtimeHours)} giờ OT đã duyệt × ${Math.round(otRate).toLocaleString('vi-VN')}đ/h</td>
+          <td class="num earn-amt">+${fmtVndPlain(p.overtimePay)}</td>
+        </tr>
+        <tr>
+          <td>Phụ cấp ăn trưa</td>
+          <td class="detail-muted">${p.workedDays} ngày công thực tế</td>
+          <td class="num earn-amt">+${fmtVndPlain(p.mealAllowance)}</td>
+        </tr>
+        <tr>
+          <td>Thưởng KPI vai trò</td>
+          <td class="detail-muted">Đánh giá hiệu suất kỳ ${escHtml(p.month)}</td>
+          <td class="num earn-amt">+${fmtVndPlain(p.kpiBonus)}</td>
+        </tr>
+        <tr>
+          <td>Hoa hồng doanh số</td>
+          <td class="detail-muted">Doanh thu ghi nhận trong kỳ</td>
+          <td class="num earn-amt">+${fmtVndPlain(p.salesCommission)}</td>
+        </tr>
+        <tr class="subtotal-row">
+          <td colspan="2">Tổng thu nhập (Gross Pay)</td>
+          <td class="num earn-amt">${fmtVndPlain(totalGross)}</td>
+        </tr>
+
+        <tr class="section-row">
+          <td colspan="3">II. Khoản khấu trừ (-)</td>
+        </tr>
+        <tr>
+          <td>Khấu trừ đi muộn</td>
+          <td class="detail-muted">${p.lateMinutes} phút đi muộn trong kỳ</td>
+          <td class="num deduct-amt">-${fmtVndPlain(p.latePenalty)}</td>
+        </tr>
+        <tr>
+          <td>Đã tạm ứng trong kỳ</td>
+          <td class="detail-muted">Tổng các phiếu tạm ứng đã chi</td>
+          <td class="num deduct-amt">-${fmtVndPlain(p.advanceDeducted)}</td>
+        </tr>
+        <tr class="subtotal-row">
+          <td colspan="2">Tổng khấu trừ</td>
+          <td class="num deduct-amt">-${fmtVndPlain(totalDeductions)}</td>
+        </tr>
       </tbody>
     </table>
 
-    <div class="net">
-      <span>THỰC LĨNH CHUYỂN KHOẢN</span>
-      <span class="mono">${fmtVndPlain(p.netPay)}</span>
+    <div class="net-card">
+      <table class="net-top">
+        <tr>
+          <td>
+            <div class="net-label">THỰC LĨNH (NET PAY)</div>
+            <div class="net-sub">Tổng thu nhập trừ các khoản khấu trừ trong kỳ ${escHtml(p.month)}</div>
+          </td>
+          <td class="net-amount">${fmtVndPlain(p.netPay)}</td>
+        </tr>
+      </table>
+      <div class="net-words">
+        Bằng chữ: <strong>${escHtml(netWords)}</strong>
+      </div>
     </div>
 
-    <div class="meta">
-      Trạng thái: ${p.acknowledgedAt ? `Nhân viên đã xác nhận xem lúc ${escHtml(new Date(p.acknowledgedAt).toLocaleString('vi-VN'))}` : 'Chờ nhân viên xác nhận đã xem'}.
+    <table class="sig-table">
+      <tr>
+        <td>
+          <div class="sig-title">Đại diện ${escHtml(brandName)}</div>
+          <div class="sig-sub">(Ký, ghi rõ họ tên &amp; xác nhận)</div>
+          <div class="sig-space"></div>
+          <div class="sig-line"></div>
+          <div class="sig-name">Ban Quản Lý / Kế toán</div>
+        </td>
+        <td>
+          <div class="sig-title">Nhân viên xác nhận</div>
+          <div class="sig-sub">(Đã kiểm tra và đồng ý số liệu lương)</div>
+          <div class="sig-space">
+            ${
+              p.acknowledgedAt
+                ? `<div class="digital-stamp">
+                    <div class="digital-stamp-title">✓ ĐÃ XÁC NHẬN ĐIỆN TỬ</div>
+                    <div class="digital-stamp-name">${escHtml(p.employeeName)}</div>
+                    <div class="digital-stamp-time">${escHtml(ackDateText)}</div>
+                  </div>`
+                : `<span style="font-size:10px;color:#94a3b8;font-style:italic;">Chưa xác nhận trên hệ thống</span>`
+            }
+          </div>
+          <div class="sig-line"></div>
+          <div class="sig-name">${escHtml(p.employeeName)}</div>
+        </td>
+      </tr>
+    </table>
+
+    <div class="footer-note">
+      Phiếu lương bảo mật được xuất từ hệ thống Nhân sự ${escHtml(brandName)} (${escHtml(website)}). Mọi thắc mắc vui lòng phản hồi trong vòng 48 giờ kể từ khi nhận phiếu.
     </div>
   </div>
 </body>
@@ -790,246 +1468,39 @@ export function buildPrintablePayslipHtml(p: PayslipRecord, brandName = 'SỢI S
 }
 
 export function createSeedHrWorkforceState(): HrWorkforceState {
-  const today = new Date();
-  const y = today.getFullYear();
-  const m = String(today.getMonth() + 1).padStart(2, '0');
-  const monthStr = `${y}-${m}`;
-  const todayStr = today.toISOString().slice(0, 10);
-  const tomorrow = new Date(today.getTime() + 86_400_000).toISOString().slice(0, 10);
-
   return {
     config: { ...DEFAULT_HR_CONFIG },
-    employees: [
-      {
-        id: 'emp-lananh',
-        email: 'lananh@soistudio.vn',
-        fullName: 'Trần Lan Anh',
-        kpiRole: 'cskh',
-        position: 'cashier',
-        roleTitle: 'staff',
-        allowedSections: ['orders', 'pos', 'returns', 'vouchers', 'gift_cards', 'crm', 'checklist', 'hr'],
-        baseMonthlySalary: 8_500_000,
-        hourlyRate: 42_000,
-        mealAllowancePerDay: 35_000,
-        overtimeMultiplier: 1.5,
-        latePenaltyPerMinute: 2_000,
-        salesCommissionPct: 2,
-        gradeLevel: 3,
-        active: true,
-      },
-      {
-        id: 'emp-minhkhoa',
-        email: 'minhkhoa@soistudio.vn',
-        fullName: 'Nguyễn Minh Khoa',
-        kpiRole: 'warehouse',
-        position: 'packer',
-        roleTitle: 'staff',
-        allowedSections: ['orders', 'products', 'returns', 'uniforms', 'checklist', 'hr'],
-        baseMonthlySalary: 8_000_000,
-        hourlyRate: 40_000,
-        mealAllowancePerDay: 35_000,
-        overtimeMultiplier: 1.5,
-        latePenaltyPerMinute: 2_000,
-        salesCommissionPct: 0,
-        gradeLevel: 2,
-        active: true,
-      },
-      {
-        id: 'emp-thuha',
-        email: 'thuha@soistudio.vn',
-        fullName: 'Lê Thu Hà',
-        kpiRole: 'manager',
-        position: 'manager',
-        roleTitle: 'manager',
-        allowedSections: [
-          'analytics',
-          'orders',
-          'pos',
-          'returns',
-          'uniforms',
-          'vouchers',
-          'gift_cards',
-          'kol',
-          'products',
-          'articles',
-          'crm',
-          'notifications',
-          'reviews',
-          'support',
-          'checklist',
-          'hr',
-        ],
-        baseMonthlySalary: 12_000_000,
-        hourlyRate: 60_000,
-        mealAllowancePerDay: 40_000,
-        overtimeMultiplier: 1.5,
-        latePenaltyPerMinute: 2_000,
-        salesCommissionPct: 1.5,
-        gradeLevel: 4,
-        active: true,
-      },
-    ],
-    attendance: [
-      {
-        id: 'att-seed-1',
-        employeeId: 'emp-lananh',
-        employeeEmail: 'lananh@soistudio.vn',
-        employeeName: 'Trần Lan Anh',
-        date: todayStr,
-        shift: 'morning',
-        method: 'qr',
-        checkInAt: `${todayStr}T01:02:00.000Z`,
-        checkOutAt: `${todayStr}T07:30:00.000Z`,
-        lateMinutes: 0,
-        workedHours: 6.47,
-        overtimeHours: 0.47,
-      },
-      {
-        id: 'att-seed-2',
-        employeeId: 'emp-minhkhoa',
-        employeeEmail: 'minhkhoa@soistudio.vn',
-        employeeName: 'Nguyễn Minh Khoa',
-        date: todayStr,
-        shift: 'morning',
-        method: 'gps',
-        distanceMeters: 42,
-        checkInAt: `${todayStr}T01:12:00.000Z`,
-        checkOutAt: `${todayStr}T07:00:00.000Z`,
-        lateMinutes: 7,
-        workedHours: 5.8,
-        overtimeHours: 0,
-      },
-    ],
-    shifts: [
-      {
-        id: 'sh-seed-1',
-        date: todayStr,
-        shift: 'morning',
-        employeeId: 'emp-lananh',
-        employeeName: 'Trần Lan Anh',
-        employeeEmail: 'lananh@soistudio.vn',
-        position: 'cashier',
-        status: 'scheduled',
-      },
-      {
-        id: 'sh-seed-2',
-        date: todayStr,
-        shift: 'morning',
-        employeeId: 'emp-minhkhoa',
-        employeeName: 'Nguyễn Minh Khoa',
-        employeeEmail: 'minhkhoa@soistudio.vn',
-        position: 'packer',
-        status: 'scheduled',
-      },
-      {
-        id: 'sh-seed-3',
-        date: tomorrow,
-        shift: 'afternoon',
-        employeeId: 'emp-lananh',
-        employeeName: 'Trần Lan Anh',
-        employeeEmail: 'lananh@soistudio.vn',
-        position: 'cashier',
-        status: 'scheduled',
-      },
-    ],
-    leaveSwapRequests: [
-      {
-        id: 'lreq-seed-1',
-        type: 'swap',
-        requesterId: 'emp-lananh',
-        requesterEmail: 'lananh@soistudio.vn',
-        requesterName: 'Trần Lan Anh',
-        date: tomorrow,
-        shift: 'afternoon',
-        targetEmployeeId: 'emp-thuha',
-        targetEmployeeName: 'Lê Thu Hà',
-        reason: 'Bận lịch học buổi chiều, nhờ chị Hà đổi giúp.',
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-      },
-    ],
-    advances: [
-      {
-        id: 'adv-seed-1',
-        employeeId: 'emp-minhkhoa',
-        employeeName: 'Nguyễn Minh Khoa',
-        month: monthStr,
-        amount: 1_000_000,
-        reason: 'Tạm ứng giữa tháng',
-        createdAt: new Date().toISOString(),
-      },
-    ],
-    roleKpis: [
-      {
-        id: 'kpi-seed-1',
-        employeeId: 'emp-minhkhoa',
-        employeeName: 'Nguyễn Minh Khoa',
-        employeeEmail: 'minhkhoa@soistudio.vn',
-        month: monthStr,
-        role: 'warehouse',
-        ordersPacked: 265,
-        packingErrorRatePct: 0.4,
-        score: 96,
-        grade: 'S',
-        bonusAmount: 1_875_000,
-        evaluatedAt: new Date().toISOString(),
-      },
-    ],
-    quarterlyReviews: [
-      {
-        id: 'qrev-seed-1',
-        employeeId: 'emp-lananh',
-        employeeName: 'Trần Lan Anh',
-        quarter: `${y}-Q1`,
-        kpiAvgScore: 89,
-        disciplineScore: 95,
-        teamworkScore: 92,
-        overallScore: 91,
-        currentGrade: 3,
-        recommendedGrade: 4,
-        promoted: false,
-        strengths: 'Tư vấn size chuẩn xác, tỷ lệ hài lòng khách đạt 9.6/10.',
-        nextGoals: 'Sẵn sàng lên Bậc 4 Trưởng ca khi hoàn thành đào tạo POS kiểm kê.',
-        reviewerName: 'Chủ sở hữu SỢI',
-        createdAt: new Date().toISOString(),
-      },
-    ],
+    employees: [],
+    attendance: [],
+    shifts: [],
+    leaveSwapRequests: [],
+    advances: [],
+    roleKpis: [],
+    quarterlyReviews: [],
     payslips: [],
-    notices: [
-      {
-        id: 'not-seed-1',
-        title: 'Chính sách thưởng nóng Drop Heavyweight 280GSM & Mục tiêu tháng',
-        content:
-          'Mỗi ca chốt đủ 25 áo Combo 2–3 áo được thưởng nóng 150.000₫/nhân viên. Toàn team lưu ý kiểm tra kỹ cổ bo và tem size trước khi dán vận đơn.',
-        category: 'spot_bonus',
-        pinned: true,
-        monthlyTargetRevenue: 150_000_000,
-        spotBonusRule: '+150.000₫/ca khi vượt 25 combo áo',
-        authorName: 'Ban Quản Lý SỢI STORE',
-        createdAt: new Date().toISOString(),
-        acknowledgedEmails: [],
-      },
-    ],
+    otRequests: [],
+    notices: [],
     sessions: [],
     updatedAt: new Date().toISOString(),
   };
 }
 
 export function sanitizeHrWorkforceState(raw: unknown): HrWorkforceState {
-  const seed = createSeedHrWorkforceState();
-  if (!raw || typeof raw !== 'object') return seed;
+  const empty = createSeedHrWorkforceState();
+  if (!raw || typeof raw !== 'object') return empty;
   const r = raw as Record<string, unknown>;
   const cfgRaw = (r.config && typeof r.config === 'object' ? r.config : {}) as Record<string, unknown>;
 
   return {
     config: {
-      shopLat: clampNum(cfgRaw.shopLat, seed.config.shopLat, -90, 90),
-      shopLng: clampNum(cfgRaw.shopLng, seed.config.shopLng, -180, 180),
-      geofenceRadiusMeters: Math.round(clampNum(cfgRaw.geofenceRadiusMeters, seed.config.geofenceRadiusMeters, 25, 5000)),
-      qrSecret: sanitizeStr(cfgRaw.qrSecret, 120) || seed.config.qrSecret,
-      defaultMealAllowancePerDay: Math.round(clampNum(cfgRaw.defaultMealAllowancePerDay, seed.config.defaultMealAllowancePerDay, 0, 500000)),
-      defaultOvertimeMultiplier: clampNum(cfgRaw.defaultOvertimeMultiplier, seed.config.defaultOvertimeMultiplier, 1, 4),
-      defaultLatePenaltyPerMinute: Math.round(clampNum(cfgRaw.defaultLatePenaltyPerMinute, seed.config.defaultLatePenaltyPerMinute, 0, 100000)),
+      shopLat: clampNum(cfgRaw.shopLat, empty.config.shopLat, -90, 90),
+      shopLng: clampNum(cfgRaw.shopLng, empty.config.shopLng, -180, 180),
+      geofenceRadiusMeters: Math.round(clampNum(cfgRaw.geofenceRadiusMeters, empty.config.geofenceRadiusMeters, 25, 5000)),
+      qrSecret: sanitizeStr(cfgRaw.qrSecret, 120) || empty.config.qrSecret,
+      defaultMealAllowancePerDay: Math.round(clampNum(cfgRaw.defaultMealAllowancePerDay, empty.config.defaultMealAllowancePerDay, 0, 500000)),
+      defaultOvertimeMultiplier: clampNum(cfgRaw.defaultOvertimeMultiplier, empty.config.defaultOvertimeMultiplier, 1, 4),
+      defaultOtHourlyRate: Math.round(clampNum(cfgRaw.defaultOtHourlyRate, empty.config.defaultOtHourlyRate, 0, 1000000)),
+      defaultLatePenaltyPerMinute: Math.round(clampNum(cfgRaw.defaultLatePenaltyPerMinute, empty.config.defaultLatePenaltyPerMinute, 0, 100000)),
     },
     employees: Array.isArray(r.employees)
       ? (r.employees as EmployeeCompProfile[]).slice(0, 200).map((emp) => {
@@ -1052,17 +1523,18 @@ export function sanitizeHrWorkforceState(raw: unknown): HrWorkforceState {
             active: emp.active !== false,
           };
         })
-      : seed.employees,
-    attendance: Array.isArray(r.attendance) ? (r.attendance as AttendanceRecord[]).slice(0, 2000) : seed.attendance,
-    shifts: Array.isArray(r.shifts) ? (r.shifts as ShiftAssignment[]).slice(0, 2000) : seed.shifts,
-    leaveSwapRequests: Array.isArray(r.leaveSwapRequests) ? (r.leaveSwapRequests as LeaveSwapRequest[]).slice(0, 500) : seed.leaveSwapRequests,
-    advances: Array.isArray(r.advances) ? (r.advances as SalaryAdvanceRecord[]).slice(0, 500) : seed.advances,
-    roleKpis: Array.isArray(r.roleKpis) ? (r.roleKpis as RoleKpiEvaluation[]).slice(0, 500) : seed.roleKpis,
-    quarterlyReviews: Array.isArray(r.quarterlyReviews) ? (r.quarterlyReviews as QuarterlyReviewRecord[]).slice(0, 500) : seed.quarterlyReviews,
-    payslips: Array.isArray(r.payslips) ? (r.payslips as PayslipRecord[]).slice(0, 1000) : seed.payslips,
-    notices: Array.isArray(r.notices) ? (r.notices as InternalNoticeRecord[]).slice(0, 200) : seed.notices,
-    sessions: Array.isArray(r.sessions) ? (r.sessions as AdminDeviceSession[]).slice(0, 200) : seed.sessions,
-    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : seed.updatedAt,
+      : [],
+    attendance: Array.isArray(r.attendance) ? (r.attendance as AttendanceRecord[]).slice(0, 2000) : [],
+    shifts: Array.isArray(r.shifts) ? (r.shifts as ShiftAssignment[]).slice(0, 2000) : [],
+    leaveSwapRequests: Array.isArray(r.leaveSwapRequests) ? (r.leaveSwapRequests as LeaveSwapRequest[]).slice(0, 500) : [],
+    otRequests: Array.isArray(r.otRequests) ? (r.otRequests as OtRequestRecord[]).slice(0, 1000) : [],
+    advances: Array.isArray(r.advances) ? (r.advances as SalaryAdvanceRecord[]).slice(0, 500) : [],
+    roleKpis: Array.isArray(r.roleKpis) ? (r.roleKpis as RoleKpiEvaluation[]).slice(0, 500) : [],
+    quarterlyReviews: Array.isArray(r.quarterlyReviews) ? (r.quarterlyReviews as QuarterlyReviewRecord[]).slice(0, 500) : [],
+    payslips: Array.isArray(r.payslips) ? (r.payslips as PayslipRecord[]).slice(0, 1000) : [],
+    notices: Array.isArray(r.notices) ? (r.notices as InternalNoticeRecord[]).slice(0, 200) : [],
+    sessions: Array.isArray(r.sessions) ? (r.sessions as AdminDeviceSession[]).slice(0, 200) : [],
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : empty.updatedAt,
   };
 }
 
@@ -1075,6 +1547,7 @@ export const HR_WORKFORCE_LIST_SECTIONS = [
   'payslips',
   'notices',
   'leaveSwapRequests',
+  'otRequests',
 ] as const;
 
 export type HrWorkforceListSection = (typeof HR_WORKFORCE_LIST_SECTIONS)[number];
@@ -1085,9 +1558,135 @@ export const HR_WORKFORCE_CLOUD_SECTIONS: HrWorkforceCloudSectionId[] = [
   ...HR_WORKFORCE_LIST_SECTIONS,
 ];
 
+const DEMO_HR_EMAILS = new Set([
+  'lananh@soistudio.vn',
+  'minhkhoa@soistudio.vn',
+  'thuha@soistudio.vn',
+]);
+
+const DEMO_HR_EMPLOYEE_IDS = new Set([
+  'emp-lananh',
+  'emp-minhkhoa',
+  'emp-thuha',
+]);
+
+const DEMO_HR_NAMES = new Set([
+  'trần lan anh',
+  'nguyễn minh khoa',
+  'lê thu hà',
+]);
+
 export function isHrSeedRecordId(id: unknown): boolean {
   if (typeof id !== 'string') return false;
-  return id.includes('-seed-') || id.startsWith('seed-');
+  const clean = id.trim().toLowerCase();
+  return clean.includes('-seed-') || clean.startsWith('seed-') || clean.startsWith('demo-');
+}
+
+export function isDemoHrEmail(email: unknown): boolean {
+  if (typeof email !== 'string') return false;
+  const clean = email.trim().toLowerCase();
+  return DEMO_HR_EMAILS.has(clean) || clean.endsWith('@soistudio.vn');
+}
+
+export function isDemoHrEmployee(emp: {
+  id?: string;
+  email?: string;
+  fullName?: string;
+} | null | undefined): boolean {
+  if (!emp) return false;
+  const id = (emp.id || '').trim().toLowerCase();
+  const email = (emp.email || '').trim().toLowerCase();
+  const fullName = (emp.fullName || '').trim().toLowerCase();
+  if (isHrSeedRecordId(id) || DEMO_HR_EMPLOYEE_IDS.has(id)) return true;
+  if (email && isDemoHrEmail(email)) return true;
+  if (DEMO_HR_NAMES.has(fullName) && (!email || isDemoHrEmail(email))) return true;
+  return false;
+}
+
+export interface RealEmployeeIndex {
+  ids: Set<string>;
+  emails: Set<string>;
+  names: Set<string>;
+}
+
+export function buildRealEmployeeIndex(
+  employees: Array<{ id?: string; email?: string; fullName?: string; active?: boolean }> | null | undefined,
+): RealEmployeeIndex {
+  const ids = new Set<string>();
+  const emails = new Set<string>();
+  const names = new Set<string>();
+  for (const emp of Array.isArray(employees) ? employees : []) {
+    if (!emp || emp.active === false || isDemoHrEmployee(emp)) continue;
+    const id = (emp.id || '').trim().toLowerCase();
+    const email = (emp.email || '').trim().toLowerCase();
+    const fullName = (emp.fullName || '').trim().toLowerCase();
+    if (id) ids.add(id);
+    if (email) emails.add(email);
+    if (fullName) names.add(fullName);
+  }
+  return { ids, emails, names };
+}
+
+export function isRecordMatchingRealEmployee(
+  record: {
+    id?: string;
+    employeeId?: string;
+    employeeEmail?: string;
+    employeeName?: string;
+    requesterId?: string;
+    requesterEmail?: string;
+    requesterName?: string;
+  } | null | undefined,
+  index: RealEmployeeIndex,
+): boolean {
+  if (!record) return false;
+  if (isHrSeedRecordId(record.id)) return false;
+  const empId = (record.employeeId ?? record.requesterId ?? '').trim().toLowerCase();
+  const empEmail = (record.employeeEmail ?? record.requesterEmail ?? '').trim().toLowerCase();
+  const empName = (record.employeeName ?? record.requesterName ?? '').trim().toLowerCase();
+  if (DEMO_HR_EMPLOYEE_IDS.has(empId)) return false;
+  if (empEmail && isDemoHrEmail(empEmail)) return false;
+  if (DEMO_HR_NAMES.has(empName) && (!empEmail || isDemoHrEmail(empEmail))) return false;
+  if (empId && index.ids.has(empId)) return true;
+  if (empEmail && index.emails.has(empEmail)) return true;
+  if (!empId && !empEmail && empName && index.names.has(empName)) return true;
+  return false;
+}
+
+export function filterHrStateToRealEmployees(state: HrWorkforceState): HrWorkforceState {
+  const realEmployees = (Array.isArray(state.employees) ? state.employees : []).filter(
+    (emp) => !isDemoHrEmployee(emp),
+  );
+  const index = buildRealEmployeeIndex(realEmployees);
+  return {
+    ...state,
+    employees: realEmployees,
+    attendance: (Array.isArray(state.attendance) ? state.attendance : []).filter((r) =>
+      isRecordMatchingRealEmployee(r, index),
+    ),
+    shifts: (Array.isArray(state.shifts) ? state.shifts : []).filter((r) =>
+      isRecordMatchingRealEmployee(r, index),
+    ),
+    leaveSwapRequests: (Array.isArray(state.leaveSwapRequests) ? state.leaveSwapRequests : []).filter((r) =>
+      isRecordMatchingRealEmployee(r, index),
+    ),
+    otRequests: (Array.isArray(state.otRequests) ? state.otRequests : []).filter((r) =>
+      isRecordMatchingRealEmployee(r, index),
+    ),
+    advances: (Array.isArray(state.advances) ? state.advances : []).filter((r) =>
+      isRecordMatchingRealEmployee(r, index),
+    ),
+    roleKpis: (Array.isArray(state.roleKpis) ? state.roleKpis : []).filter((r) =>
+      isRecordMatchingRealEmployee(r, index),
+    ),
+    quarterlyReviews: (Array.isArray(state.quarterlyReviews) ? state.quarterlyReviews : []).filter((r) =>
+      isRecordMatchingRealEmployee(r, index),
+    ),
+    payslips: (Array.isArray(state.payslips) ? state.payslips : []).filter((r) =>
+      isRecordMatchingRealEmployee(r, index),
+    ),
+    notices: (Array.isArray(state.notices) ? state.notices : []).filter((n) => !isHrSeedRecordId(n?.id)),
+  };
 }
 
 export function mergeHrWorkforceSectionItems<T extends { id: string }>(
@@ -1118,10 +1717,10 @@ export function mergeHrWorkforceSectionItems<T extends { id: string }>(
       const next = item as Record<string, unknown>;
       // Prefer richer / progressed state (e.g. checkOutAt, approved/rejected, published, acknowledgedAt)
       const prevTime = Math.max(
-        Date.parse(String(prev.updatedAt || prev.evaluatedAt || prev.publishedAt || prev.acknowledgedAt || prev.reviewedAt || prev.checkOutAt || prev.createdAt || '')) || 0,
+        Date.parse(String(prev.updatedAt || prev.approvedAt || prev.evaluatedAt || prev.publishedAt || prev.acknowledgedAt || prev.reviewedAt || prev.checkOutAt || prev.createdAt || '')) || 0,
       );
       const nextTime = Math.max(
-        Date.parse(String(next.updatedAt || next.evaluatedAt || next.publishedAt || next.acknowledgedAt || next.reviewedAt || next.checkOutAt || next.createdAt || '')) || 0,
+        Date.parse(String(next.updatedAt || next.approvedAt || next.evaluatedAt || next.publishedAt || next.acknowledgedAt || next.reviewedAt || next.checkOutAt || next.createdAt || '')) || 0,
       );
       const localCheckOutWins = Boolean(next.checkOutAt && !prev.checkOutAt);
       const localStatusWins =

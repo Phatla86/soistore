@@ -24,6 +24,7 @@ import {
 import { useApp } from '../contexts/AppContext';
 import { useStoreExtensions } from '../hooks/useStoreExtensions';
 import { buildVietQrImageUrl } from '../utils/shopInfo';
+import { trackGa4BeginCheckout } from '../utils/analytics';
 import type { GiftCardRecord } from '../utils/features';
 import {
   calculateOrderTotals,
@@ -363,8 +364,13 @@ export function CheckoutView({ onBack, onOrderComplete, onOpenLookup }: Checkout
         value: totals.total,
         contentName: `Giỏ ${cart.length} sản phẩm`,
       });
+      trackGa4BeginCheckout(shopInfo, {
+        value: totals.total,
+        coupon: appliedVoucher?.code || undefined,
+        items: cart,
+      });
     }
-  }, [cart.length, shopInfo, totals.total]);
+  }, [appliedVoucher?.code, cart, shopInfo, totals.total]);
 
   // Auto-capture Abandoned Cart once customer enters phone or email and leaves before ordering
   const abandonedDraftRef = useRef<{

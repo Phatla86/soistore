@@ -174,8 +174,27 @@ test('buildPrintableOrderHtml escapes untrusted strings safely', () => {
 });
 
 test('getPreOrderSizeRemaining and computePreOrderDeposit compute exact slots and balances', async () => {
-  const { DEFAULT_PREORDER_DROPS, getPreOrderSizeRemaining, computePreOrderDeposit } = await import('./features');
-  const drop = DEFAULT_PREORDER_DROPS[0];
+  const { DEFAULT_PREORDER_DROPS, DEFAULT_JOURNAL_ARTICLES, getPreOrderSizeRemaining, computePreOrderDeposit } = await import('./features');
+  assert.deepEqual(DEFAULT_PREORDER_DROPS, []);
+  assert.deepEqual(DEFAULT_JOURNAL_ARTICLES, []);
+  const drop = {
+    id: 'test-drop-1',
+    slug: 'test-drop-1',
+    title: 'Test Drop',
+    subtitle: '',
+    imageUrl: '',
+    material: 'Cotton 280GSM',
+    fit: 'Boxy',
+    retailPrice: 389000,
+    depositAmount: 150000,
+    releaseAt: '2026-12-30T00:00:00.000Z',
+    estimatedShipDate: '2027-01-10',
+    colors: ['Đen'],
+    sizeQuotas: { S: 10, M: 20, L: 15, XL: 5, XXL: 0 },
+    sizeReserved: { S: 1, M: 4, L: 0, XL: 0, XXL: 0 },
+    active: true,
+    createdAt: '2026-12-20T00:00:00.000Z',
+  };
   assert.equal(getPreOrderSizeRemaining(drop, 'S'), 9);
   assert.equal(getPreOrderSizeRemaining(drop, 'M'), 16);
 
@@ -316,11 +335,14 @@ test('recomputeAffiliateStatFromOrders counts only delivered non-refunded orders
 
 test('computeChecklistProgress calculates done/remaining/percentage cleanly', async () => {
   const { computeChecklistProgress, DEFAULT_ADMIN_CHECKLIST } = await import('./features');
+  assert.deepEqual(DEFAULT_ADMIN_CHECKLIST, []);
   assert.deepEqual(computeChecklistProgress([]), { total: 0, done: 0, remaining: 0, pct: 0 });
-  const sample = DEFAULT_ADMIN_CHECKLIST.slice(0, 4).map((item, idx) => ({
-    ...item,
-    completed: idx < 2,
-  }));
+  const sample = [
+    { id: 'c1', category: 'orders' as const, title: 'T1', recurring: false, completed: true, createdAt: '2026-12-29T00:00:00.000Z', updatedAt: '2026-12-29T00:00:00.000Z' },
+    { id: 'c2', category: 'orders' as const, title: 'T2', recurring: false, completed: true, createdAt: '2026-12-29T00:00:00.000Z', updatedAt: '2026-12-29T00:00:00.000Z' },
+    { id: 'c3', category: 'orders' as const, title: 'T3', recurring: false, completed: false, createdAt: '2026-12-29T00:00:00.000Z', updatedAt: '2026-12-29T00:00:00.000Z' },
+    { id: 'c4', category: 'orders' as const, title: 'T4', recurring: false, completed: false, createdAt: '2026-12-29T00:00:00.000Z', updatedAt: '2026-12-29T00:00:00.000Z' },
+  ];
   assert.deepEqual(computeChecklistProgress(sample), { total: 4, done: 2, remaining: 2, pct: 50 });
 });
 

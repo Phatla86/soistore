@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BodyPortal } from './BodyPortal';
 import {
   Award,
   CheckCircle2,
@@ -135,8 +136,9 @@ export function CustomerSuiteHubModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Khám phá và đặc quyền SỢI STORE"
@@ -620,5 +622,6 @@ export function CustomerSuiteHubModal({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

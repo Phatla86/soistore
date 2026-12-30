@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { BodyPortal } from './BodyPortal';
 import { Check, Copy, Download, Loader2, Lock, Plus, Share2, Trash2, Users, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { formatVND } from '../utils/commerce';
@@ -274,8 +275,9 @@ export function GroupOrderModal({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-black/60 p-3 sm:p-5"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/60 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-[calc(0.75rem+env(safe-area-inset-top,0px))] sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label="Mua chung chia size và chia tiền"
@@ -706,5 +708,6 @@ export function GroupOrderModal({
         )}
       </div>
     </div>
+    </BodyPortal>
   );
 }

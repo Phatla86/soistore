@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   BellRing,
@@ -32,6 +33,7 @@ import {
 } from '../utils/commerce';
 import { computeReviewQuickSummary, type ProductMediaEntry, type ProductQuestion, type ReviewMetaMap } from '../utils/features';
 import { computeProductOrderOptimizer } from '../utils/essentialOps';
+import { trackGa4ViewItem } from '../utils/analytics';
 import { estimateDeliveryWindow } from '../utils/suite100';
 import { trackStorePixelEvent } from '../utils/attribution';
 import { prepareImageDataUrlForUpload, uploadImageDataUrl } from '../utils/mediaUpload';
@@ -43,6 +45,7 @@ import { MobileSheet } from './MobileSheet';
 import { SizeGuideModal } from './SizeGuideModal';
 import { UniformOrderModal } from './UniformOrderModal';
 import { VirtualTryOnModal } from './VirtualTryOnModal';
+import { SizeRecommenderCard } from '../features/size-recommender/SizeRecommenderCard';
 
 interface ProductDetailViewProps {
   product: Product;
@@ -54,6 +57,46 @@ interface ProductDetailViewProps {
   onCheckoutNow: () => void;
   onSelectProduct?: (productId: string) => void;
   onOpenGroupOrder?: (product: Product) => void;
+}
+
+interface ProductVideoEmbed {
+  kind: 'video' | 'iframe';
+  src: string;
+  externalUrl: string;
+}
+
+function resolveProductVideoEmbed(rawUrl?: string): ProductVideoEmbed | null {
+  const url = String(rawUrl || '').trim();
+  if (!url) return null;
+  if (!/^https?:\/\//i.test(url) && !url.startsWith('/')) return null;
+
+  // YouTube Shorts / watch / youtu.be
+  const ytMatch =
+    url.match(/youtube\.com\/shorts\/([a-zA-Z0-9_-]{6,20})/i) ||
+    url.match(/youtube\.com\/watch\?[^#]*v=([a-zA-Z0-9_-]{6,20})/i) ||
+    url.match(/youtu\.be\/([a-zA-Z0-9_-]{6,20})/i) ||
+    url.match(/youtube\.com\/embed\/([a-zA-Z0-9_-]{6,20})/i);
+  if (ytMatch?.[1]) {
+    return {
+      kind: 'iframe',
+      src: `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=1&rel=0&playsinline=1`,
+      externalUrl: url,
+    };
+  }
+
+  // TikTok video / embed
+  const ttMatch =
+    url.match(/tiktok\.com\/@[^/]+\/video\/(\d+)/i) ||
+    url.match(/tiktok\.com\/embed\/v2\/(\d+)/i);
+  if (ttMatch?.[1]) {
+    return {
+      kind: 'iframe',
+      src: `https://www.tiktok.com/embed/v2/${ttMatch[1]}`,
+      externalUrl: url,
+    };
+  }
+
+  return { kind: 'video', src: url, externalUrl: url };
 }
 
 export function ProductDetailView({
@@ -92,6 +135,9 @@ export function ProductDetailView({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [selectedGalleryIdx, setSelectedGalleryIdx] = useState(0);
   const [showVideo, setShowVideo] = useState(false);
+  const [videoModalOpen, setVideoModalOpen] = useState(false);
+  const effectiveVideoUrl = (product.videoUrl || productMedia?.videoUrl || '').trim();
+  const videoEmbed = useMemo(() => resolveProductVideoEmbed(effectiveVideoUrl), [effectiveVideoUrl]);
   const [reviewFilterPhoto, setReviewFilterPhoto] = useState(false);
   const [reviewFilterSize, setReviewFilterSize] = useState('');
   const [reviewSummaryAi, setReviewSummaryAi] = useState<{ headline: string; pros: string[]; watchouts: string[]; sizeAdvice: string } | null>(null);
@@ -107,13 +153,16 @@ export function ProductDetailView({
   const [mobileSection, setMobileSection] = useState<'none' | 'ai' | 'wholesale' | 'reviews' | 'qa'>('none');
 
   useEffect(() => {
-    if (!lightboxOpen) return;
+    if (!lightboxOpen && !videoModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxOpen(false);
+      if (e.key === 'Escape') {
+        setLightboxOpen(false);
+        setVideoModalOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lightboxOpen]);
+  }, [lightboxOpen, videoModalOpen]);
 
   // Restock alert signup state for out-of-stock / next-batch variant
   const [restockPhone, setRestockPhone] = useState(profile?.phone || '');
@@ -146,12 +195,15 @@ export function ProductDetailView({
       value: product.price,
       contentName: product.name,
     });
+    trackGa4ViewItem(shopInfo, product);
     setSelectedColor(product.colors[0]?.name || 'Mặc định');
     const defaultSize = product.sizes[1] || product.sizes[0] || 'M';
     setSelectedSize(defaultSize);
     setSizePurchased(defaultSize);
     setQty(1);
     setShowOptionalRestock(false);
+    setShowVideo(false);
+    setVideoModalOpen(false);
     setStylistData(null);
     setStylistError('');
     setMobileSection('none');
@@ -1034,7 +1086,19 @@ export function ProductDetailView({
                 />
               </button>
             )}
-            <div className="pointer-events-none absolute bottom-3 right-3 flex items-center gap-1.5">
+            <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
+              {videoEmbed ? (
+                <button
+                  type="button"
+                  onClick={() => setVideoModalOpen(true)}
+                  className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/20 bg-[#141413]/90 px-3 text-[11px] font-semibold text-white shadow-sm backdrop-blur-xs transition-colors hover:bg-[#1D4ED8]"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  Xem Video mặc thật
+                </button>
+              ) : (
+                <span />
+              )}
               {!showVideo && (
                 <span className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E4E4E0] bg-white/95 px-2.5 text-[11px] font-semibold text-[#141413] opacity-90 shadow-xs backdrop-blur-xs">
                   <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1044,7 +1108,14 @@ export function ProductDetailView({
             </div>
           </div>
 
-          {(galleryList.length > 1 || productMedia?.videoUrl) && (
+          {product.modelInfo?.trim() && (
+            <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-[#E3DDD2] bg-[#FAF8F4] px-3 py-2 text-xs text-[#3F3F3C]">
+              <Ruler className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+              <span className="font-medium leading-snug">{product.modelInfo.trim()}</span>
+            </div>
+          )}
+
+          {(galleryList.length > 1 || videoEmbed) && (
             <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
               {galleryList.map((url, idx) => (
                 <button
@@ -1062,16 +1133,15 @@ export function ProductDetailView({
                   <ProductImage src={url} alt={`${product.name} góc ${idx + 1}`} className="absolute inset-0 h-full w-full" />
                 </button>
               ))}
-              {productMedia?.videoUrl && (
+              {videoEmbed && (
                 <button
                   type="button"
-                  onClick={() => setShowVideo(true)}
-                  className={`inline-flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border-2 bg-[#141413] text-[10px] font-semibold text-white ${
-                    showVideo ? 'border-[#1D4ED8]' : 'border-transparent'
-                  }`}
+                  onClick={() => setVideoModalOpen(true)}
+                  aria-label="Xem Video mặc thật 9:16"
+                  className="inline-flex h-16 w-20 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-[#141413] bg-[#141413] px-1 text-[10px] font-semibold text-white transition-colors hover:border-[#1D4ED8] hover:bg-[#1D4ED8]"
                 >
-                  <Play className="h-4 w-4" />
-                  Video
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  <span>Video 9:16</span>
                 </button>
               )}
             </div>
@@ -1232,6 +1302,16 @@ export function ProductDetailView({
                     </button>
                   );
                 })}
+              </div>
+              <div className="mt-3">
+                <SizeRecommenderCard
+                  availableSizes={product.sizes}
+                  selectedSize={selectedSize}
+                  onSelectSize={(nextSize) => {
+                    setSelectedSize(nextSize);
+                    notify(`Đã chọn nhanh Size ${nextSize}.`, 'info');
+                  }}
+                />
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F7F7F5] px-3 py-2 text-[11px] text-[#5C5C58]">
                 <span>
@@ -1711,7 +1791,7 @@ export function ProductDetailView({
       </MobileSheet>
 
       {/* Mobile Sticky Buy Bar */}
-      <div className="fixed bottom-[60px] left-0 right-0 z-20 flex items-center gap-2.5 border-t border-[#E3DDD2] bg-[#FAF8F4]/95 px-4 py-2.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur-md md:hidden">
+      <div className="fixed bottom-[calc(54px+max(env(safe-area-inset-bottom,0px),12px))] left-0 right-0 z-20 flex items-center gap-2.5 border-t border-[#E3DDD2] bg-[#FAF8F4]/95 px-4 py-2.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur-md md:hidden">
         <div className="min-w-0 shrink">
           <p className="truncate text-[11px] font-semibold text-[#5C5C58]">
             {selectedColor} · Size {selectedSize}
@@ -1777,34 +1857,89 @@ export function ProductDetailView({
         initialColor={selectedColor}
       />
 
-      {lightboxOpen && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Xem ảnh phóng to ${product.name}`}
-          onClick={() => setLightboxOpen(false)}
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxOpen(false)}
-            aria-label="Đóng xem ảnh phóng to"
-            className="absolute right-4 top-4 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-[#141413] shadow-md hover:bg-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
+      {lightboxOpen && typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="soi-modal-in flex max-h-[84dvh] max-w-3xl items-center justify-center overflow-hidden rounded-2xl bg-[#F3EFE7] p-1 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-[calc(3.5rem+env(safe-area-inset-top,0px))] backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Xem ảnh phóng to ${product.name}`}
+            onClick={() => setLightboxOpen(false)}
           >
-            <ProductImage
-              src={activeImageUrl}
-              alt={`${product.name} - ${selectedColor}`}
-              className="block h-auto max-h-[82dvh] w-auto max-w-full rounded-xl object-contain"
-            />
-          </div>
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(false)}
+              aria-label="Đóng xem ảnh phóng to"
+              className="absolute right-[max(1rem,env(safe-area-inset-right,0px))] top-[calc(1rem+env(safe-area-inset-top,0px))] inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-[#141413] shadow-md hover:bg-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <div
+              className="soi-modal-in flex max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-5.5rem)] max-w-3xl items-center justify-center overflow-hidden rounded-2xl bg-[#F3EFE7] p-1 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ProductImage
+                src={activeImageUrl}
+                alt={`${product.name} - ${selectedColor}`}
+                className="block h-auto max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-6rem)] w-auto max-w-full rounded-xl object-contain"
+              />
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {videoModalOpen && videoEmbed && typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-[calc(1rem+env(safe-area-inset-top,0px))] backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Video mặc thật ${product.name}`}
+            onClick={() => setVideoModalOpen(false)}
+          >
+            <div
+              className="relative flex max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-2rem)] w-full max-w-[380px] flex-col overflow-hidden rounded-2xl bg-[#0F172A] shadow-2xl ring-1 ring-white/15"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5 text-white">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold">{product.name}</p>
+                  {product.modelInfo?.trim() && (
+                    <p className="truncate text-[11px] text-slate-300">{product.modelInfo.trim()}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVideoModalOpen(false)}
+                  aria-label="Đóng video mặc thật"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="relative aspect-[9/16] min-h-0 max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-6rem)] w-full bg-black">
+                {videoEmbed.kind === 'video' ? (
+                  <video
+                    src={videoEmbed.src}
+                    controls
+                    autoPlay
+                    playsInline
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <iframe
+                    src={videoEmbed.src}
+                    title={`Video review ${product.name}`}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                    className="h-full w-full border-0"
+                  />
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

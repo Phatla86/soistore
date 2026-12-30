@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import { Printer, QrCode, Tag, X } from 'lucide-react';
+import { BodyPortal } from './BodyPortal';
 import type { Product, ShopInfo, SizeOption } from '../types';
 import { formatVND } from '../utils/commerce';
 import {
@@ -149,8 +150,9 @@ export function ProductTagPrintModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="In tem mã vạch QR dán túi zip và tag áo"
@@ -327,5 +329,6 @@ export function ProductTagPrintModal({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

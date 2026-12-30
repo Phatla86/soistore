@@ -1,18 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_OT_HOURLY_RATE,
   analyzeShiftCoverage,
   applyApprovedLeaveOrSwapToShifts,
   buildPrintablePayslipHtml,
   calculateMonthlyPayroll,
   computeDistanceMeters,
+  computeOtHoursFromRange,
   computeRoleKpiScore,
   computeSalaryProgression,
   computeTotpWindow,
+  numberToVietnameseWords,
   parseUserAgentDeviceInfo,
   verifyGpsGeofence,
   type EmployeeCompProfile,
   type LeaveSwapRequest,
+  type OtRequestRecord,
   type ShiftAssignment,
 } from './hrWorkforce';
 import {
@@ -174,7 +178,16 @@ test('computeRoleKpiScore evaluates warehouse, cskh, and manager roles accuratel
   assert.equal(mgr.bonusAmount, 0);
 });
 
-test('calculateMonthlyPayroll aggregates hours, OT, meal allowance, KPI, advances, and late penalty', () => {
+test('computeOtHoursFromRange handles fractional and overnight ranges accurately', () => {
+  assert.equal(DEFAULT_OT_HOURLY_RATE, 50_000);
+  assert.equal(computeOtHoursFromRange('18:00', '18:30'), 0.5);
+  assert.equal(computeOtHoursFromRange('18:00', '19:30'), 1.5);
+  assert.equal(computeOtHoursFromRange('22:30', '00:00'), 1.5);
+  assert.equal(computeOtHoursFromRange('18:00', '18:00'), 0);
+  assert.equal(computeOtHoursFromRange('bad', '19:00'), 0);
+});
+
+test('calculateMonthlyPayroll ignores attendance late check-out OT and pays ONLY approved OT reports at 50,000 VND/h', () => {
   const emp: EmployeeCompProfile = {
     id: 'e1',
     email: 'lan@soi.vn',
@@ -190,24 +203,114 @@ test('calculateMonthlyPayroll aggregates hours, OT, meal allowance, KPI, advance
     gradeLevel: 1, // 1.0 multiplier
     active: true,
   };
-  const slip = calculateMonthlyPayroll({
+
+  const baseAttendance = [
+    {
+      id: 'a1',
+      employeeId: 'e1',
+      employeeEmail: 'lan@soi.vn',
+      employeeName: 'Lan Anh',
+      date: '2026-12-01',
+      shift: 'morning' as const,
+      method: 'qr' as const,
+      checkInAt: '2026-12-01T01:00:00Z',
+      lateMinutes: 10,
+      workedHours: 8,
+      overtimeHours: 2, // Late checkout MUST NOT generate automatic OT pay
+    },
+  ];
+
+  // 1) Without approved OT reports, overtimePay MUST be 0 even if attendance has overtimeHours: 2
+  const slipNoOt = calculateMonthlyPayroll({
     month: '2026-12',
     employee: emp,
-    attendance: [
+    attendance: baseAttendance,
+    kpis: [],
+    advances: [],
+    otRequests: [
       {
-        id: 'a1',
+        id: 'ot-pending',
         employeeId: 'e1',
         employeeEmail: 'lan@soi.vn',
         employeeName: 'Lan Anh',
-        date: '2026-12-01',
-        shift: 'morning',
-        method: 'qr',
-        checkInAt: '2026-12-01T01:00:00Z',
-        lateMinutes: 10,
-        workedHours: 8,
-        overtimeHours: 2,
+        positionLabel: 'Thu ngân',
+        date: '2026-12-02',
+        startTime: '18:00',
+        endTime: '20:00',
+        hours: 2,
+        ratePerHour: 50_000,
+        estimatedPay: 100_000,
+        workDescription: 'Kiểm kho',
+        status: 'pending',
+        createdAt: '2026-12-02T13:00:00Z',
+      },
+      {
+        id: 'ot-rejected',
+        employeeId: 'e1',
+        employeeEmail: 'lan@soi.vn',
+        employeeName: 'Lan Anh',
+        positionLabel: 'Thu ngân',
+        date: '2026-12-03',
+        startTime: '18:00',
+        endTime: '19:00',
+        hours: 1,
+        ratePerHour: 50_000,
+        estimatedPay: 50_000,
+        workDescription: 'Không hợp lệ',
+        status: 'rejected',
+        rejectedReason: 'Chưa xác nhận quản lý',
+        createdAt: '2026-12-03T13:00:00Z',
       },
     ],
+  });
+  assert.equal(slipNoOt.overtimeHours, 0);
+  assert.equal(slipNoOt.overtimePay, 0);
+  assert.equal(slipNoOt.basePay, 320_000); // 8h * 40k
+
+  // 2) Approved fractional OT reports (0.5h = 25k + 1.5h = 75k => 2h = 100k)
+  const approvedOtList: OtRequestRecord[] = [
+    {
+      id: 'ot-half',
+      employeeId: 'e1',
+      employeeEmail: 'lan@soi.vn',
+      employeeName: 'Lan Anh',
+      positionLabel: 'Thu ngân',
+      date: '2026-12-05',
+      startTime: '18:00',
+      endTime: '18:30',
+      hours: 0.5,
+      ratePerHour: 50_000,
+      estimatedPay: 25_000,
+      workDescription: 'Đóng gói đơn gấp cuối ngày',
+      status: 'approved',
+      approvedBy: 'Chủ shop (Telegram)',
+      approvedAt: '2026-12-05T12:00:00Z',
+      createdAt: '2026-12-05T11:40:00Z',
+    },
+    {
+      id: 'ot-one-half',
+      employeeId: 'e1',
+      employeeEmail: 'lan@soi.vn',
+      employeeName: 'Lan Anh',
+      positionLabel: 'Thu ngân',
+      date: '2026-12-06',
+      startTime: '18:00',
+      endTime: '19:30',
+      hours: 1.5,
+      ratePerHour: 50_000,
+      estimatedPay: 75_000,
+      workDescription: 'Soạn hàng livestream flash sale',
+      status: 'approved',
+      approvedBy: 'Chủ shop (Telegram)',
+      approvedAt: '2026-12-06T13:00:00Z',
+      createdAt: '2026-12-06T12:40:00Z',
+    },
+  ];
+
+  const slip = calculateMonthlyPayroll({
+    month: '2026-12',
+    employee: emp,
+    attendance: baseAttendance,
     kpis: [
       {
         id: 'k1',
@@ -233,23 +336,49 @@ test('calculateMonthlyPayroll aggregates hours, OT, meal allowance, KPI, advance
         createdAt: '2026-12-10T00:00:00Z',
       },
     ],
+    otRequests: approvedOtList,
+    otHourlyRate: 50_000,
     attributedSalesRevenue: 10_000_000,
   });
 
-  // regularHours = 6 * 40k = 240k; OT = 2 * 40k * 1.5 = 120k; meal = 35k; kpi = 1.5M; comm = 200k => gross = 2,095,000
-  // deductions: late = 10 * 2k = 20k; advance = 500k => net = 1,575,000
-  assert.equal(slip.basePay, 240_000);
-  assert.equal(slip.overtimePay, 120_000);
+  // base = 8 * 40k = 320k; OT = (0.5 + 1.5) * 50k = 100k; meal = 35k; kpi = 1.5M; comm = 200k => gross = 2,155,000
+  // deductions: late = 10 * 2k = 20k; advance = 500k => net = 1,635,000
+  assert.equal(slip.basePay, 320_000);
+  assert.equal(slip.overtimeHours, 2);
+  assert.equal(slip.overtimeRatePerHour, 50_000);
+  assert.equal(slip.overtimePay, 100_000);
+  assert.equal(slip.approvedOtCount, 2);
   assert.equal(slip.mealAllowance, 35_000);
   assert.equal(slip.kpiBonus, 1_500_000);
   assert.equal(slip.salesCommission, 200_000);
   assert.equal(slip.latePenalty, 20_000);
   assert.equal(slip.advanceDeducted, 500_000);
-  assert.equal(slip.netPay, 1_575_000);
+  assert.equal(slip.netPay, 1_635_000);
 
-  const html = buildPrintablePayslipHtml(slip, 'SỢI Studio');
+  const html = buildPrintablePayslipHtml(
+    { ...slip, status: 'published', acknowledgedAt: '2026-12-28T08:30:00Z' },
+    { brandName: 'SỢI STORE', website: 'https://soistore.id.vn' },
+  );
+  assert.match(html, /@page\s*\{[\s\S]*size:\s*A5 portrait;/);
+  assert.match(html, /print-color-adjust:\s*exact/);
   assert.match(html, /Lan Anh/);
-  assert.match(html, /1\.575\.000₫/);
+  assert.match(html, /1\.635\.000₫/);
+  assert.match(html, /Một triệu sáu trăm ba mươi lăm nghìn đồng/);
+  assert.match(html, /ĐÃ XÁC NHẬN ĐIỆN TỬ/);
+
+  const htmlA6 = buildPrintablePayslipHtml(
+    { ...slip, status: 'published', acknowledgedAt: '2026-12-28T08:30:00Z' },
+    { brandName: 'SỢI STORE', website: 'https://soistore.id.vn', paperSize: 'A6' },
+  );
+  assert.match(htmlA6, /@page\s*\{[\s\S]*size:\s*A6 portrait;/);
+  assert.match(htmlA6, /Lan Anh/);
+});
+
+test('numberToVietnameseWords formats VND amounts accurately in Vietnamese', () => {
+  assert.equal(numberToVietnameseWords(0), 'Không đồng');
+  assert.equal(numberToVietnameseWords(25_000), 'Hai mươi lăm nghìn đồng');
+  assert.equal(numberToVietnameseWords(105_000), 'Một trăm linh năm nghìn đồng');
+  assert.equal(numberToVietnameseWords(8_550_000), 'Tám triệu năm trăm năm mươi nghìn đồng');
 });
 
 test('computeSalaryProgression and parseUserAgentDeviceInfo behave deterministically', () => {
@@ -319,3 +448,211 @@ test('mergeHrWorkforceSectionItems preserves status progression and suppresses s
   );
 });
 
+test('calculateMonthlyPayroll ignores pending and rejected KPIs and salary advances', () => {
+  const emp: EmployeeCompProfile = {
+    id: 'e2',
+    email: 'minh@soi.vn',
+    fullName: 'Minh',
+    kpiRole: 'warehouse',
+    position: 'packer',
+    baseMonthlySalary: 7_000_000,
+    hourlyRate: 35_000,
+    mealAllowancePerDay: 30_000,
+    overtimeMultiplier: 1.5,
+    latePenaltyPerMinute: 1_000,
+    salesCommissionPct: 0,
+    gradeLevel: 1,
+    active: true,
+  };
+  const slip = calculateMonthlyPayroll({
+    month: '2026-12',
+    employee: emp,
+    attendance: [
+      {
+        id: 'att-m1',
+        employeeId: 'e2',
+        employeeEmail: 'minh@soi.vn',
+        employeeName: 'Minh',
+        date: '2026-12-01',
+        shift: 'morning',
+        method: 'qr',
+        checkInAt: '2026-12-01T01:00:00Z',
+        lateMinutes: 0,
+        workedHours: 8,
+        overtimeHours: 0,
+      },
+    ],
+    kpis: [
+      {
+        id: 'k-pending', employeeId: 'e2', employeeName: 'Minh', employeeEmail: 'minh@soi.vn',
+        month: '2026-12', role: 'warehouse', score: 95, grade: 'S', bonusAmount: 2_000_000,
+        status: 'pending', evaluatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'k-rejected', employeeId: 'e2', employeeName: 'Minh', employeeEmail: 'minh@soi.vn',
+        month: '2026-12', role: 'warehouse', score: 90, grade: 'A', bonusAmount: 1_000_000,
+        status: 'rejected', evaluatedAt: '2026-12-11T00:00:00Z',
+      },
+      {
+        id: 'k-approved', employeeId: 'e2', employeeName: 'Minh', employeeEmail: 'minh@soi.vn',
+        month: '2026-12', role: 'warehouse', score: 82, grade: 'A', bonusAmount: 600_000,
+        status: 'approved', evaluatedAt: '2026-12-12T00:00:00Z',
+      },
+    ],
+    advances: [
+      {
+        id: 'adv-pending', employeeId: 'e2', employeeName: 'Minh', month: '2026-12',
+        amount: 1_000_000, reason: 'Chưa duyệt', status: 'pending', createdAt: '2026-12-05T00:00:00Z',
+      },
+      {
+        id: 'adv-rejected', employeeId: 'e2', employeeName: 'Minh', month: '2026-12',
+        amount: 500_000, reason: 'Từ chối', status: 'rejected', createdAt: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'adv-approved', employeeId: 'e2', employeeName: 'Minh', month: '2026-12',
+        amount: 200_000, reason: 'Đã duyệt', status: 'approved', createdAt: '2026-12-07T00:00:00Z',
+      },
+    ],
+  });
+  assert.equal(slip.kpiBonus, 600_000);
+  assert.equal(slip.advanceDeducted, 200_000);
+  // base = 8*35k = 280k; meal = 30k; kpi = 600k => gross 910k; advance = 200k => net 710k
+  assert.equal(slip.netPay, 710_000);
+});
+
+test('createSeedHrWorkforceState returns empty lists and filterHrStateToRealEmployees drops demo/orphan records', async () => {
+  const { createSeedHrWorkforceState, filterHrStateToRealEmployees } = await import('./hrWorkforce');
+  const seeded = createSeedHrWorkforceState();
+  assert.equal(seeded.employees.length, 0);
+  assert.equal(seeded.attendance.length, 0);
+  assert.equal(seeded.shifts.length, 0);
+  assert.equal(seeded.otRequests.length, 0);
+  assert.equal(seeded.advances.length, 0);
+  assert.equal(seeded.payslips.length, 0);
+  assert.equal(seeded.notices.length, 0);
+
+  const dirty = {
+    ...seeded,
+    employees: [
+      {
+        id: 'emp-real-1',
+        email: 'phatla1456@gmail.com',
+        fullName: 'La Phát',
+        kpiRole: 'manager' as const,
+        position: 'manager' as const,
+        roleTitle: 'owner' as const,
+        allowedSections: ['hr'],
+        baseMonthlySalary: 10000000,
+        hourlyRate: 50000,
+        mealAllowancePerDay: 30000,
+        overtimeMultiplier: 1.5,
+        latePenaltyPerMinute: 2000,
+        salesCommissionPct: 0,
+        gradeLevel: 5,
+        active: true,
+      },
+      {
+        id: 'emp-lananh',
+        email: 'lananh@soistudio.vn',
+        fullName: 'Trần Lan Anh',
+        kpiRole: 'cskh' as const,
+        position: 'support' as const,
+        roleTitle: 'staff' as const,
+        allowedSections: ['hr'],
+        baseMonthlySalary: 7000000,
+        hourlyRate: 30000,
+        mealAllowancePerDay: 30000,
+        overtimeMultiplier: 1.5,
+        latePenaltyPerMinute: 2000,
+        salesCommissionPct: 0,
+        gradeLevel: 1,
+        active: true,
+      },
+    ],
+    attendance: [
+      {
+        id: 'att-real-1',
+        employeeId: 'emp-real-1',
+        employeeName: 'La Phát',
+        employeeEmail: 'phatla1456@gmail.com',
+        date: '2026-12-29',
+        shift: 'morning' as const,
+        checkInAt: '2026-12-29T01:00:00Z',
+        method: 'qr' as const,
+        lateMinutes: 0,
+        workedHours: 6,
+        overtimeHours: 0,
+      },
+      {
+        id: 'att-demo-1',
+        employeeId: 'emp-lananh',
+        employeeName: 'Trần Lan Anh',
+        employeeEmail: 'lananh@soistudio.vn',
+        date: '2026-12-29',
+        shift: 'morning' as const,
+        checkInAt: '2026-12-29T01:00:00Z',
+        method: 'qr' as const,
+        lateMinutes: 0,
+        workedHours: 6,
+        overtimeHours: 0,
+      },
+      {
+        id: 'att-orphan-1',
+        employeeId: 'emp-deleted-99',
+        employeeName: 'Nhân viên cũ',
+        employeeEmail: 'deleted@gmail.com',
+        date: '2026-12-29',
+        shift: 'morning' as const,
+        checkInAt: '2026-12-29T01:00:00Z',
+        method: 'qr' as const,
+        lateMinutes: 0,
+        workedHours: 6,
+        overtimeHours: 0,
+      },
+    ],
+    otRequests: [
+      {
+        id: 'ot-real-1',
+        employeeId: 'emp-real-1',
+        employeeName: 'La Phát',
+        employeeEmail: 'phatla1456@gmail.com',
+        positionLabel: 'Quản lý',
+        date: '2026-12-29',
+        startTime: '18:00',
+        endTime: '20:00',
+        hours: 2,
+        ratePerHour: 50000,
+        estimatedPay: 100000,
+        workDescription: 'Kiểm kho',
+        status: 'approved' as const,
+        createdAt: '2026-12-29T01:00:00Z',
+      },
+      {
+        id: 'ot-seed-1',
+        employeeId: 'emp-minhkhoa',
+        employeeName: 'Nguyễn Minh Khoa',
+        employeeEmail: 'minhkhoa@soistudio.vn',
+        positionLabel: 'Đóng gói',
+        date: '2026-12-29',
+        startTime: '18:00',
+        endTime: '20:00',
+        hours: 2,
+        ratePerHour: 50000,
+        estimatedPay: 100000,
+        workDescription: 'Demo',
+        status: 'approved' as const,
+        createdAt: '2026-12-29T01:00:00Z',
+      },
+    ],
+    notices: [
+      { id: 'notice-seed-1', title: 'Seed', content: 'Demo', category: 'policy' as const, pinned: false, authorName: 'sys', createdAt: '2026-12-01T00:00:00Z', acknowledgedEmails: [] },
+      { id: 'notice-real-1', title: 'Real', content: 'Thông báo thật', category: 'ops' as const, pinned: true, authorName: 'La Phát', createdAt: '2026-12-29T00:00:00Z', acknowledgedEmails: [] },
+    ],
+  };
+
+  const cleaned = filterHrStateToRealEmployees(dirty);
+  assert.deepEqual(cleaned.employees.map((e) => e.fullName), ['La Phát']);
+  assert.deepEqual(cleaned.attendance.map((a) => a.id), ['att-real-1']);
+  assert.deepEqual(cleaned.otRequests.map((o) => o.id), ['ot-real-1']);
+  assert.deepEqual(cleaned.notices.map((n) => n.id), ['notice-real-1']);
+});

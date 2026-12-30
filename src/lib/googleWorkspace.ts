@@ -1,9 +1,12 @@
-import { GoogleAuthProvider, linkWithPopup, reauthenticateWithPopup, signInWithPopup } from 'firebase/auth';
-import { auth } from './firebase';
+import {
+  formatDriveAuthError,
+  loadGoogleIdentityServicesScript,
+  resolveGoogleDriveClientId,
+} from './googleDrive';
 
 /**
  * Minimal subset of confirmed OAuth scopes for Google Sheets, Gmail & Google Calendar.
- * Stored separately from src/lib/googleDrive.ts so existing drive-only tests remain untouched.
+ * Uses Google Identity Services (GIS) OAuth2 Token Client directly — never Firebase signInWithPopup.
  */
 export const GOOGLE_WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
@@ -27,61 +30,153 @@ export interface WorkspaceSession {
   connectedAt: number;
 }
 
+interface WorkspaceGisTokenResponse {
+  access_token?: string;
+  expires_in?: number | string;
+  error?: string;
+  error_description?: string;
+}
+
+interface WorkspaceGisErrorResponse {
+  type?: string;
+  message?: string;
+}
+
+interface WorkspaceGoogleIdentityWindow extends Window {
+  google?: {
+    accounts?: {
+      oauth2?: {
+        initTokenClient: (config: {
+          client_id: string;
+          scope: string;
+          callback: (resp: WorkspaceGisTokenResponse) => void;
+          error_callback?: (err: WorkspaceGisErrorResponse) => void;
+        }) => {
+          requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+        };
+        revoke?: (token: string, done?: () => void) => void;
+      };
+    };
+  };
+}
+
 // STRICT IN-MEMORY TOKEN CACHE ONLY (never persisted to localStorage / sessionStorage).
 let memorySession: WorkspaceSession | null = null;
+let memorySessionExpiresAt = 0;
 
 export function getWorkspaceSession(): WorkspaceSession | null {
+  if (memorySession && memorySessionExpiresAt > 0 && Date.now() + 30_000 >= memorySessionExpiresAt) {
+    memorySession = null;
+    memorySessionExpiresAt = 0;
+  }
   return memorySession;
 }
 
 export function getWorkspaceAccessToken(): string | null {
-  return memorySession?.accessToken || null;
+  return getWorkspaceSession()?.accessToken || null;
 }
 
 export function clearWorkspaceAccessToken(): void {
+  const prevToken = memorySession?.accessToken;
   memorySession = null;
+  memorySessionExpiresAt = 0;
+  if (prevToken && typeof window !== 'undefined') {
+    const revoke = (window as WorkspaceGoogleIdentityWindow).google?.accounts?.oauth2?.revoke;
+    if (typeof revoke === 'function') {
+      try {
+        revoke(prevToken);
+      } catch {
+        // ignore revoke error
+      }
+    }
+  }
 }
 
 export async function connectGoogleWorkspace(): Promise<WorkspaceSession> {
-  const provider = new GoogleAuthProvider();
-  for (const scope of GOOGLE_WORKSPACE_SCOPES) {
-    provider.addScope(scope);
-  }
-  provider.setCustomParameters({
-    prompt: 'consent select_account',
-    include_granted_scopes: 'true',
-  });
-
-  const currentUser = auth.currentUser;
-  let result;
-  if (currentUser && currentUser.providerData.some((p) => p.providerId === 'google.com')) {
-    result = await reauthenticateWithPopup(currentUser, provider);
-  } else if (currentUser) {
-    try {
-      result = await linkWithPopup(currentUser, provider);
-    } catch {
-      result = await signInWithPopup(auth, provider);
-    }
-  } else {
-    result = await signInWithPopup(auth, provider);
-  }
-
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  const accessToken = credential?.accessToken;
-  if (!accessToken) {
+  const clientId = await resolveGoogleDriveClientId();
+  if (!clientId) {
     throw new WorkspaceAuthError(
-      'Không nhận được mã truy cập Google Workspace. Vui lòng thử đăng nhập lại và cấp quyền.',
-      401,
+      'Chưa cấu hình VITE_GOOGLE_DRIVE_CLIENT_ID. Hãy thêm OAuth 2.0 Web Client ID vào biến môi trường Cloud Run / AI Studio để kết nối Google Drive độc lập.',
+      400,
     );
   }
 
-  const session: WorkspaceSession = {
-    accessToken,
-    email: result.user.email || currentUser?.email || '',
-    connectedAt: Date.now(),
-  };
-  memorySession = session;
-  return session;
+  await loadGoogleIdentityServicesScript();
+  const oauth2 = (window as WorkspaceGoogleIdentityWindow).google?.accounts?.oauth2;
+  if (!oauth2?.initTokenClient) {
+    throw new WorkspaceAuthError(
+      'Thư viện Google Identity Services chưa sẵn sàng. Vui lòng tải lại trang và thử lại.',
+      503,
+    );
+  }
+
+  return await new Promise<WorkspaceSession>((resolve, reject) => {
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(
+        new WorkspaceAuthError(
+          'Hết thời gian chờ xác thực Google Workspace. Vui lòng thử kết nối lại.',
+          408,
+        ),
+      );
+    }, 90_000);
+
+    const finishResolve = (session: WorkspaceSession, expiresInSeconds: number) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      memorySession = session;
+      memorySessionExpiresAt = Date.now() + Math.max(120, expiresInSeconds) * 1000;
+      resolve(session);
+    };
+
+    const finishReject = (err: WorkspaceAuthError) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      reject(err);
+    };
+
+    try {
+      const tokenClient = oauth2.initTokenClient({
+        client_id: clientId,
+        scope: GOOGLE_WORKSPACE_SCOPES.join(' '),
+        callback: (resp) => {
+          if (resp.error) {
+            finishReject(new WorkspaceAuthError(formatDriveAuthError(resp), 403));
+            return;
+          }
+          if (!resp.access_token) {
+            finishReject(
+              new WorkspaceAuthError(
+                'Không nhận được mã truy cập Google Workspace. Vui lòng thử đăng nhập lại và cấp quyền.',
+                401,
+              ),
+            );
+            return;
+          }
+          const expiresIn = Number(resp.expires_in) || 3500;
+          finishResolve(
+            {
+              accessToken: resp.access_token,
+              email: '',
+              connectedAt: Date.now(),
+            },
+            expiresIn,
+          );
+        },
+        error_callback: (err) => {
+          finishReject(new WorkspaceAuthError(formatDriveAuthError(err), 401));
+        },
+      });
+
+      tokenClient.requestAccessToken({ prompt: 'consent select_account' });
+    } catch (err) {
+      finishReject(new WorkspaceAuthError(formatDriveAuthError(err), 401));
+    }
+  });
 }
 
 async function workspaceFetch<T>(url: string, init: RequestInit = {}): Promise<T> {

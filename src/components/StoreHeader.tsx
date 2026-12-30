@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Award, LogOut, Menu, Search, ShoppingBag, Ticket, User, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { I18N } from '../utils/i18n';
+import { BodyPortal } from './BodyPortal';
 import { BrandLogo } from './BrandLogo';
 
 export type CustomerTab = 'home' | 'shop' | 'vouchers' | 'account' | 'checkout';
@@ -140,13 +141,13 @@ export function StoreHeader({
   return (
     <>
       <header
-        className={`sticky top-0 z-30 h-14 sm:h-16 border-b-2 backdrop-blur-md transition-all duration-200 ${
+        className={`sticky top-0 z-30 border-b-2 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md transition-all duration-200 ${
           scrolled
             ? 'border-[#141413] bg-white/95 shadow-sm dark:border-zinc-700'
             : 'border-[#141413]/85 bg-white/95 dark:border-zinc-800'
         }`}
       >
-        <div className="mx-auto flex h-full max-w-[1680px] items-center justify-between gap-2 pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:gap-3 sm:px-5 lg:gap-4 lg:px-10 xl:px-12 2xl:px-16">
+        <div className="mx-auto flex min-h-[56px] max-w-[1680px] items-center justify-between gap-2 pl-[max(0.875rem,env(safe-area-inset-left,0px))] pr-[max(0.875rem,env(safe-area-inset-right,0px))] sm:min-h-[64px] sm:gap-3 sm:px-5 lg:gap-4 lg:px-10 xl:px-12 2xl:px-16">
           {/* Zone 1: Mobile Hamburger + Dynamic Theme Brand Logo */}
           <div className="flex min-w-0 items-center gap-2 shrink-0">
             <button
@@ -362,55 +363,60 @@ export function StoreHeader({
 
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
-        <div
-          id="mobile-nav-drawer"
-          className="fixed inset-0 z-40 flex md:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Menu điều hướng di động"
-        >
+        <BodyPortal>
           <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <div className="relative z-10 flex h-full w-[82%] max-w-[320px] flex-col bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#E4E4E0] px-4 py-3.5">
-              <BrandLogo brandName={brandName} size="default" />
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="Đóng menu"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E4E4E0] text-[#141413]"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-            <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Danh mục di động">
-              {navItems.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    item.onClick();
-                  }}
-                  aria-current={item.active ? 'page' : undefined}
-                  className={`flex h-11 w-full items-center justify-between rounded-xl px-3.5 text-left text-sm font-bold transition-colors ${
-                    item.active
-                      ? 'bg-[#141413] text-[#D9FF00]'
-                      : 'text-[#141413] hover:bg-[#FAF8F4]'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </nav>
-            <div className="border-t border-[#E4E4E0] p-3 text-xs text-[#52525B]">
-              <p className="font-semibold text-[#141413]">{brandName}</p>
-              <p className="mt-0.5">{shopInfo.tagline || 'Áo thun cotton 280GSM chính hãng'}</p>
+            id="mobile-nav-drawer"
+            data-drawer="edge"
+            className="fixed inset-0 z-[60] flex md:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu điều hướng di động"
+          >
+            <div
+              className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <div className="relative z-10 flex h-[100dvh] w-[82%] max-w-[320px] flex-col bg-white shadow-2xl">
+              <div className="shrink-0 border-b border-[#E4E4E0] pt-[env(safe-area-inset-top,0px)]">
+                <div className="flex min-h-[56px] items-center justify-between px-4 py-2.5">
+                  <BrandLogo brandName={brandName} size="default" />
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(false)}
+                    aria-label="Đóng menu"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E4E4E0] text-[#141413]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+              <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Danh mục di động">
+                {navItems.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      item.onClick();
+                    }}
+                    aria-current={item.active ? 'page' : undefined}
+                    className={`flex h-11 w-full items-center justify-between rounded-xl px-3.5 text-left text-sm font-bold transition-colors ${
+                      item.active
+                        ? 'bg-[#141413] text-[#D9FF00]'
+                        : 'text-[#141413] hover:bg-[#FAF8F4]'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </nav>
+              <div className="border-t border-[#E4E4E0] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] text-xs text-[#52525B]">
+                <p className="font-semibold text-[#141413]">{brandName}</p>
+                <p className="mt-0.5">{shopInfo.tagline || 'Áo thun cotton 280GSM chính hãng'}</p>
+              </div>
             </div>
           </div>
-        </div>
+        </BodyPortal>
       )}
     </>
   );

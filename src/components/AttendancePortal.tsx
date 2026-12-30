@@ -1,69 +1,55 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   ExternalLink,
+  History,
   LogIn,
   LogOut,
   MapPin,
-  Monitor,
+  Maximize2,
+  Minimize2,
+  Plus,
   QrCode,
   RefreshCw,
   ShieldCheck,
   Store,
+  Timer,
   UserCheck,
-  Users,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { syncHrEmployeesCloudBridge } from '../lib/hrFirestore';
 import {
-  SHIFT_LABELS,
+  computeAttendanceSummaryStats,
+  deriveAttendanceStatus,
+  formatAttendanceClock,
+  formatOtHours,
+  getAttendanceTabs,
+  getVietnamNow,
+  SHIFT_QUICK_OPTIONS,
+  suggestCurrentShift,
+  type AttendanceTabId,
+} from '../utils/attendanceUi';
+import {
+  DEFAULT_OT_HOURLY_RATE,
   SHIFT_SHORT_LABELS,
   type HrWorkforceState,
   type ShiftSlot,
 } from '../utils/hrWorkforce';
+import { formatVND } from '../utils/commerce';
+import { OtRequestPanel } from './OtRequestPanel';
+import { QrAttendanceScannerModal } from './QrAttendanceScannerModal';
+import { ToastStack } from './ToastStack';
 
 interface AttendancePortalProps {
   onExitToStore: () => void;
   onGoStaff: () => void;
   onGoAdmin: () => void;
-}
-
-function getVietnamNow() {
-  const now = new Date();
-  const vnMs = now.getTime() + 7 * 3_600_000;
-  const vnDate = new Date(vnMs);
-  return {
-    dateStr: vnDate.toISOString().slice(0, 10),
-    timeStr: vnDate.toISOString().slice(11, 19),
-    displayDate: vnDate.toLocaleDateString('vi-VN', {
-      weekday: 'long',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      timeZone: 'UTC',
-    }),
-    hour: vnDate.getUTCHours(),
-  };
-}
-
-function formatClock(iso?: string): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleTimeString('vi-VN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Asia/Ho_Chi_Minh',
-  });
-}
-
-function suggestCurrentShift(hour: number): ShiftSlot {
-  if (hour < 14) return 'morning';
-  if (hour < 20) return 'afternoon';
-  return 'evening';
 }
 
 export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: AttendancePortalProps) {
@@ -85,7 +71,7 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
   const isOwner = isBootstrapAdmin || adminRoleTitle === 'owner';
 
   const [vnNow, setVnNow] = useState(() => getVietnamNow());
-  const [mode, setMode] = useState<'checkin' | 'kiosk'>('checkin');
+  const [activeTab, setActiveTab] = useState<AttendanceTabId>('checkin');
   const [hr, setHr] = useState<HrWorkforceState | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -93,23 +79,36 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
   const [shift, setShift] = useState<ShiftSlot>(() => suggestCurrentShift(getVietnamNow().hour));
   const [method, setMethod] = useState<'qr' | 'gps'>('qr');
   const [qrInput, setQrInput] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [latStr, setLatStr] = useState('');
   const [lngStr, setLngStr] = useState('');
+  const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [locating, setLocating] = useState(false);
 
-  // Dynamic QR state for Manager/Owner Kiosk display
+  // Dynamic QR state for Manager/Owner Kiosk tab
   const [qrToken, setQrToken] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [qrSecondsLeft, setQrSecondsLeft] = useState(30);
   const [qrExpiresAtMs, setQrExpiresAtMs] = useState(0);
+  const [qrFullscreen, setQrFullscreen] = useState(false);
 
-  // Live clock tick (1s)
+  const tabs = useMemo(() => getAttendanceTabs(isManagerOrOwner), [isManagerOrOwner]);
+
+  // Live Vietnam clock tick (1s)
   useEffect(() => {
     const id = window.setInterval(() => setVnNow(getVietnamNow()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Ensure non-managers cannot stay on QR kiosk tab
+  useEffect(() => {
+    if (!isManagerOrOwner && activeTab === 'qr') {
+      setActiveTab('checkin');
+      setQrFullscreen(false);
+    }
+  }, [activeTab, isManagerOrOwner]);
 
   const loadState = useCallback(async () => {
     if (!isAdmin) return;
@@ -153,7 +152,7 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
       setQrSecondsLeft(d.secondsRemaining);
       setQrExpiresAtMs(d.expiresAtMs);
       const url = await QRCode.toDataURL(d.token, {
-        width: 300,
+        width: 360,
         margin: 2,
         color: { dark: '#141413', light: '#FFFFFF' },
       });
@@ -181,7 +180,7 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
     }
   }, [getAdminAuthHeaders, isAdmin, isManagerOrOwner, isOwner, loadQrToken, loadState]);
 
-  // Rotate QR automatically every 30s when in kiosk mode (or manager active)
+  // Rotate QR automatically every 30s for Manager/Owner
   useEffect(() => {
     if (!isAdmin || !isManagerOrOwner) return;
     const id = window.setInterval(() => {
@@ -201,32 +200,43 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
   const activeEmployee = useMemo(() => {
     const list = hr?.employees || [];
     if (isManagerOrOwner) {
-      return list.find((e) => e.id === selectedEmpId) || list.find((e) => e.email.toLowerCase() === myEmail) || list[0] || null;
+      return (
+        list.find((e) => e.id === selectedEmpId) ||
+        list.find((e) => e.email.toLowerCase() === myEmail) ||
+        list[0] ||
+        null
+      );
     }
     return list.find((e) => e.email.toLowerCase() === myEmail) || null;
   }, [hr?.employees, isManagerOrOwner, myEmail, selectedEmpId]);
 
-  const todayAttendanceAll = useMemo(() => {
-    return (hr?.attendance || []).filter((a) => a.date === vnNow.dateStr);
-  }, [hr?.attendance, vnNow.dateStr]);
+  const statusInfo = useMemo(
+    () =>
+      deriveAttendanceStatus(
+        hr?.attendance || [],
+        vnNow.dateStr,
+        activeEmployee?.id,
+        activeEmployee?.email || myEmail,
+      ),
+    [activeEmployee?.email, activeEmployee?.id, hr?.attendance, myEmail, vnNow.dateStr],
+  );
 
-  const myOpenSession = useMemo(() => {
-    if (!activeEmployee) return null;
-    return (
-      todayAttendanceAll.find((a) => a.employeeId === activeEmployee.id && !a.checkOutAt) || null
-    );
-  }, [activeEmployee, todayAttendanceAll]);
-
-  const myTodayShifts = useMemo(() => {
-    if (!activeEmployee) return [];
-    return (hr?.shifts || []).filter(
-      (s) => s.date === vnNow.dateStr && s.employeeId === activeEmployee.id && s.status !== 'on_leave',
-    );
-  }, [activeEmployee, hr?.shifts, vnNow.dateStr]);
+  const summaryStats = useMemo(
+    () =>
+      computeAttendanceSummaryStats(hr?.attendance || [], hr?.otRequests || [], {
+        dateStr: vnNow.dateStr,
+        isManagerOrOwner,
+        myEmail,
+        employeeId: activeEmployee?.id,
+      }),
+    [activeEmployee?.id, hr?.attendance, hr?.otRequests, isManagerOrOwner, myEmail, vnNow.dateStr],
+  );
 
   const recentLogs = useMemo(() => {
     if (isManagerOrOwner) return (hr?.attendance || []).slice(0, 30);
-    return (hr?.attendance || []).filter((a) => a.employeeEmail.toLowerCase() === myEmail).slice(0, 20);
+    return (hr?.attendance || [])
+      .filter((a) => a.employeeEmail.toLowerCase() === myEmail)
+      .slice(0, 20);
   }, [hr?.attendance, isManagerOrOwner, myEmail]);
 
   const handleGetGps = () => {
@@ -250,29 +260,32 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
     );
   };
 
-  const handleCheck = async (action: 'checkin' | 'checkout') => {
+  const handlePrimaryCheck = async () => {
+    const action = statusInfo.action;
     if (!activeEmployee) {
       notify('Không tìm thấy hồ sơ nhân viên trùng với tài khoản này. Liên hệ quản lý.', 'error');
       return;
     }
     if (method === 'qr' && !qrInput.trim()) {
-      notify('Vui lòng nhập hoặc dán mã QR 30 giây hiển thị tại quầy.', 'error');
+      notify('Vui lòng quét hoặc nhập mã QR 30 giây tại quầy.', 'error');
       return;
     }
     if (method === 'gps' && (!latStr.trim() || !lngStr.trim())) {
-      notify('Vui lòng nhấn "Lấy vị trí GPS" trước khi chấm công.', 'error');
+      notify('Vui lòng bấm "Lấy vị trí GPS" trước khi chấm công.', 'error');
       return;
     }
     setSubmitting(true);
     try {
       const headers = await getAdminAuthHeaders();
+      const targetShift =
+        action === 'checkout' && statusInfo.openRecord ? statusInfo.openRecord.shift : shift;
       const resp = await fetch('/api/hr/attendance/check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
           employeeId: activeEmployee.id,
           employeeEmail: activeEmployee.email,
-          shift: action === 'checkout' && myOpenSession ? myOpenSession.shift : shift,
+          shift: targetShift,
           method,
           action,
           qrToken: method === 'qr' ? qrInput.trim().toUpperCase() : undefined,
@@ -289,11 +302,12 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
       notify(
         action === 'checkin'
           ? `Check-in thành công cho ${activeEmployee.fullName}!${d.record?.lateMinutes > 0 ? ` (Đi muộn ${d.record.lateMinutes} phút)` : ' (Đúng giờ)'}`
-          : `Check-out thành công: ${d.record?.workedHours ?? 0}h${d.record?.overtimeHours > 0 ? ` (+${d.record.overtimeHours}h OT)` : ''}.`,
+          : `Check-out thành công: ${d.record?.workedHours ?? 0} giờ. Nếu có tăng ca, vui lòng gửi báo cáo ở mục Báo OT.`,
         'success',
       );
       setQrInput('');
       setNote('');
+      setNoteOpen(false);
       await loadState();
     } catch {
       notify('Lỗi mạng khi gửi dữ liệu chấm công.', 'error');
@@ -311,10 +325,14 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
     }
   };
 
+  const attendanceShareUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/cham-cong` : '/cham-cong';
+  const effectiveOtRate = hr?.config?.defaultOtHourlyRate ?? DEFAULT_OT_HOURLY_RATE;
+
   if (!authReady || (user && !adminRoleChecked)) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] px-4">
-        <div className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm font-semibold text-slate-700 shadow-sm">
+      <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] px-4 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm font-semibold text-slate-700 shadow-sm">
           <RefreshCw className="h-4 w-4 animate-spin text-[#1D4ED8]" />
           Đang kiểm tra tài khoản chấm công...
         </div>
@@ -325,45 +343,47 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
   // Not signed in — ultra clean single-action login screen
   if (!user) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#141413] px-4 py-10 text-white">
-        <div className="w-full max-w-md rounded-3xl border border-white/10 bg-white p-7 text-slate-900 shadow-2xl">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#141413] px-3 py-1 text-[11px] font-bold tracking-wide text-[#D9FF00]">
-              <Clock className="h-3.5 w-3.5" />
-              CHẤM CÔNG
+      <div className="flex min-h-screen flex-col items-center justify-center overflow-x-clip bg-[#141413] px-4 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] pt-[calc(2rem+env(safe-area-inset-top,0px))] text-white">
+        <ToastStack />
+        <div className="w-full max-w-md rounded-3xl border border-white/10 bg-white p-6 text-slate-900 shadow-2xl sm:p-7">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold tracking-wide text-[#141413]">
+              {shopInfo.brandName}
             </span>
-            <span className="text-xs font-semibold text-slate-500">{shopInfo.brandName}</span>
+            <span className="text-xs font-semibold text-slate-500">Chấm công ca trực</span>
           </div>
 
-          <div className="mt-6 rounded-2xl bg-[#F4F5F7] p-4 text-center">
-            <p className="font-mono text-4xl font-extrabold tracking-tight text-[#141413] tabular-nums">
+          <div className="mt-5 rounded-2xl bg-[#F4F5F7] px-4 py-6 text-center">
+            <p className="font-mono text-5xl font-extrabold tracking-tight text-[#141413] tabular-nums">
               {vnNow.timeStr}
             </p>
-            <p className="mt-1 text-xs font-medium capitalize text-slate-500">{vnNow.displayDate}</p>
+            <p className="mt-1.5 text-sm font-medium capitalize text-slate-500">
+              {vnNow.displayDate}
+            </p>
           </div>
 
-          <h1 className="mt-6 font-display text-xl font-extrabold text-[#141413]">
-            Chấm công nhân viên &amp; quản lý
+          <h1 className="mt-6 font-display text-2xl font-extrabold text-[#141413]">
+            Chấm công 1 chạm
           </h1>
-          <p className="mt-1.5 text-sm text-slate-600">
-            Chỉ cần đăng nhập bằng tài khoản Google đã được cấp quyền để Check-in / Check-out ca làm việc bằng QR 30 giây hoặc GPS.
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Đăng nhập bằng tài khoản Google đã được cấp quyền để Check-in / Check-out bằng QR 30 giây hoặc GPS.
           </p>
 
           <button
             type="button"
             onClick={() => void signInWithGoogle()}
-            className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#1D4ED8] text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#1E40AF]"
+            className="mt-6 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#1D4ED8] text-base font-bold text-white shadow-sm transition-colors hover:bg-[#1E40AF]"
           >
-            <LogIn className="h-4 w-4" />
-            Đăng nhập Google để chấm công
+            <LogIn className="h-5 w-5" />
+            Đăng nhập Google
           </button>
 
           <button
             type="button"
             onClick={onExitToStore}
-            className="mt-3 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:border-slate-900 hover:text-slate-900"
+            className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 text-sm font-semibold text-slate-600 transition-colors hover:border-slate-900 hover:text-slate-900"
           >
-            <Store className="h-3.5 w-3.5" />
+            <Store className="h-4 w-4" />
             Về trang cửa hàng
           </button>
         </div>
@@ -374,29 +394,29 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
   // Signed in, but not authorized or locked
   if (!isAdmin) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F5F7] px-4 py-10">
-        <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm">
+      <div className="flex min-h-screen flex-col items-center justify-center overflow-x-clip bg-[#F4F5F7] px-4 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] pt-[calc(2rem+env(safe-area-inset-top,0px))]">
+        <div className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-6 text-center shadow-sm">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-600">
             <ShieldCheck className="h-6 w-6" />
           </div>
           <h1 className="mt-4 font-display text-lg font-extrabold text-slate-900">
-            Tài khoản chưa được cấp quyền chấm công
+            Tài khoản chưa được cấp quyền
           </h1>
-          <p className="mt-2 text-sm text-slate-600">
-            Email <strong>{user.email}</strong> chưa có trong danh sách nhân viên đang hoạt động hoặc đã bị tạm khóa đăng nhập. Vui lòng liên hệ quản lý.
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Email <strong>{user.email}</strong> chưa có trong danh sách nhân viên đang hoạt động hoặc đã bị tạm khóa. Vui lòng liên hệ quản lý.
           </p>
-          <div className="mt-5 flex flex-col gap-2">
+          <div className="mt-5 flex flex-col gap-2.5">
             <button
               type="button"
               onClick={() => void logout()}
-              className="h-10 w-full rounded-xl bg-[#141413] text-xs font-bold text-[#D9FF00] hover:bg-[#1D4ED8] hover:text-white"
+              className="min-h-[48px] w-full rounded-xl bg-[#141413] text-sm font-bold text-[#D9FF00] hover:bg-[#1D4ED8] hover:text-white"
             >
-              Đăng xuất &amp; đổi tài khoản khác
+              Đổi tài khoản Google khác
             </button>
             <button
               type="button"
               onClick={onExitToStore}
-              className="h-10 w-full rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:border-slate-900"
+              className="min-h-[48px] w-full rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:border-slate-900"
             >
               Về trang cửa hàng
             </button>
@@ -406,435 +426,667 @@ export function AttendancePortal({ onExitToStore, onGoStaff, onGoAdmin }: Attend
     );
   }
 
-  const attendanceShareUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}/cham-cong` : '/cham-cong';
+  const statusBadgeClass =
+    statusInfo.state === 'working'
+      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+      : statusInfo.state === 'completed'
+        ? 'bg-blue-100 text-[#1D4ED8] border-blue-200'
+        : 'bg-slate-200/80 text-slate-700 border-slate-300/70';
+
+  const getTabIcon = (id: AttendanceTabId) => {
+    if (id === 'checkin') return UserCheck;
+    if (id === 'ot') return Timer;
+    if (id === 'history') return History;
+    return QrCode;
+  };
 
   return (
-    <div className="min-h-screen bg-[#F4F5F7] text-slate-900">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#141413] text-white">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#D9FF00] text-[#141413]">
-              <Clock className="h-5 w-5" />
+    <div className="min-h-screen overflow-x-clip bg-[#F4F5F7] text-slate-900">
+      <ToastStack />
+
+      {/* Notch-safe Compact App Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0f172a] pt-[env(safe-area-inset-top,0px)] text-white">
+        <div className="mx-auto flex h-[52px] max-w-5xl items-center justify-between gap-3 px-4 md:h-[60px]">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#D9FF00] text-[#141413]">
+              <Clock className="h-4 w-4" />
             </div>
-            <div>
-              <p className="font-display text-sm font-extrabold leading-tight">
+            <div className="min-w-0">
+              <p className="truncate font-display text-sm font-extrabold leading-tight">
                 {shopInfo.brandName} · Chấm Công
               </p>
-              <p className="text-[11px] text-slate-300">
-                {user.displayName || user.email} ·{' '}
-                {isOwner ? 'Chủ sở hữu' : isManagerOrOwner ? 'Quản lý' : 'Nhân viên'}
+              <p className="truncate text-[11px] text-slate-300">
+                {activeEmployee?.fullName || user.displayName || user.email}
+                {' · '}
+                {isOwner ? 'Chủ shop' : isManagerOrOwner ? 'Quản lý' : 'Nhân viên'}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {isManagerOrOwner && (
-              <div className="inline-flex rounded-lg border border-white/15 bg-white/5 p-0.5 text-xs">
+          {/* Desktop Top Tab Bar */}
+          <nav
+            aria-label="Mục chấm công"
+            className="hidden items-center gap-1 rounded-xl border border-white/10 bg-white/5 p-1 md:flex"
+          >
+            {tabs.map((tab) => {
+              const Icon = getTabIcon(tab.id);
+              const active = activeTab === tab.id;
+              return (
                 <button
+                  key={tab.id}
                   type="button"
-                  onClick={() => setMode('checkin')}
-                  className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 font-semibold transition-colors ${
-                    mode === 'checkin' ? 'bg-[#D9FF00] text-[#141413]' : 'text-slate-200 hover:bg-white/10'
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    active ? 'bg-[#D9FF00] text-[#141413]' : 'text-slate-200 hover:bg-white/10'
                   }`}
                 >
-                  <UserCheck className="h-3.5 w-3.5" />
-                  Chấm công
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  {tab.label}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('kiosk')}
-                  className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 font-semibold transition-colors ${
-                    mode === 'kiosk' ? 'bg-[#D9FF00] text-[#141413]' : 'text-slate-200 hover:bg-white/10'
-                  }`}
-                >
-                  <Monitor className="h-3.5 w-3.5" />
-                  QR quầy 30s
-                </button>
-              </div>
-            )}
+              );
+            })}
+          </nav>
 
-            <button
-              type="button"
-              onClick={() => void handleCopyText(attendanceShareUrl, 'Đã sao chép link trang chấm công /cham-cong.')}
-              className="hidden h-8 items-center gap-1 rounded-lg border border-white/20 px-2.5 text-[11px] font-semibold text-white hover:bg-white/10 sm:inline-flex"
-            >
-              <Copy className="h-3 w-3" />
-              Copy link
-            </button>
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={isManagerOrOwner ? onGoAdmin : onGoStaff}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/20 px-2.5 text-[11px] font-semibold text-white hover:bg-white/10"
+              className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 px-2.5 text-xs font-semibold text-white hover:bg-white/10"
             >
-              <ExternalLink className="h-3 w-3" />
-              {isManagerOrOwner ? 'Quản trị' : 'Cổng NV'}
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">{isManagerOrOwner ? 'Quản trị' : 'Cổng NV'}</span>
             </button>
             <button
               type="button"
               onClick={() => void logout()}
-              title="Đăng xuất"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 text-white hover:bg-rose-500/20"
+              aria-label="Đăng xuất"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 text-white hover:bg-rose-500/20"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-4 w-4" />
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl space-y-5 px-4 py-6 pb-24 lg:pb-6">
-        {/* Kiosk QR Display Mode (Manager / Owner) */}
-        {mode === 'kiosk' && isManagerOrOwner ? (
-          <div className="mx-auto max-w-xl rounded-3xl border-2 border-[#141413] bg-white p-8 text-center shadow-lg">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#141413] px-3 py-1 text-xs font-bold text-[#D9FF00]">
-              <QrCode className="h-3.5 w-3.5" />
-              MÃ QR ĐỘNG TẠI QUẦY · TỰ ĐỔI MỖI 30 GIÂY
-            </span>
-            <p className="mt-4 font-mono text-3xl font-extrabold text-[#141413] tabular-nums">
-              {vnNow.timeStr}
-            </p>
-            <p className="mt-0.5 text-xs capitalize text-slate-500">{vnNow.displayDate}</p>
-
-            <div className="mx-auto mt-6 flex h-72 w-72 items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 shadow-inner">
-              {qrDataUrl ? (
-                <img src={qrDataUrl} alt="Mã QR chấm công 30 giây" className="h-full w-full object-contain" />
-              ) : (
-                <RefreshCw className="h-8 w-8 animate-spin text-slate-400" />
-              )}
-            </div>
-
-            <div className="mx-auto mt-5 max-w-xs">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-                <span>Thời gian hiệu lực</span>
-                <span className="font-mono text-[#1D4ED8] tabular-nums">{qrSecondsLeft}s</span>
-              </div>
-              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+      {/* Main Content */}
+      <main className="mx-auto max-w-4xl px-4 py-5 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:py-7 md:pb-8">
+        {/* TAB 1: CHẤM CÔNG (Ultra simple, 1-tap primary action) */}
+        {activeTab === 'checkin' && (
+          <section className="mx-auto max-w-lg space-y-5">
+            <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+              {/* Centered Vietnam Clock & Clear Status Badge */}
+              <div className="flex flex-col items-center text-center">
+                <p className="font-mono text-5xl font-extrabold tracking-tight text-[#141413] tabular-nums sm:text-6xl">
+                  {vnNow.timeStr}
+                </p>
+                <p className="mt-1 text-sm font-medium capitalize text-slate-500">
+                  {vnNow.displayDate}
+                </p>
                 <div
-                  className="h-full rounded-full bg-[#1D4ED8] transition-all duration-1000"
-                  style={{ width: `${Math.max(0, Math.min(100, (qrSecondsLeft / 30) * 100))}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-              <code className="rounded-xl bg-[#141413] px-4 py-2 font-mono text-lg font-extrabold tracking-widest text-[#D9FF00]">
-                {qrToken || '------'}
-              </code>
-              <button
-                type="button"
-                onClick={() => void handleCopyText(qrToken, 'Đã sao chép mã QR 30 giây.')}
-                className="inline-flex h-10 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:border-slate-900"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                Copy mã
-              </button>
-              <button
-                type="button"
-                onClick={() => void loadQrToken()}
-                className="inline-flex h-10 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:border-slate-900"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Đổi mã mới
-              </button>
-            </div>
-
-            <p className="mt-4 text-xs text-slate-500">
-              Nhân viên mở <strong className="text-slate-800">/cham-cong</strong> trên điện thoại, đăng nhập Google rồi nhập mã này hoặc chấm công GPS để Check-in / Check-out.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {/* Left: Personal Check-in / Check-out Card */}
-            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#141413] px-4 py-3 text-white">
-                <div>
-                  <p className="text-[11px] uppercase tracking-wider text-slate-300">Giờ hệ thống</p>
-                  <p className="font-mono text-2xl font-extrabold text-[#D9FF00] tabular-nums">
-                    {vnNow.timeStr}
+                  data-testid="attendance-status-badge"
+                  className={`mt-3.5 inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-bold ${statusBadgeClass}`}
+                >
+                  {statusInfo.state === 'working' && <CheckCircle2 className="h-4 w-4 shrink-0" />}
+                  {statusInfo.state === 'completed' && <CheckCircle2 className="h-4 w-4 shrink-0" />}
+                  {statusInfo.state === 'idle' && <Clock className="h-4 w-4 shrink-0" />}
+                  <span>{statusInfo.badgeText}</span>
+                </div>
+                {statusInfo.state === 'completed' && statusInfo.latestCompletedRecord && (
+                  <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
+                    Ca gần nhất: {formatAttendanceClock(statusInfo.latestCompletedRecord.checkInAt)} →{' '}
+                    {formatAttendanceClock(statusInfo.latestCompletedRecord.checkOutAt)}
+                    {statusInfo.latestCompletedRecord.workedHours > 0
+                      ? ` · ${statusInfo.latestCompletedRecord.workedHours}h`
+                      : ''}
                   </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-[11px] capitalize text-slate-300">{vnNow.displayDate}</p>
-                  {myOpenSession ? (
-                    <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                      <CheckCircle2 className="h-3 w-3" />
-                      Đang trong ca ({formatClock(myOpenSession.checkInAt)})
-                    </span>
-                  ) : (
-                    <span className="mt-1 inline-flex rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-                      Chưa vào ca
-                    </span>
-                  )}
-                </div>
+                )}
               </div>
 
-              {isManagerOrOwner && (hr?.employees?.length || 0) > 0 && (
-                <label className="block text-xs font-semibold text-slate-700">
-                  Nhân viên chấm công (Quản lý có thể chọn hộ)
-                  <select
-                    value={activeEmployee?.id || ''}
-                    onChange={(e) => setSelectedEmpId(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900"
+              <div className="mt-6 space-y-4">
+                {/* Auto-filled employee; dropdown only for Manager/Owner */}
+                {isManagerOrOwner && (hr?.employees?.length || 0) > 0 ? (
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Nhân viên chấm công (Quản lý có thể chọn hộ)
+                    <select
+                      value={activeEmployee?.id || ''}
+                      onChange={(e) => setSelectedEmpId(e.target.value)}
+                      className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-200 bg-white px-3.5 text-base font-semibold text-slate-900 focus:border-[#1D4ED8] focus:outline-none md:text-sm"
+                    >
+                      {(hr?.employees || []).map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.fullName} ({emp.email})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : activeEmployee ? (
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm">
+                    <span className="text-slate-500">Nhân viên</span>
+                    <span className="truncate font-bold text-slate-900">{activeEmployee.fullName}</span>
+                  </div>
+                ) : !loading ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900">
+                    Chưa có hồ sơ nhân viên trùng với <strong>{user.email}</strong>. Vui lòng liên hệ quản lý thêm vào mục Nhân sự.
+                  </div>
+                ) : null}
+
+                {/* Shift Quick Pills */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-600">
+                      {statusInfo.openRecord ? 'Ca đang mở' : 'Ca làm việc'}
+                    </span>
+                    <span className="font-mono text-slate-500 tabular-nums">
+                      {
+                        SHIFT_QUICK_OPTIONS.find(
+                          (o) => o.id === (statusInfo.openRecord?.shift || shift),
+                        )?.timeRange
+                      }
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {SHIFT_QUICK_OPTIONS.map((opt) => {
+                      const activeShift = statusInfo.openRecord ? statusInfo.openRecord.shift : shift;
+                      const selected = activeShift === opt.id;
+                      const disabled = Boolean(statusInfo.openRecord);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => setShift(opt.id)}
+                          className={`flex min-h-[48px] items-center justify-center rounded-xl border text-sm font-bold transition-colors ${
+                            selected
+                              ? 'border-[#141413] bg-[#141413] text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                          } ${disabled && !selected ? 'opacity-40' : ''}`}
+                        >
+                          {opt.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Method Big Pill Switch */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setMethod('qr')}
+                    className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-2xl border px-2 text-sm font-bold transition-colors ${
+                      method === 'qr'
+                        ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400'
+                    }`}
                   >
-                    {(hr?.employees || []).map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.fullName} ({emp.email})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              {!activeEmployee && !loading && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                  Chưa tìm thấy hồ sơ nhân viên trùng với <strong>{user.email}</strong>. Hãy thêm hồ sơ trong mục <strong>Nhân sự &amp; Phân quyền</strong> để bắt đầu chấm công.
+                    <QrCode className="h-4 w-4 shrink-0" />
+                    <span className="whitespace-nowrap sm:hidden">QR 30s</span>
+                    <span className="hidden whitespace-nowrap sm:inline">Quét / Nhập QR 30s</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMethod('gps')}
+                    className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-2xl border px-2 text-sm font-bold transition-colors ${
+                      method === 'gps'
+                        ? 'border-[#1D4ED8] bg-blue-50 text-[#1D4ED8]'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400'
+                    }`}
+                  >
+                    <MapPin className="h-4 w-4 shrink-0" />
+                    <span className="whitespace-nowrap sm:hidden">GPS Shop</span>
+                    <span className="hidden whitespace-nowrap sm:inline">Định vị GPS Shop</span>
+                  </button>
                 </div>
-              )}
 
-              {myTodayShifts.length > 0 && (
-                <div className="rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-[#1D4ED8]">
-                  <strong>Ca trực hôm nay:</strong>{' '}
-                  {myTodayShifts.map((s) => SHIFT_SHORT_LABELS[s.shift]).join(' · ')}
-                </div>
-              )}
-
-              <label className="block text-xs font-semibold text-slate-700">
-                Chọn ca làm việc
-                <select
-                  value={shift}
-                  onChange={(e) => setShift(e.target.value as ShiftSlot)}
-                  className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900"
-                >
-                  <option value="morning">{SHIFT_LABELS.morning}</option>
-                  <option value="afternoon">{SHIFT_LABELS.afternoon}</option>
-                  <option value="evening">{SHIFT_LABELS.evening}</option>
-                </select>
-              </label>
-
-              {/* Method toggle */}
-              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => setMethod('qr')}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-lg transition-colors ${
-                    method === 'qr' ? 'bg-white text-[#141413] shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  <QrCode className="h-3.5 w-3.5" />
-                  Mã QR 30 giây
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMethod('gps')}
-                  className={`flex h-9 items-center justify-center gap-1.5 rounded-lg transition-colors ${
-                    method === 'gps' ? 'bg-white text-[#141413] shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  <MapPin className="h-3.5 w-3.5" />
-                  Định vị GPS
-                </button>
-              </div>
-
-              {method === 'qr' ? (
-                <div className="space-y-2">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Nhập mã QR đang hiển thị tại quầy
+                {/* Method Input Area */}
+                {method === 'qr' ? (
+                  <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
                     <input
                       value={qrInput}
                       onChange={(e) => setQrInput(e.target.value.toUpperCase())}
-                      placeholder="VD: SOI-ATT-123456-ABCD1234"
-                      className="mt-1 h-10 w-full rounded-xl border border-slate-200 px-3 font-mono text-xs uppercase tracking-wider text-slate-900"
+                      placeholder="Nhập mã QR 30s tại quầy..."
+                      aria-label="Mã QR 30 giây"
+                      className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-white px-3.5 font-mono text-base uppercase tracking-wider text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none md:text-sm"
                     />
-                  </label>
-                  {isManagerOrOwner && qrToken && (
-                    <button
-                      type="button"
-                      onClick={() => setQrInput(qrToken)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:underline"
-                    >
-                      Điền nhanh mã quầy hiện tại ({qrSecondsLeft}s)
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-700">
-                      Bán kính shop: {hr?.config?.geofenceRadiusMeters ?? 150}m
-                    </span>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <button
+                        type="button"
+                        onClick={() => setScannerOpen(true)}
+                        className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#141413] px-4 text-sm font-bold text-[#D9FF00] transition-colors hover:bg-[#1D4ED8] hover:text-white"
+                      >
+                        <Camera className="h-4 w-4 shrink-0" />
+                        Quét QR bằng camera
+                      </button>
+                      {isManagerOrOwner && qrToken && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQrInput(qrToken);
+                            notify('Đã điền nhanh mã quầy hiện tại.', 'info');
+                          }}
+                          className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:border-slate-900"
+                        >
+                          Điền nhanh mã quầy ({qrSecondsLeft}s)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                      <span className="font-semibold">
+                        Bán kính shop: {hr?.config?.geofenceRadiusMeters ?? 150}m
+                      </span>
+                      <span className="font-mono text-slate-500 tabular-nums">
+                        {latStr && lngStr ? `${latStr}, ${lngStr}` : 'Chưa định vị'}
+                      </span>
+                    </div>
                     <button
                       type="button"
                       disabled={locating}
                       onClick={handleGetGps}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1D4ED8] px-3 text-[11px] font-bold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+                      className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D4ED8] px-4 text-sm font-bold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-60"
                     >
-                      <MapPin className="h-3 w-3" />
-                      {locating ? 'Đang định vị...' : 'Lấy vị trí GPS'}
+                      <MapPin className="h-4 w-4 shrink-0" />
+                      {locating ? 'Đang lấy vị trí GPS...' : latStr && lngStr ? 'Cập nhật lại vị trí GPS' : 'Lấy vị trí GPS'}
                     </button>
                   </div>
-                  <p className="font-mono text-[11px] text-slate-500">
-                    {latStr && lngStr ? `Tọa độ: ${latStr}, ${lngStr}` : 'Chưa lấy tọa độ thiết bị.'}
-                  </p>
-                </div>
-              )}
+                )}
 
-              <input
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Ghi chú (không bắt buộc)..."
-                className="h-9 w-full rounded-xl border border-slate-200 px-3 text-xs"
-              />
-
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  disabled={submitting || !activeEmployee}
-                  onClick={() => void handleCheck('checkin')}
-                  className="flex h-12 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-sm font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <LogIn className="h-4 w-4" />
-                  CHECK-IN
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting || !activeEmployee}
-                  onClick={() => void handleCheck('checkout')}
-                  className="flex h-12 items-center justify-center gap-1.5 rounded-xl bg-[#141413] text-sm font-extrabold text-[#D9FF00] shadow-sm hover:bg-[#1D4ED8] hover:text-white disabled:opacity-50"
-                >
-                  <LogOut className="h-4 w-4" />
-                  CHECK-OUT
-                </button>
-              </div>
-            </section>
-
-            {/* Right: Today's Live Board & Attendance History */}
-            <section className="space-y-4 lg:col-span-7">
-              {/* Summary Strip */}
-              <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                  <p className="text-[11px] font-semibold text-slate-500">Lượt hôm nay</p>
-                  <p className="mt-1 font-mono text-2xl font-extrabold text-[#141413] tabular-nums">
-                    {isManagerOrOwner
-                      ? todayAttendanceAll.length
-                      : todayAttendanceAll.filter((a) => a.employeeEmail.toLowerCase() === myEmail).length}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                  <p className="text-[11px] font-semibold text-slate-500">Đang làm việc</p>
-                  <p className="mt-1 font-mono text-2xl font-extrabold text-emerald-600 tabular-nums">
-                    {isManagerOrOwner
-                      ? todayAttendanceAll.filter((a) => !a.checkOutAt).length
-                      : todayAttendanceAll.filter((a) => a.employeeEmail.toLowerCase() === myEmail && !a.checkOutAt).length}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                  <p className="text-[11px] font-semibold text-slate-500">
-                    {isManagerOrOwner ? 'Nhân sự hoạt động' : 'Ca được xếp'}
-                  </p>
-                  <p className="mt-1 font-mono text-2xl font-extrabold text-[#1D4ED8] tabular-nums">
-                    {isManagerOrOwner
-                      ? (hr?.employees || []).filter((e) => e.active !== false).length
-                      : myTodayShifts.length}
-                  </p>
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-                  <h2 className="flex items-center gap-1.5 font-display text-sm font-bold text-slate-900">
-                    <Users className="h-4 w-4 text-[#1D4ED8]" />
-                    {isManagerOrOwner ? 'Lịch sử chấm công toàn bộ nhân sự' : 'Lịch sử chấm công của bạn'}
-                  </h2>
+                {/* Collapsible Optional Note */}
+                <div>
                   <button
                     type="button"
-                    onClick={() => void loadState()}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-600 hover:border-slate-900"
+                    aria-expanded={noteOpen}
+                    onClick={() => setNoteOpen((v) => !v)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-900"
                   >
-                    <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-                    Làm mới
+                    {noteOpen ? (
+                      <>
+                        <ChevronUp className="h-4 w-4" />
+                        Ẩn ghi chú
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-4 w-4" />
+                        Thêm ghi chú (tùy chọn)
+                      </>
+                    )}
                   </button>
+                  {noteOpen && (
+                    <input
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      placeholder="Nhập ghi chú ca trực nếu cần..."
+                      aria-label="Ghi chú ca trực"
+                      className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-200 bg-white px-3.5 text-base text-slate-900 focus:border-[#1D4ED8] focus:outline-none md:text-sm"
+                    />
+                  )}
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[580px] text-left text-xs">
-                    <thead className="border-b border-slate-100 bg-slate-50 text-slate-500">
+                {/* SINGLE HUGE CLEAR PRIMARY ACTION BUTTON */}
+                <button
+                  type="button"
+                  data-testid="attendance-primary-cta"
+                  disabled={submitting || !activeEmployee}
+                  onClick={() => void handlePrimaryCheck()}
+                  className={`flex min-h-[58px] w-full items-center justify-center gap-2.5 rounded-2xl text-base font-extrabold tracking-wide text-white shadow-md transition-all active:scale-[0.99] disabled:opacity-50 ${
+                    statusInfo.action === 'checkout'
+                      ? 'bg-orange-600 hover:bg-orange-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
+                >
+                  {statusInfo.action === 'checkout' ? (
+                    <LogOut className="h-5 w-5 shrink-0" />
+                  ) : (
+                    <LogIn className="h-5 w-5 shrink-0" />
+                  )}
+                  <span>{submitting ? 'Đang xử lý...' : statusInfo.actionLabel}</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 2: BÁO OT */}
+        {activeTab === 'ot' && (
+          <section className="mx-auto max-w-2xl">
+            <OtRequestPanel
+              mode="form"
+              otRequests={hr?.otRequests || []}
+              otHourlyRate={effectiveOtRate}
+              employees={hr?.employees || []}
+              defaultEmployeeId={activeEmployee?.id || ''}
+              currentUserEmail={user.email || ''}
+              isManagerOrOwner={isManagerOrOwner}
+              showAdminControls={false}
+              getAuthHeaders={getAdminAuthHeaders}
+              onRefresh={loadState}
+              notify={notify}
+            />
+          </section>
+        )}
+
+        {/* TAB 3: LỊCH SỬ (3 stats in 1 row + Mobile Vertical Cards) */}
+        {activeTab === 'history' && (
+          <section className="space-y-4">
+            {/* 3 Compact Summary Cards in 1 row */}
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+                <p className="text-xs font-medium text-slate-500">Hôm nay</p>
+                <p className="mt-1 font-mono text-2xl font-extrabold text-[#141413] tabular-nums">
+                  {summaryStats.todayCount}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+                <p className="text-xs font-medium text-slate-500">Đang làm</p>
+                <p className="mt-1 font-mono text-2xl font-extrabold text-emerald-600 tabular-nums">
+                  {summaryStats.workingCount}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+                <p className="text-xs font-medium text-slate-500">OT đã duyệt</p>
+                <p className="mt-1 font-mono text-2xl font-extrabold text-[#1D4ED8] tabular-nums">
+                  {formatOtHours(summaryStats.approvedOtHours)}h
+                </p>
+                <p className="truncate font-mono text-[11px] font-semibold text-emerald-700 tabular-nums">
+                  +{formatVND(summaryStats.approvedOtPay)}
+                </p>
+              </div>
+            </div>
+
+            {/* Attendance History: Vertical Cards on mobile (< md), Table on desktop */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-4 py-3">
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  {isManagerOrOwner ? 'Lịch sử chấm công toàn bộ nhân sự' : 'Lịch sử chấm công của bạn'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => void loadState()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-slate-900"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  Làm mới
+                </button>
+              </div>
+
+              {/* Mobile vertical cards (< md) */}
+              <div className="divide-y divide-slate-100 md:hidden">
+                {recentLogs.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-sm text-slate-400">
+                    Chưa có lượt chấm công nào được ghi nhận.
+                  </p>
+                ) : (
+                  recentLogs.map((a) => (
+                    <article key={a.id} className="space-y-1.5 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-bold text-slate-900">{a.employeeName}</p>
+                        <span className="shrink-0 rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">
+                          {a.method === 'gps' ? `GPS${a.distanceMeters != null ? ` ${a.distanceMeters}m` : ''}` : 'QR 30s'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        <span className="font-mono tabular-nums">{a.date}</span> · {SHIFT_SHORT_LABELS[a.shift]}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 pt-1 text-sm">
+                        <span className="font-mono font-bold text-slate-900 tabular-nums">
+                          {formatAttendanceClock(a.checkInAt)} → {a.checkOutAt ? formatAttendanceClock(a.checkOutAt) : 'Đang làm'}
+                        </span>
+                        <span className="font-mono text-xs font-semibold tabular-nums">
+                          {a.workedHours > 0 ? (
+                            <span className="text-slate-700">{a.workedHours}h</span>
+                          ) : null}
+                          {a.lateMinutes > 0 ? (
+                            <span className="ml-2 text-rose-600">Trễ {a.lateMinutes}p</span>
+                          ) : (
+                            <span className="ml-2 text-emerald-700">Đúng giờ</span>
+                          )}
+                        </span>
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+
+              {/* Desktop table (md+) */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[580px] text-left text-xs">
+                  <thead className="border-b border-slate-100 bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Nhân viên</th>
+                      <th className="px-3 py-2.5">Ngày &amp; Ca</th>
+                      <th className="px-3 py-2.5">Giờ vào → Giờ ra</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 text-right">Giờ / Trễ</th>
+                      <th className="whitespace-nowrap px-4 py-2.5 text-right">Phương thức</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {recentLogs.length === 0 ? (
                       <tr>
-                        <th className="px-3 py-2.5">Nhân viên</th>
-                        <th className="px-3 py-2.5">Ngày / Ca</th>
-                        <th className="px-3 py-2.5">Vào / Ra</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 text-right">Giờ / Trễ</th>
-                        <th className="whitespace-nowrap px-3 py-2.5">Hình thức</th>
+                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                          Chưa có lượt chấm công nào được ghi nhận.
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {recentLogs.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="py-8 text-center text-slate-400">
-                            Chưa có lượt chấm công nào được ghi nhận.
+                    ) : (
+                      recentLogs.map((a) => (
+                        <tr key={a.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 font-bold text-slate-900">{a.employeeName}</td>
+                          <td className="px-3 py-3 text-slate-600">
+                            <span className="font-mono tabular-nums">{a.date}</span> · {SHIFT_SHORT_LABELS[a.shift]}
+                          </td>
+                          <td className="px-3 py-3 font-mono font-medium text-slate-800 tabular-nums">
+                            {formatAttendanceClock(a.checkInAt)} → {a.checkOutAt ? formatAttendanceClock(a.checkOutAt) : 'Đang làm'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums">
+                            <span>{a.workedHours > 0 ? `${a.workedHours}h` : '—'}</span>
+                            {a.lateMinutes > 0 && (
+                              <span className="block text-[11px] text-rose-600">Trễ {a.lateMinutes}p</span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-right">
+                            <span className="inline-flex rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                              {a.method === 'gps' ? `GPS${a.distanceMeters != null ? ` ${a.distanceMeters}m` : ''}` : 'QR 30s'}
+                            </span>
                           </td>
                         </tr>
-                      ) : (
-                        recentLogs.map((a) => (
-                          <tr key={a.id} className="hover:bg-slate-50/70">
-                            <td className="px-3 py-2.5 font-bold text-slate-900">{a.employeeName}</td>
-                            <td className="px-3 py-2.5 text-slate-600">
-                              <span className="font-mono">{a.date}</span> · {SHIFT_SHORT_LABELS[a.shift]}
-                            </td>
-                            <td className="px-3 py-2.5 font-mono text-slate-800">
-                              {formatClock(a.checkInAt)} → {a.checkOutAt ? formatClock(a.checkOutAt) : 'Đang làm'}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">
-                              <span>{a.workedHours > 0 ? `${a.workedHours}h` : '—'}</span>
-                              {a.overtimeHours > 0 && (
-                                <span className="ml-1 text-emerald-700">(+{a.overtimeHours} OT)</span>
-                              )}
-                              {a.lateMinutes > 0 && (
-                                <span className="block whitespace-nowrap text-[10px] text-rose-600">Trễ {a.lateMinutes}p</span>
-                              )}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
-                              <span className="inline-flex whitespace-nowrap rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
-                                {a.method === 'gps' ? `GPS${a.distanceMeters != null ? ` ${a.distanceMeters}m` : ''}` : 'QR 30s'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* OT History Cards */}
+            <OtRequestPanel
+              mode="history"
+              otRequests={hr?.otRequests || []}
+              otHourlyRate={effectiveOtRate}
+              employees={hr?.employees || []}
+              defaultEmployeeId={activeEmployee?.id || ''}
+              currentUserEmail={user.email || ''}
+              isManagerOrOwner={isManagerOrOwner}
+              showAdminControls={false}
+              getAuthHeaders={getAdminAuthHeaders}
+              onRefresh={loadState}
+              notify={notify}
+            />
+          </section>
+        )}
+
+        {/* TAB 4: QR QUẦY (Manager / Owner only) */}
+        {activeTab === 'qr' && isManagerOrOwner && (
+          <section className="mx-auto max-w-lg">
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-8">
+              <p className="text-xs font-bold tracking-wide text-[#1D4ED8]">
+                MÃ QR ĐỘNG TẠI QUẦY · TỰ ĐỔI MỖI 30 GIÂY
+              </p>
+              <p className="mt-2 font-mono text-3xl font-extrabold text-[#141413] tabular-nums">
+                {vnNow.timeStr}
+              </p>
+              <p className="mt-0.5 text-sm capitalize text-slate-500">{vnNow.displayDate}</p>
+
+              <div className="mx-auto mt-6 flex h-64 w-64 items-center justify-center rounded-2xl border-2 border-[#141413] bg-white p-4 shadow-inner sm:h-72 sm:w-72">
+                {qrDataUrl ? (
+                  <img
+                    src={qrDataUrl}
+                    alt="Mã QR chấm công 30 giây"
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <RefreshCw className="h-8 w-8 animate-spin text-slate-400" />
+                )}
+              </div>
+
+              <div className="mx-auto mt-5 max-w-xs">
+                <div className="flex items-center justify-between text-sm font-semibold text-slate-600">
+                  <span>Hiệu lực còn lại</span>
+                  <span className="font-mono text-[#1D4ED8] tabular-nums">{qrSecondsLeft}s</span>
+                </div>
+                <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-[#1D4ED8] transition-all duration-1000"
+                    style={{ width: `${Math.max(0, Math.min(100, (qrSecondsLeft / 30) * 100))}%` }}
+                  />
                 </div>
               </div>
-            </section>
-          </div>
+
+              <div className="mt-5">
+                <code className="inline-block rounded-xl bg-[#141413] px-5 py-2.5 font-mono text-lg font-extrabold tracking-widest text-[#D9FF00]">
+                  {qrToken || '------'}
+                </code>
+              </div>
+
+              <div className="mt-5 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyText(qrToken, 'Đã sao chép mã QR 30 giây.')}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-800 hover:border-slate-900"
+                >
+                  <Copy className="h-4 w-4 shrink-0" />
+                  Copy mã
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleCopyText(attendanceShareUrl, 'Đã sao chép link /cham-cong.')
+                  }
+                  className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-800 hover:border-slate-900"
+                >
+                  <Copy className="h-4 w-4 shrink-0" />
+                  Copy link /cham-cong
+                </button>
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void loadQrToken()}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-700 hover:border-slate-900"
+                >
+                  <RefreshCw className="h-4 w-4 shrink-0" />
+                  Đổi mã mới
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrFullscreen(true)}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-[#141413] px-3 text-sm font-bold text-[#D9FF00] hover:bg-[#1D4ED8] hover:text-white"
+                >
+                  <Maximize2 className="h-4 w-4 shrink-0" />
+                  Toàn màn hình
+                </button>
+              </div>
+
+              <p className="mt-4 text-xs leading-relaxed text-slate-500">
+                Đặt màn hình này tại quầy thu ngân hoặc kho. Nhân viên mở <strong className="text-slate-800">/cham-cong</strong> trên điện thoại để quét mã hoặc nhập mã này.
+              </p>
+            </div>
+          </section>
         )}
       </main>
 
-      {/* Mobile One-Handed Check-In / Check-Out Thumb Bar */}
-      {mode === 'checkin' && (
-        <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-md pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] lg:hidden">
-          <div className="mx-auto grid max-w-md grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={submitting || !activeEmployee}
-              onClick={() => void handleCheck('checkin')}
-              className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-            >
-              <LogIn className="h-4 w-4 shrink-0" />
-              CHECK-IN NHANH
-            </button>
-            <button
-              type="button"
-              disabled={submitting || !activeEmployee}
-              onClick={() => void handleCheck('checkout')}
-              className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[#141413] text-xs font-extrabold text-[#D9FF00] shadow-sm hover:bg-[#1D4ED8] hover:text-white disabled:opacity-50"
-            >
-              <LogOut className="h-4 w-4 shrink-0" />
-              CHECK-OUT
-            </button>
+      {/* Mobile Bottom Tab Navigation (3 tabs for staff, 4 for manager/owner) */}
+      <nav
+        aria-label="Thanh chuyển mục chấm công"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom,0px)] md:hidden"
+      >
+        <div
+          className={`mx-auto grid h-[60px] max-w-lg items-center ${
+            tabs.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
+          {tabs.map((tab) => {
+            const Icon = getTabIcon(tab.id);
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  window.scrollTo({ top: 0 });
+                }}
+                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+                  active ? 'text-[#1D4ED8]' : 'text-slate-500'
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+                <span className="whitespace-nowrap">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Fullscreen QR Kiosk Overlay */}
+      {qrFullscreen && isManagerOrOwner && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mã QR quầy toàn màn hình"
+          className="fixed inset-0 z-[80] flex flex-col items-center justify-center bg-[#0f172a] px-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] pt-[calc(2rem+env(safe-area-inset-top,0px))] text-center text-white"
+        >
+          <p className="text-xs font-bold tracking-widest text-[#D9FF00]">
+            {shopInfo.brandName} · MÃ QR CHẤM CÔNG 30 GIÂY
+          </p>
+          <p className="mt-2 font-mono text-4xl font-extrabold tabular-nums sm:text-5xl">
+            {vnNow.timeStr}
+          </p>
+          <div className="mt-6 flex h-72 w-72 items-center justify-center rounded-3xl bg-white p-5 shadow-2xl sm:h-80 sm:w-80">
+            {qrDataUrl ? (
+              <img src={qrDataUrl} alt="Mã QR chấm công toàn màn hình" className="h-full w-full object-contain" />
+            ) : (
+              <RefreshCw className="h-10 w-10 animate-spin text-slate-400" />
+            )}
           </div>
+          <code className="mt-6 rounded-2xl bg-white/10 px-6 py-3 font-mono text-2xl font-extrabold tracking-widest text-[#D9FF00]">
+            {qrToken || '------'}
+          </code>
+          <p className="mt-3 font-mono text-base font-semibold text-slate-300 tabular-nums">
+            Tự đổi sau {qrSecondsLeft}s
+          </p>
+          <button
+            type="button"
+            onClick={() => setQrFullscreen(false)}
+            className="mt-8 inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-white px-6 text-sm font-bold text-[#0f172a]"
+          >
+            <Minimize2 className="h-4 w-4" />
+            Thoát toàn màn hình
+          </button>
         </div>
       )}
+
+      {/* Camera QR Scanner Modal */}
+      <QrAttendanceScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onScanCode={(code) => {
+          setQrInput(code);
+          setMethod('qr');
+          notify(`Đã quét mã QR: ${code}`, 'success');
+        }}
+      />
     </div>
   );
 }

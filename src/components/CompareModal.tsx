@@ -3,6 +3,7 @@ import { X, ShoppingBag } from 'lucide-react';
 import type { Product } from '../types';
 import { buildComparisonRows } from '../utils/features';
 import { formatVND } from '../utils/commerce';
+import { BodyPortal } from './BodyPortal';
 import { ProductImage } from './ProductImage';
 
 interface CompareModalProps {
@@ -35,8 +36,9 @@ export function CompareModal({
   const rows = buildComparisonRows(products);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+    <BodyPortal>
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="So sánh sản phẩm"
@@ -131,6 +133,7 @@ export function CompareModal({
           </table>
         </div>
       </div>
-    </div>
+      </div>
+    </BodyPortal>
   );
 }

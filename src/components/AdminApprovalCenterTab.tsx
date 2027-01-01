@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useI18n } from '../contexts/LanguageContext';
 import type { Order, ReturnRequest, Review, StaffAuditAction, UniformRequest } from '../types';
 import type { AffiliatePayoutRequest, ShiftKpiRecord } from '../utils/features';
 import type {
@@ -111,6 +112,7 @@ export function AdminApprovalCenterTab(props: {
   onPendingCountChange?: (total: number) => void;
 }) {
   const { getAdminAuthHeaders, notify } = useApp();
+  const { tr } = useI18n();
   const [filter, setFilter] = useState<ApprovalFilterKey>('all');
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string>('');
@@ -136,7 +138,7 @@ export function AdminApprovalCenterTab(props: {
         props.onPendingCountChange?.(data.counts?.total || 0);
       } else {
         const err = (await pendingRes.json().catch(() => ({}))) as { error?: string };
-        notify(err.error || 'Không tải được danh sách chờ duyệt.', 'error');
+        notify(err.error || tr('Không tải được danh sách chờ duyệt.', 'Could not load pending approvals.'), 'error');
       }
       if (tgRes && tgRes.ok) {
         const tg = (await tgRes.json()) as {
@@ -147,11 +149,11 @@ export function AdminApprovalCenterTab(props: {
         setTelegramStatus(tg);
       }
     } catch {
-      notify('Lỗi kết nối khi tải trung tâm phê duyệt.', 'error');
+      notify(tr('Lỗi kết nối khi tải trung tâm phê duyệt.', 'Connection error loading approval center.'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [getAdminAuthHeaders, notify, props.onPendingCountChange]);
+  }, [getAdminAuthHeaders, notify, props.onPendingCountChange, tr]);
 
   useEffect(() => {
     void loadPending();
@@ -173,13 +175,13 @@ export function AdminApprovalCenterTab(props: {
       });
       const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
       if (!resp.ok) {
-        notify(data.error || 'Không thể xử lý yêu cầu.', 'error');
+        notify(data.error || tr('Không thể xử lý yêu cầu.', 'Could not process request.'), 'error');
       } else {
-        notify(data.message || 'Đã cập nhật trạng thái duyệt & đồng bộ Telegram.', 'success');
+        notify(data.message || tr('Đã cập nhật trạng thái duyệt & đồng bộ Telegram.', 'Approval status updated and synced with Telegram.'), 'success');
       }
       await loadPending();
     } catch {
-      notify('Lỗi mạng khi phê duyệt.', 'error');
+      notify(tr('Lỗi mạng khi phê duyệt.', 'Network error during approval.'), 'error');
     } finally {
       setBusyKey('');
     }
@@ -195,9 +197,9 @@ export function AdminApprovalCenterTab(props: {
       });
       const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; description?: string; error?: string };
       if (resp.ok && data.ok) {
-        notify(data.description || 'Đã kích hoạt Webhook Telegram 1 chạm thành công!', 'success');
+        notify(data.description || tr('Đã kích hoạt Webhook Telegram thành công.', 'Telegram webhook activated.'), 'success');
       } else {
-        notify(data.error || 'Không thể kích hoạt Webhook Telegram.', 'error');
+        notify(data.error || tr('Không thể kích hoạt Webhook Telegram.', 'Could not activate Telegram webhook.'), 'error');
       }
     } finally {
       setWebhookBusy(false);
@@ -219,41 +221,44 @@ export function AdminApprovalCenterTab(props: {
   };
 
   const filterChips: Array<{ key: ApprovalFilterKey; label: string; count: number; urgent?: boolean }> = [
-    { key: 'all', label: 'Tất cả chờ duyệt', count: counts.total },
-    { key: 'stock', label: 'Cảnh báo kho/hủy đơn', count: counts.stockAlerts, urgent: counts.stockAlerts > 0 },
-    { key: 'order', label: 'Đơn hàng mới', count: counts.orders },
-    { key: 'return', label: 'Đổi size / Trả hàng', count: counts.returns },
-    { key: 'ot', label: 'Tăng ca OT', count: counts.ot },
-    { key: 'leave', label: 'Nghỉ phép / Đổi ca', count: counts.leaves },
-    { key: 'kpi', label: 'KPI ca trực', count: counts.kpis },
-    { key: 'advance', label: 'Tạm ứng lương', count: counts.advances },
-    { key: 'payout', label: 'Rút hoa hồng KOL', count: counts.payouts },
-    { key: 'review', label: 'Đánh giá SP', count: counts.reviews },
-    { key: 'uniform', label: 'Đồng phục / Sỉ', count: counts.uniforms },
+    { key: 'all', label: tr('Tất cả chờ duyệt', 'All Pending'), count: counts.total },
+    { key: 'stock', label: tr('Cảnh báo kho/hủy đơn', 'Stock / Cancel Alerts'), count: counts.stockAlerts, urgent: counts.stockAlerts > 0 },
+    { key: 'order', label: tr('Đơn hàng mới', 'New Orders'), count: counts.orders },
+    { key: 'return', label: tr('Đổi size / Trả hàng', 'Returns / Exchanges'), count: counts.returns },
+    { key: 'ot', label: tr('Tăng ca OT', 'Overtime'), count: counts.ot },
+    { key: 'leave', label: tr('Nghỉ phép / Đổi ca', 'Leave / Shift Swap'), count: counts.leaves },
+    { key: 'kpi', label: tr('KPI ca trực', 'Shift KPI'), count: counts.kpis },
+    { key: 'advance', label: tr('Tạm ứng lương', 'Salary Advance'), count: counts.advances },
+    { key: 'payout', label: tr('Rút hoa hồng KOL', 'KOL Payouts'), count: counts.payouts },
+    { key: 'review', label: tr('Đánh giá SP', 'Reviews'), count: counts.reviews },
+    { key: 'uniform', label: tr('Đồng phục / Sỉ', 'Uniform / Wholesale'), count: counts.uniforms },
   ];
 
   const show = (k: Exclude<ApprovalFilterKey, 'all'>) => filter === 'all' || filter === k;
 
   return (
     <div className="space-y-5" data-testid="approval-center-tab">
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
         <div className="w-full min-w-0 flex-1">
           <div className="flex items-start gap-2">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#1D4ED8]" />
-            <h2 className="min-w-0 flex-1 font-display text-lg font-bold text-slate-900 break-words">
-              Trung tâm Phê duyệt 1 chạm ({counts.total})
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#1D4ED8] dark:text-blue-400" />
+            <h2 className="min-w-0 flex-1 font-display text-lg font-bold text-slate-900 break-words tabular-nums dark:text-zinc-100">
+              {tr(`Trung tâm Phê duyệt (${counts.total})`, `Approval Center (${counts.total})`)}
             </h2>
           </div>
-          <p className="mt-0.5 text-xs text-slate-500 break-words">
-            Đồng bộ 2 chiều với Telegram Bot — duyệt ở đây tự động gỡ nút trên Telegram và ngược lại.
+          <p className="mt-0.5 text-xs text-slate-500 break-words dark:text-zinc-400">
+            {tr(
+              'Đồng bộ 2 chiều với Telegram Bot — duyệt ở đây tự động gỡ nút trên Telegram và ngược lại.',
+              'Two-way sync with Telegram Bot — approving here removes the Telegram buttons and vice versa.',
+            )}
           </p>
           {telegramStatus && (
-            <p className="mt-1.5 text-[11px] font-medium text-slate-600">
+            <p className="mt-1.5 text-[11px] font-medium text-slate-600 dark:text-zinc-300">
               Telegram Bot:{' '}
-              <span className={telegramStatus.botTokenConfigured && telegramStatus.chatIdConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+              <span className={telegramStatus.botTokenConfigured && telegramStatus.chatIdConfigured ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
                 {telegramStatus.botTokenConfigured && telegramStatus.chatIdConfigured
-                  ? 'Đã kết nối Token & Chat ID'
-                  : 'Cần cấu hình TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID trên máy chủ'}
+                  ? tr('Đã kết nối Token & Chat ID', 'Token & Chat ID connected')
+                  : tr('Cần cấu hình TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID trên máy chủ', 'Configure TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID on server')}
               </span>
             </p>
           )}
@@ -263,24 +268,23 @@ export function AdminApprovalCenterTab(props: {
             type="button"
             disabled={webhookBusy}
             onClick={() => void handleRegisterWebhook()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-700"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            {webhookBusy ? 'Đang kích hoạt...' : 'Kích hoạt Webhook Telegram'}
+            {webhookBusy ? tr('Đang kích hoạt...', 'Activating...') : tr('Kích hoạt Webhook Telegram', 'Activate Telegram Webhook')}
           </button>
           <button
             type="button"
             disabled={loading}
             onClick={() => void loadPending()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#141413] px-3.5 text-xs font-semibold text-[#D9FF00] hover:bg-[#1D4ED8] hover:text-white disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#141413] px-3.5 text-xs font-semibold text-[#D9FF00] hover:bg-[#1D4ED8] hover:text-white disabled:opacity-50 dark:bg-[#D9FF00] dark:text-zinc-950 dark:hover:bg-white"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Làm mới
+            {tr('Làm mới', 'Refresh')}
           </button>
         </div>
       </div>
 
-      {/* Category Filter Chips */}
       <div className="flex flex-wrap gap-1.5">
         {filterChips.map((chip) => (
           <button
@@ -289,10 +293,10 @@ export function AdminApprovalCenterTab(props: {
             onClick={() => setFilter(chip.key)}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
               filter === chip.key
-                ? 'border-[#141413] bg-[#141413] text-[#D9FF00]'
+                ? 'border-[#141413] bg-[#141413] text-[#D9FF00] dark:border-[#D9FF00] dark:bg-zinc-800 dark:text-[#D9FF00]'
                 : chip.urgent
-                  ? 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  ? 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-800'
             }`}
           >
             <span>{chip.label}</span>
@@ -303,7 +307,7 @@ export function AdminApprovalCenterTab(props: {
                     ? 'bg-[#D9FF00] text-[#141413]'
                     : chip.urgent
                       ? 'bg-red-600 text-white'
-                      : 'bg-slate-100 text-slate-700'
+                      : 'bg-slate-100 text-slate-700 dark:bg-zinc-800 dark:text-zinc-200'
                 }`}
               >
                 {chip.count}
@@ -314,39 +318,43 @@ export function AdminApprovalCenterTab(props: {
       </div>
 
       {loading && !bundle ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
-          Đang tải toàn bộ 9 hàng đợi chờ duyệt...
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-400">
+          {tr('Đang tải toàn bộ 9 hàng đợi chờ duyệt...', 'Loading all 9 approval queues...')}
         </div>
       ) : counts.total === 0 ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-8 text-center">
-          <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
-          <p className="mt-2 text-sm font-bold text-emerald-950">Không còn mục nào chờ duyệt</p>
-          <p className="mt-0.5 text-xs text-emerald-800">
-            Mọi nghiệp vụ OT, đơn hàng, đổi trả, KPI, tạm ứng, hoa hồng KOL, review và cảnh báo kho đều đã được xử lý.
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-8 text-center dark:border-emerald-500/30 dark:bg-emerald-500/10">
+          <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+          <p className="mt-2 text-sm font-bold text-emerald-950 dark:text-emerald-200">{tr('Không còn mục nào chờ duyệt', 'All caught up')}</p>
+          <p className="mt-0.5 text-xs text-emerald-800 dark:text-emerald-300/80">
+            {tr(
+              'Mọi nghiệp vụ OT, đơn hàng, đổi trả, KPI, tạm ứng, hoa hồng KOL, review và cảnh báo kho đều đã được xử lý.',
+              'All OT, orders, returns, KPIs, salary advances, KOL payouts, reviews, and stock alerts have been handled.',
+            )}
           </p>
         </div>
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* (9b) Staff Manual Stock Edit / Paid Order Cancel Alerts */}
         {show('stock') && (bundle?.stockAlerts || []).map((a) => (
-          <div key={a.id} className="rounded-xl border border-red-200 bg-red-50/40 p-4 space-y-3">
+          <div key={a.id} className="rounded-xl border border-red-200 bg-red-50/40 p-4 space-y-3 dark:border-red-500/30 dark:bg-red-500/10">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <ShieldAlert className="h-4 w-4 shrink-0 text-red-600" />
+                <ShieldAlert className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
                 <div>
-                  <p className="text-xs font-bold text-red-900">
-                    {a.actionType === 'paid_order_cancel' ? 'Staff hủy đơn đã thu tiền' : 'Staff chỉnh tồn kho tay'}
+                  <p className="text-xs font-bold text-red-900 dark:text-red-300">
+                    {a.actionType === 'paid_order_cancel'
+                      ? tr('Staff hủy đơn đã thu tiền', 'Staff cancelled paid order')
+                      : tr('Staff chỉnh tồn kho tay', 'Manual stock edit by staff')}
                   </p>
-                  <p className="text-[11px] text-slate-600">{a.actorName} ({a.actorEmail})</p>
+                  <p className="text-[11px] text-slate-600 dark:text-zinc-400">{a.actorName} ({a.actorEmail})</p>
                 </div>
               </div>
-              <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">CẢNH BÁO</span>
+              <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">{tr('CẢNH BÁO', 'ALERT')}</span>
             </div>
-            <div className="rounded-lg border border-red-100 bg-white p-2.5 text-xs text-slate-800 space-y-1">
+            <div className="rounded-lg border border-red-100 bg-white p-2.5 text-xs text-slate-800 space-y-1 dark:bg-zinc-900 dark:border-red-500/20 dark:text-zinc-100">
               <p className="font-semibold">{a.targetLabel}</p>
               <p>{a.summary}</p>
-              {a.reason && <p className="text-slate-500">Lý do: {a.reason}</p>}
+              {a.reason && <p className="text-slate-500 dark:text-zinc-400">{tr('Lý do:', 'Reason:')} {a.reason}</p>}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -355,7 +363,7 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('stock', a.id, 'approve')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Check className="h-3.5 w-3.5" /> Xác nhận hợp lệ
+                <Check className="h-3.5 w-3.5" /> {tr('Xác nhận hợp lệ', 'Confirm Valid')}
               </button>
               <button
                 type="button"
@@ -363,27 +371,26 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('stock', a.id, 'reject')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
               >
-                <RotateCcw className="h-3.5 w-3.5" /> Hoàn tác
+                <RotateCcw className="h-3.5 w-3.5" /> {tr('Hoàn tác', 'Revert')}
               </button>
             </div>
           </div>
         ))}
 
-        {/* (2) New Orders */}
         {show('order') && (bundle?.orders || []).map((o) => (
-          <div key={o.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div key={o.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Package className="h-4 w-4 text-blue-600" />
+                <Package className="h-4 w-4 text-blue-600 dark:text-blue-400" />
                 <div>
-                  <p className="text-xs font-bold text-slate-900">Đơn mới: {o.orderCode}</p>
-                  <p className="text-[11px] text-slate-500">{o.customerName} · {o.customerPhone}</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">{tr('Đơn mới:', 'New Order:')} {o.orderCode}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">{o.customerName} · {o.customerPhone}</p>
                 </div>
               </div>
-              <span className="font-mono text-xs font-bold text-slate-900 tabular-nums">{formatMoney(o.total)}</span>
+              <span className="font-mono text-xs font-bold text-slate-900 tabular-nums dark:text-zinc-100">{formatMoney(o.total)}</span>
             </div>
-            <p className="text-xs text-slate-600">
-              {o.paymentMethod.toUpperCase()} · {o.paymentStatus === 'paid' ? 'Đã thanh toán' : 'Chưa thanh toán'} · {o.items?.length || 0} SP
+            <p className="text-xs text-slate-600 dark:text-zinc-400">
+              {o.paymentMethod.toUpperCase()} · {o.paymentStatus === 'paid' ? tr('Đã thanh toán', 'Paid') : tr('Chưa thanh toán', 'Unpaid')} · {o.items?.length || 0} {tr('SP', 'items')}
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -392,36 +399,37 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('order', o.id, 'approve')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Check className="h-3.5 w-3.5" /> Xác nhận đơn
+                <Check className="h-3.5 w-3.5" /> {tr('Xác nhận đơn', 'Confirm')}
               </button>
               <button
                 type="button"
                 disabled={busyKey === `order:${o.id}:reject`}
                 onClick={() => void handleDecide('order', o.id, 'reject')}
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
               >
-                <X className="h-3.5 w-3.5" /> Không xác nhận
+                <X className="h-3.5 w-3.5" /> {tr('Không xác nhận', 'Reject')}
               </button>
             </div>
           </div>
         ))}
 
-        {/* (3) Return / Exchange */}
         {show('return') && (bundle?.returns || []).map((r) => (
-          <div key={r.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div key={r.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <RotateCcw className="h-4 w-4 text-amber-600" />
+                <RotateCcw className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                 <div>
-                  <p className="text-xs font-bold text-slate-900">
-                    {r.type === 'exchange' ? `Đổi size${r.requestedSize ? ` → ${r.requestedSize}` : ''}` : 'Trả hàng / Hoàn tiền'} · {r.orderCode}
+                  <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">
+                    {r.type === 'exchange'
+                      ? tr(`Đổi size${r.requestedSize ? ` → ${r.requestedSize}` : ''}`, `Size exchange${r.requestedSize ? ` → ${r.requestedSize}` : ''}`)
+                      : tr('Trả hàng / Hoàn tiền', 'Return / Refund')} · {r.orderCode}
                   </p>
-                  <p className="text-[11px] text-slate-500">{r.customerName} · {r.customerPhone}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">{r.customerName} · {r.customerPhone}</p>
                 </div>
               </div>
-              <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">RMA</span>
+              <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">RMA</span>
             </div>
-            <p className="text-xs text-slate-700">{r.reason}</p>
+            <p className="text-xs text-slate-700 dark:text-zinc-300">{r.reason}</p>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -429,34 +437,33 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('return', r.id, 'approve')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Check className="h-3.5 w-3.5" /> Duyệt đổi/trả
+                <Check className="h-3.5 w-3.5" /> {tr('Duyệt đổi/trả', 'Approve')}
               </button>
               <button
                 type="button"
                 disabled={busyKey === `return:${r.id}:reject`}
                 onClick={() => void handleDecide('return', r.id, 'reject')}
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
               >
-                <X className="h-3.5 w-3.5" /> Từ chối
+                <X className="h-3.5 w-3.5" /> {tr('Từ chối', 'Reject')}
               </button>
             </div>
           </div>
         ))}
 
-        {/* (1) OT Requests */}
         {show('ot') && (bundle?.otRequests || []).map((ot) => (
-          <div key={ot.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div key={ot.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4 text-indigo-600" />
+                <Clock className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                 <div>
-                  <p className="text-xs font-bold text-slate-900">Tăng ca OT · {ot.employeeName}</p>
-                  <p className="text-[11px] text-slate-500">{ot.date} · {ot.startTime}–{ot.endTime} ({ot.hours}h)</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">{tr('Tăng ca OT', 'Overtime')} · {ot.employeeName}</p>
+                  <p className="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">{ot.date} · {ot.startTime}–{ot.endTime} ({ot.hours}h)</p>
                 </div>
               </div>
-              <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums">+{formatMoney(ot.estimatedPay)}</span>
+              <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums dark:text-emerald-400">+{formatMoney(ot.estimatedPay)}</span>
             </div>
-            <p className="text-xs text-slate-700">{ot.workDescription}</p>
+            <p className="text-xs text-slate-700 dark:text-zinc-300">{ot.workDescription}</p>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -464,37 +471,36 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('ot', ot.id, 'approve')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Check className="h-3.5 w-3.5" /> Duyệt OT
+                <Check className="h-3.5 w-3.5" /> {tr('Duyệt OT', 'Approve OT')}
               </button>
               <button
                 type="button"
                 disabled={busyKey === `ot:${ot.id}:reject`}
                 onClick={() => void handleDecide('ot', ot.id, 'reject')}
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
               >
-                <X className="h-3.5 w-3.5" /> Không duyệt
+                <X className="h-3.5 w-3.5" /> {tr('Không duyệt', 'Reject')}
               </button>
             </div>
           </div>
         ))}
 
-        {/* (4) Leave / Shift Swap */}
         {show('leave') && (bundle?.leaves || []).map((lv) => (
-          <div key={lv.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div key={lv.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <CalendarClock className="h-4 w-4 text-sky-600" />
+                <CalendarClock className="h-4 w-4 text-sky-600 dark:text-sky-400" />
                 <div>
-                  <p className="text-xs font-bold text-slate-900">
-                    {lv.type === 'swap' ? 'Xin đổi ca' : 'Xin nghỉ phép'} · {lv.requesterName}
+                  <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">
+                    {lv.type === 'swap' ? tr('Xin đổi ca', 'Shift Swap') : tr('Xin nghỉ phép', 'Leave Request')} · {lv.requesterName}
                   </p>
-                  <p className="text-[11px] text-slate-500">
-                    {lv.date} · Ca {lv.shift}{lv.targetEmployeeName ? ` → Đổi với ${lv.targetEmployeeName}` : ''}
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    {lv.date} · {tr('Ca', 'Shift')} {lv.shift}{lv.targetEmployeeName ? ` → ${tr('Đổi với', 'Swap with')} ${lv.targetEmployeeName}` : ''}
                   </p>
                 </div>
               </div>
             </div>
-            <p className="text-xs text-slate-700">{lv.reason}</p>
+            <p className="text-xs text-slate-700 dark:text-zinc-300">{lv.reason}</p>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -502,35 +508,36 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('leave', lv.id, 'approve')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Check className="h-3.5 w-3.5" /> Duyệt nghỉ/đổi ca
+                <Check className="h-3.5 w-3.5" /> {tr('Duyệt nghỉ/đổi ca', 'Approve')}
               </button>
               <button
                 type="button"
                 disabled={busyKey === `leave:${lv.id}:reject`}
                 onClick={() => void handleDecide('leave', lv.id, 'reject')}
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
               >
-                <X className="h-3.5 w-3.5" /> Không duyệt
+                <X className="h-3.5 w-3.5" /> {tr('Không duyệt', 'Reject')}
               </button>
             </div>
           </div>
         ))}
 
-        {/* (5a) Shift KPIs */}
         {show('kpi') && (bundle?.shiftKpis || []).map((k) => (
-          <div key={k.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div key={k.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <BarChart3 className="h-4 w-4 text-emerald-600" />
+                <BarChart3 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 <div>
-                  <p className="text-xs font-bold text-slate-900">KPI ca trực · {k.staffName}</p>
-                  <p className="text-[11px] text-slate-500">{k.date} · Ca {k.shift === 'morning' ? 'Sáng' : k.shift === 'afternoon' ? 'Chiều' : 'Tối'}</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">{tr('KPI ca trực', 'Shift KPI')} · {k.staffName}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    {k.date} · {k.shift === 'morning' ? tr('Ca Sáng', 'Morning') : k.shift === 'afternoon' ? tr('Ca Chiều', 'Afternoon') : tr('Ca Tối', 'Evening')}
+                  </p>
                 </div>
               </div>
-              <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Chờ duyệt</span>
+              <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">{tr('Chờ duyệt', 'Pending')}</span>
             </div>
-            <p className="text-xs text-slate-700">
-              {k.ordersHandled} đơn · Doanh thu {formatMoney(k.revenueClosed)} · {k.chatsAnswered} chat
+            <p className="text-xs text-slate-700 tabular-nums dark:text-zinc-300">
+              {k.ordersHandled} {tr('đơn', 'orders')} · {tr('Doanh thu', 'Revenue')} {formatMoney(k.revenueClosed)} · {k.chatsAnswered} {tr('chat', 'chats')}
               {k.note ? ` · ${k.note}` : ''}
             </p>
             <div className="grid grid-cols-2 gap-2">
@@ -540,34 +547,35 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('kpi', k.id, 'approve')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Check className="h-3.5 w-3.5" /> Duyệt KPI
+                <Check className="h-3.5 w-3.5" /> {tr('Duyệt KPI', 'Approve KPI')}
               </button>
               <button
                 type="button"
                 disabled={busyKey === `kpi:${k.id}:reject`}
                 onClick={() => void handleDecide('kpi', k.id, 'reject')}
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
               >
-                <X className="h-3.5 w-3.5" /> Không duyệt
+                <X className="h-3.5 w-3.5" /> {tr('Không duyệt', 'Reject')}
               </button>
             </div>
           </div>
         ))}
 
-        {/* (5b) Role KPIs */}
         {show('kpi') && (bundle?.roleKpis || []).map((k) => (
-          <div key={k.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div key={k.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <BarChart3 className="h-4 w-4 text-blue-600" />
+                <BarChart3 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
                 <div>
-                  <p className="text-xs font-bold text-slate-900">KPI vai trò · {k.employeeName}</p>
-                  <p className="text-[11px] text-slate-500">Tháng {k.month} · Điểm {k.score}/100 (Hạng {k.grade})</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">{tr('KPI vai trò', 'Role KPI')} · {k.employeeName}</p>
+                  <p className="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
+                    {tr('Tháng', 'Month')} {k.month} · {tr('Điểm', 'Score')} {k.score}/100 ({tr('Hạng', 'Grade')} {k.grade})
+                  </p>
                 </div>
               </div>
-              <span className="font-mono text-xs font-bold text-emerald-700">+{formatMoney(k.bonusAmount)}</span>
+              <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums dark:text-emerald-400">+{formatMoney(k.bonusAmount)}</span>
             </div>
-            {k.note && <p className="text-xs text-slate-600">{k.note}</p>}
+            {k.note && <p className="text-xs text-slate-600 dark:text-zinc-400">{k.note}</p>}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -575,34 +583,33 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('kpi', k.id, 'approve')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Check className="h-3.5 w-3.5" /> Duyệt KPI
+                <Check className="h-3.5 w-3.5" /> {tr('Duyệt KPI', 'Approve KPI')}
               </button>
               <button
                 type="button"
                 disabled={busyKey === `kpi:${k.id}:reject`}
                 onClick={() => void handleDecide('kpi', k.id, 'reject')}
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
               >
-                <X className="h-3.5 w-3.5" /> Không duyệt
+                <X className="h-3.5 w-3.5" /> {tr('Không duyệt', 'Reject')}
               </button>
             </div>
           </div>
         ))}
 
-        {/* (6) Salary Advances */}
         {show('advance') && (bundle?.advances || []).map((a) => (
-          <div key={a.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div key={a.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Wallet className="h-4 w-4 text-rose-600" />
+                <Wallet className="h-4 w-4 text-rose-600 dark:text-rose-400" />
                 <div>
-                  <p className="text-xs font-bold text-slate-900">Tạm ứng lương · {a.employeeName}</p>
-                  <p className="text-[11px] text-slate-500">Kỳ lương {a.month}</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">{tr('Tạm ứng lương', 'Salary Advance')} · {a.employeeName}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">{tr('Kỳ lương', 'Pay Period')} {a.month}</p>
                 </div>
               </div>
-              <span className="font-mono text-xs font-bold text-rose-700 tabular-nums">{formatMoney(a.amount)}</span>
+              <span className="font-mono text-xs font-bold text-rose-700 tabular-nums dark:text-rose-400">{formatMoney(a.amount)}</span>
             </div>
-            <p className="text-xs text-slate-700">{a.reason}</p>
+            <p className="text-xs text-slate-700 dark:text-zinc-300">{a.reason}</p>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -610,45 +617,44 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('advance', a.id, 'approve')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Check className="h-3.5 w-3.5" /> Duyệt ứng
+                <Check className="h-3.5 w-3.5" /> {tr('Duyệt ứng', 'Approve')}
               </button>
               <button
                 type="button"
                 disabled={busyKey === `advance:${a.id}:reject`}
                 onClick={() => void handleDecide('advance', a.id, 'reject')}
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
               >
-                <X className="h-3.5 w-3.5" /> Từ chối
+                <X className="h-3.5 w-3.5" /> {tr('Từ chối', 'Reject')}
               </button>
             </div>
           </div>
         ))}
 
-        {/* (7) KOL / CTV Payouts */}
         {show('payout') && (bundle?.payouts || []).map((p) => {
           const qrUrl = buildClientVietQrUrl(p.bankInfo, p.amount, p.affiliateCode);
           return (
-            <div key={p.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <div key={p.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Award className="h-4 w-4 text-purple-600" />
+                  <Award className="h-4 w-4 text-sky-600 dark:text-sky-400" />
                   <div>
-                    <p className="text-xs font-bold text-slate-900">Rút hoa hồng KOL · {p.displayName}</p>
-                    <p className="text-[11px] font-mono text-slate-500">Mã: {p.affiliateCode}</p>
+                    <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">{tr('Rút hoa hồng KOL', 'KOL Payout')} · {p.displayName}</p>
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">{tr('Mã:', 'Code:')} {p.affiliateCode}</p>
                   </div>
                 </div>
-                <span className="font-mono text-xs font-bold text-purple-700 tabular-nums">{formatMoney(p.amount)}</span>
+                <span className="font-mono text-xs font-bold text-sky-700 tabular-nums dark:text-sky-400">{formatMoney(p.amount)}</span>
               </div>
-              <div className="rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-xs text-slate-700 space-y-1">
-                <p>Ngân hàng / STK: <span className="font-semibold text-slate-900">{p.bankInfo}</span></p>
+              <div className="rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-xs text-slate-700 space-y-1 dark:bg-zinc-800/60 dark:border-zinc-700 dark:text-zinc-300">
+                <p>{tr('Ngân hàng / STK:', 'Bank / Account:')} <span className="font-semibold text-slate-900 dark:text-zinc-100">{p.bankInfo}</span></p>
                 {qrUrl && (
                   <a
                     href={qrUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
+                    className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline dark:text-blue-400"
                   >
-                    <ExternalLink className="h-3 w-3" /> Mở mã VietQR chuyển nhanh
+                    <ExternalLink className="h-3 w-3" /> {tr('Mở mã VietQR chuyển nhanh', 'Open VietQR Transfer')}
                   </a>
                 )}
               </div>
@@ -659,52 +665,51 @@ export function AdminApprovalCenterTab(props: {
                   onClick={() => void handleDecide('payout', p.id, 'approve')}
                   className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  <Check className="h-3.5 w-3.5" /> Đã chuyển khoản
+                  <Check className="h-3.5 w-3.5" /> {tr('Đã chuyển khoản', 'Mark Paid')}
                 </button>
                 <button
                   type="button"
                   disabled={busyKey === `payout:${p.id}:reject`}
                   onClick={() => void handleDecide('payout', p.id, 'reject')}
-                  className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                  className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
                 >
-                  <X className="h-3.5 w-3.5" /> Từ chối
+                  <X className="h-3.5 w-3.5" /> {tr('Từ chối', 'Reject')}
                 </button>
               </div>
             </div>
           );
         })}
 
-        {/* (8) Product Reviews */}
         {show('review') && (bundle?.reviews || []).map((r) => {
           const isUrgent = (r.rating || 5) <= 2;
           return (
             <div
               key={r.id}
               className={`rounded-xl border p-4 space-y-3 ${
-                isUrgent ? 'border-red-300 bg-red-50/40' : 'border-slate-200 bg-white'
+                isUrgent ? 'border-red-300 bg-red-50/40 dark:border-red-500/35 dark:bg-red-500/10' : 'border-slate-200 bg-white dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {isUrgent ? (
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
                   ) : (
                     <Star className="h-4 w-4 shrink-0 text-amber-500" />
                   )}
                   <div>
-                    <p className="text-xs font-bold text-slate-900">{r.productName || r.productId}</p>
-                    <p className="text-[11px] text-slate-500">{r.userName} · Size {r.sizePurchased}</p>
+                    <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">{r.productName || r.productId}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">{r.userName} · Size {r.sizePurchased}</p>
                   </div>
                 </div>
                 <span
-                  className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
-                    isUrgent ? 'bg-red-600 text-white' : 'bg-amber-100 text-amber-800'
+                  className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                    isUrgent ? 'bg-red-600 text-white' : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
                   }`}
                 >
-                  {r.rating}/5 ★{isUrgent ? ' · ƯU TIÊN' : ''}
+                  {r.rating}/5 ★{isUrgent ? tr(' · ƯU TIÊN', ' · PRIORITY') : ''}
                 </span>
               </div>
-              <p className="text-xs text-slate-700">&ldquo;{r.comment}&rdquo;</p>
+              <p className="text-xs text-slate-700 dark:text-zinc-300">&ldquo;{r.comment}&rdquo;</p>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -712,38 +717,37 @@ export function AdminApprovalCenterTab(props: {
                   onClick={() => void handleDecide('review', r.id, 'approve')}
                   className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  <Check className="h-3.5 w-3.5" /> Hiện lên web
+                  <Check className="h-3.5 w-3.5" /> {tr('Hiện lên web', 'Publish')}
                 </button>
                 <button
                   type="button"
                   disabled={busyKey === `review:${r.id}:reject`}
                   onClick={() => void handleDecide('review', r.id, 'reject')}
-                  className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-700"
                 >
-                  <EyeOff className="h-3.5 w-3.5" /> Ẩn review
+                  <EyeOff className="h-3.5 w-3.5" /> {tr('Ẩn review', 'Hide')}
                 </button>
               </div>
             </div>
           );
         })}
 
-        {/* (9a) Uniform / Wholesale Requests */}
         {show('uniform') && (bundle?.uniforms || []).map((u) => (
-          <div key={u.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div key={u.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Shirt className="h-4 w-4 text-teal-600" />
+                <Shirt className="h-4 w-4 text-teal-600 dark:text-teal-400" />
                 <div>
-                  <p className="text-xs font-bold text-slate-900">Đồng phục / Sỉ · {u.requestCode}</p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-xs font-bold text-slate-900 dark:text-zinc-100">{tr('Đồng phục / Sỉ', 'Uniform / Wholesale')} · {u.requestCode}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                     {u.customerName}{u.organizationName ? ` (${u.organizationName})` : ''} · {u.customerPhone}
                   </p>
                 </div>
               </div>
-              <span className="font-mono text-xs font-bold text-teal-700 tabular-nums">{formatMoney(u.estimatedTotal)}</span>
+              <span className="font-mono text-xs font-bold text-teal-700 tabular-nums dark:text-teal-400">{formatMoney(u.estimatedTotal)}</span>
             </div>
-            <p className="text-xs text-slate-700">
-              {u.productName} ({u.color}) · SL {u.totalQty} áo
+            <p className="text-xs text-slate-700 tabular-nums dark:text-zinc-300">
+              {u.productName} ({u.color}) · {tr('SL', 'Qty')} {u.totalQty} {tr('áo', 'pcs')}
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -752,45 +756,44 @@ export function AdminApprovalCenterTab(props: {
                 onClick={() => void handleDecide('uniform', u.id, 'approve')}
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Check className="h-3.5 w-3.5" /> Nhận chốt đơn
+                <Check className="h-3.5 w-3.5" /> {tr('Nhận chốt đơn', 'Accept Lead')}
               </button>
               <button
                 type="button"
                 disabled={busyKey === `uniform:${u.id}:reject`}
                 onClick={() => void handleDecide('uniform', u.id, 'reject')}
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
               >
-                <X className="h-3.5 w-3.5" /> Bỏ qua
+                <X className="h-3.5 w-3.5" /> {tr('Bỏ qua', 'Dismiss')}
               </button>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Recent Audit Actions History */}
       {show('stock') && (bundle?.recentStockAlerts || []).filter((a) => a.status !== 'pending').length > 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Lịch sử xử lý cảnh báo kho / hủy đơn gần đây
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+            {tr('Lịch sử xử lý cảnh báo kho / hủy đơn gần đây', 'Recent Stock / Cancel Alert History')}
           </h3>
-          <div className="mt-2.5 divide-y divide-slate-100 text-xs">
+          <div className="mt-2.5 divide-y divide-slate-100 text-xs dark:divide-zinc-800">
             {(bundle?.recentStockAlerts || [])
               .filter((a) => a.status !== 'pending')
               .slice(0, 10)
               .map((a) => (
                 <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                   <div>
-                    <span className="font-semibold text-slate-900">{a.targetLabel}</span>
-                    <span className="ml-2 text-slate-500">{a.summary}</span>
+                    <span className="font-semibold text-slate-900 dark:text-zinc-100">{a.targetLabel}</span>
+                    <span className="ml-2 text-slate-500 dark:text-zinc-400">{a.summary}</span>
                   </div>
                   <span
                     className={`rounded px-2 py-0.5 text-[10px] font-bold ${
                       a.status === 'reverted'
-                        ? 'bg-red-100 text-red-800'
-                        : 'bg-emerald-100 text-emerald-800'
+                        ? 'bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-300'
+                        : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
                     }`}
                   >
-                    {a.status === 'reverted' ? 'Đã hoàn tác' : 'Đã xác nhận hợp lệ'}
+                    {a.status === 'reverted' ? tr('Đã hoàn tác', 'Reverted') : tr('Đã xác nhận hợp lệ', 'Confirmed Valid')}
                   </span>
                 </div>
               ))}

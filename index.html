@@ -2,24 +2,27 @@
 <html lang="vi">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>SỢI STORE — Áo Thun Thời Trang Nam Nữ</title>
-    <meta name="description" content="SỢI STORE — Cửa hàng áo thun thời trang nam nữ unisex từ cotton 250–300GSM dày dặn, giỏ hàng đồng bộ thời gian thực, thanh toán VietQR/COD và đổi size miễn phí." />
+    <meta name="description" content="SỢI STORE — Áo thun thời trang nam nữ cotton 250–300GSM dày dặn, thanh toán VietQR/COD và đổi size miễn phí trong 7 ngày." />
     <meta property="og:title" content="SỢI STORE — Áo Thun Thời Trang Nam Nữ" />
-    <meta property="og:description" content="SỢI STORE — Cửa hàng áo thun thời trang nam nữ unisex cao cấp, tối ưu trên di động, đồng bộ đơn hàng và ưu đãi theo thời gian thực." />
-    <meta property="og:image" content="/assets/branding/icon-social.png" />
+    <meta property="og:description" content="SỢI STORE — Áo thun nam nữ cotton 250–300GSM đứng dáng, giao hàng toàn quốc và đổi size miễn phí trong 7 ngày." />
+    <meta property="og:image" content="https://soistore.id.vn/assets/branding/icon-social.png" />
+    <meta property="og:url" content="https://soistore.id.vn/" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="SỢI STORE — Áo Thun Thời Trang Nam Nữ" />
-    <meta name="twitter:image" content="/assets/branding/icon-social.png" />
-    <meta name="theme-color" content="#141413" />
+    <meta name="twitter:description" content="SỢI STORE — Áo thun nam nữ cotton 250–300GSM đứng dáng, giao hàng toàn quốc và đổi size miễn phí trong 7 ngày." />
+    <meta name="twitter:image" content="https://soistore.id.vn/assets/branding/icon-social.png" />
+    <meta name="theme-color" content="#09090B" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="SỢI STORE" />
+    <link rel="canonical" href="https://soistore.id.vn/" />
     <link rel="icon" type="image/png" href="/assets/branding/icon-social.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <link rel="manifest" href="/manifest.json" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <!--SOI_BOOTSTRAP_INJECT-->
     <script>
       (function () {
@@ -44,6 +47,72 @@
             document.documentElement.dataset.genzTheme = 'y2k';
           }
         }
+        try {
+          var qLang = new URLSearchParams(window.location.search).get('lang');
+          var lang = '';
+          if (qLang) {
+            var lc = qLang.trim().toLowerCase();
+            if (lc === 'en' || lc.indexOf('en-') === 0 || lc.indexOf('en_') === 0) lang = 'en';
+            else if (lc === 'vi' || lc.indexOf('vi-') === 0 || lc.indexOf('vi_') === 0) lang = 'vi';
+            if (lang) localStorage.setItem('soi_store_lang', lang);
+          }
+          if (!lang) {
+            var st = localStorage.getItem('soi_store_lang');
+            if (st === 'en' || st === 'vi') lang = st;
+          }
+          if (!lang) {
+            var tz = typeof Intl !== 'undefined' && Intl.DateTimeFormat ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
+            var nav = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+            lang = (tz === 'Asia/Ho_Chi_Minh' || tz === 'Asia/Saigon' || String(nav).toLowerCase().indexOf('vi') === 0) ? 'vi' : 'en';
+          }
+          document.documentElement.lang = lang;
+          if (lang === 'en') {
+            var p = (window.location.pathname || '/').toLowerCase();
+            var bName = (window.__INITIAL_BRAND_SETTINGS__ && window.__INITIAL_BRAND_SETTINGS__.brandName) || 'SỢI STORE';
+            if (p.indexOf('/admin') === 0) document.title = bName + ' — Admin & Owner Portal';
+            else if (p.indexOf('/pos') === 0) document.title = bName + ' — POS Terminal';
+            else if (p.indexOf('/staff') === 0) document.title = bName + ' — Staff Operations Portal';
+            else if (p.indexOf('/cham-cong') === 0 || p.indexOf('/chamcong') === 0 || p.indexOf('/attendance') === 0) document.title = bName + ' — Staff Attendance & Timeclock';
+            else if (p.indexOf('/kol') === 0 || p.indexOf('/affiliate') === 0) document.title = bName + ' — Affiliate & KOL Portal';
+            else if (p.indexOf('/care') === 0) document.title = bName + ' — Fabric Care & Size Exchange';
+            else if (p.indexOf('/tra-cuu') === 0) document.title = bName + ' — Track Your Order';
+            else document.title = bName + ' — Minimalist Heavyweight Cotton Tees';
+          }
+        } catch (e) {}
+        try {
+          var pathLower = (window.location.pathname || '/').toLowerCase();
+          var isOpsPortal =
+            pathLower.indexOf('/admin') === 0 ||
+            pathLower.indexOf('/pos') === 0 ||
+            pathLower.indexOf('/staff') === 0 ||
+            pathLower.indexOf('/nhan-vien') === 0 ||
+            pathLower.indexOf('/cham-cong') === 0 ||
+            pathLower.indexOf('/chamcong') === 0 ||
+            pathLower.indexOf('/attendance') === 0 ||
+            pathLower.indexOf('/checkin') === 0 ||
+            pathLower.indexOf('/kol') === 0 ||
+            pathLower.indexOf('/affiliate') === 0;
+          var isCareRoute = pathLower.indexOf('/care') === 0;
+          var isStorefrontScope = !isOpsPortal && !isCareRoute;
+          var portalDarkRaw = localStorage.getItem('soi_portal_dark_mode');
+          var portalDarkEnabled =
+            portalDarkRaw === 'true' ||
+            (portalDarkRaw === null && localStorage.getItem('soi_portal_theme_v1') === 'dark');
+          var storefrontDarkEnabled = localStorage.getItem('soi_storefront_dark_mode') === 'true';
+          var rootEl = document.documentElement;
+          var bodyEl = document.body;
+          rootEl.classList.remove('portal-dark', 'storefront-dark', 'dark', 'store-dark');
+          if (bodyEl) {
+            bodyEl.classList.remove('portal-dark', 'storefront-dark', 'dark', 'store-dark');
+          }
+          if (isOpsPortal && portalDarkEnabled) {
+            rootEl.classList.add('portal-dark', 'dark');
+            if (bodyEl) bodyEl.classList.add('portal-dark', 'dark');
+          } else if (isStorefrontScope && storefrontDarkEnabled) {
+            rootEl.classList.add('storefront-dark', 'dark');
+            if (bodyEl) bodyEl.classList.add('storefront-dark', 'dark');
+          }
+        } catch (e) {}
         window.__DEFERRED_PWA_PROMPT__ = null;
         window.addEventListener('beforeinstallprompt', function (ev) {
           ev.preventDefault();
@@ -53,7 +122,7 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
   <body>

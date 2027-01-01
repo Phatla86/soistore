@@ -7,4 +7,8 @@ coverage/
 .env*
 !.env.example
 data/
-
+.aistudio/
+artifacts/
+metadata.json
+firebase-blueprint.json
+.playwright-cli/

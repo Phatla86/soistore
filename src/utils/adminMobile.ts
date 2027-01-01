@@ -8,6 +8,18 @@ export const ORDER_STATUS_SHORT_LABELS: Record<OrderStatus, string> = {
   cancelled: 'Đã hủy',
 };
 
+export const ORDER_STATUS_SHORT_LABELS_EN: Record<OrderStatus, string> = {
+  pending: 'Pending',
+  confirmed: 'Confirmed',
+  shipping: 'Shipping',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
+};
+
+export function getOrderStatusShortLabel(status: OrderStatus, language: 'vi' | 'en' = 'vi'): string {
+  return language === 'en' ? ORDER_STATUS_SHORT_LABELS_EN[status] : ORDER_STATUS_SHORT_LABELS[status];
+}
+
 export const ORDER_STATUS_TAB_ORDER: Array<'all' | OrderStatus> = [
   'all',
   'pending',
@@ -39,15 +51,30 @@ export function countOrdersByStatus(orders: Pick<Order, 'status'>[]): OrderStatu
 export function getOrderStatusBadgeClass(status: OrderStatus): string {
   switch (status) {
     case 'pending':
-      return 'border-amber-200 bg-amber-50 text-amber-800';
+      return 'border-slate-200 bg-white text-slate-700';
     case 'confirmed':
-      return 'border-blue-200 bg-blue-50 text-[#1D4ED8]';
+      return 'border-slate-200 bg-white text-slate-700';
     case 'shipping':
-      return 'border-indigo-200 bg-indigo-50 text-indigo-700';
+      return 'border-slate-200 bg-white text-slate-700';
     case 'delivered':
-      return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+      return 'border-slate-200 bg-white text-slate-800';
     case 'cancelled':
-      return 'border-red-200 bg-red-50 text-red-700';
+      return 'border-slate-200 bg-white text-slate-500';
+  }
+}
+
+export function getOrderStatusDotClass(status: OrderStatus): string {
+  switch (status) {
+    case 'pending':
+      return 'bg-amber-500';
+    case 'confirmed':
+      return 'bg-blue-600';
+    case 'shipping':
+      return 'bg-indigo-500';
+    case 'delivered':
+      return 'bg-emerald-600';
+    case 'cancelled':
+      return 'bg-rose-500';
   }
 }
 
@@ -213,7 +240,57 @@ export function partitionMobileBottomNav<T extends { id: string }>(
   return { primaryItems, moreItems };
 }
 
-export function getAdminBottomTabShortLabel(sectionId: string, fallbackLabel: string): string {
+export function getAdminBottomTabShortLabel(
+  sectionId: string,
+  fallbackLabel: string,
+  language: 'vi' | 'en' = 'vi',
+): string {
+  if (language === 'en') {
+    switch (sectionId) {
+      case 'analytics':
+        return 'Overview';
+      case 'orders':
+        return 'Orders';
+      case 'products':
+        return 'Stock';
+      case 'pos':
+        return 'POS';
+      case 'returns':
+        return 'Returns';
+      case 'uniforms':
+        return 'Uniforms';
+      case 'notifications':
+        return 'Alerts';
+      case 'vouchers':
+        return 'Promos';
+      case 'gift_cards':
+        return 'Gifts';
+      case 'crm':
+        return 'Clients';
+      case 'hr':
+        return 'Team';
+      case 'kol':
+        return 'KOL';
+      case 'support':
+        return 'Chat';
+      case 'homepage':
+        return 'Home';
+      case 'articles':
+        return 'Journal';
+      case 'reviews':
+        return 'Reviews';
+      case 'checklist':
+        return 'Tasks';
+      case 'extensions':
+        return 'Add-ons';
+      case 'audit':
+        return 'Audit';
+      case 'shop':
+        return 'Settings';
+      default:
+        return fallbackLabel;
+    }
+  }
   switch (sectionId) {
     case 'analytics':
       return 'Tổng quan';

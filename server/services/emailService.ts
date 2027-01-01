@@ -593,6 +593,9 @@ export async function sendTransactionalEmail(params: {
   const cfg = getServerEmailConfig();
   const department: EmailDepartment = params.department || 'orders';
   const deptSender = resolveDepartmentSender(department);
+  const resolvedFromHeader = params.fromNameOverride
+    ? formatSafeFromHeader(params.fromNameOverride, deptSender.fromEmail)
+    : deptSender.fromHeader;
   const resolvedReplyTo = (params.replyToOverride || deptSender.replyTo || cfg.replyTo).trim();
 
   if (!cfg.emailConfigured) {
@@ -601,7 +604,7 @@ export async function sendTransactionalEmail(params: {
       provider: 'none',
       providerLabel: 'Chưa cấu hình',
       fromEmail: deptSender.fromEmail,
-      from: deptSender.fromHeader,
+      from: resolvedFromHeader,
       replyTo: resolvedReplyTo,
       department,
       fromFallbackReason: deptSender.fromFallbackReason,
@@ -616,9 +619,7 @@ export async function sendTransactionalEmail(params: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 9000);
     try {
-      const fromHeader = params.fromNameOverride
-        ? formatSafeFromHeader(params.fromNameOverride, deptSender.fromEmail)
-        : deptSender.fromHeader;
+      const fromHeader = resolvedFromHeader;
       const payload: Record<string, unknown> = {
         from: fromHeader,
         to: [params.to],
@@ -704,7 +705,7 @@ export async function sendTransactionalEmail(params: {
     ok: false,
     provider: cfg.emailProvider,
     providerLabel: cfg.providerLabel,
-    from: deptSender.fromHeader,
+    from: resolvedFromHeader,
     fromEmail: deptSender.fromEmail,
     replyTo: resolvedReplyTo,
     department,
@@ -1030,6 +1031,81 @@ export async function sendOrderLifecycleEmail(input: OrderEmailDispatchInput): P
     emailLogs,
     ...(result.error ? { error: result.error } : {}),
   };
+}
+
+export interface RestockNotifyTargetInput {
+  alertId?: unknown;
+  productId?: unknown;
+  size?: unknown;
+  color?: unknown;
+  variants?: unknown;
+  allWaiting?: unknown;
+}
+
+export function selectMatchingRestockAlertIds(
+  alerts: ReadonlyArray<{
+    id: string;
+    productId: string;
+    color: string;
+    size: string;
+    status: string;
+  }>,
+  input: RestockNotifyTargetInput,
+): Set<string> {
+  const targetIds = new Set<string>();
+  const norm = (val: unknown): string => (typeof val === 'string' ? val.trim().toLowerCase() : '');
+
+  if (typeof input.alertId === 'string' && input.alertId.trim()) {
+    const id = input.alertId.trim();
+    if (alerts.some((a) => a.id === id)) {
+      targetIds.add(id);
+    }
+    return targetIds;
+  }
+
+  if (input.allWaiting === true) {
+    for (const a of alerts) {
+      if (a.status === 'waiting') targetIds.add(a.id);
+    }
+    return targetIds;
+  }
+
+  if (typeof input.productId === 'string' && input.productId.trim()) {
+    const pid = input.productId.trim();
+    const rawVariants = Array.isArray(input.variants) ? input.variants : [];
+    const normalizedVariants = rawVariants
+      .filter((v): v is { color?: unknown; size?: unknown } => Boolean(v && typeof v === 'object'))
+      .map((v) => ({ color: norm(v.color), size: norm(v.size) }))
+      .filter((v) => Boolean(v.color || v.size));
+
+    if (normalizedVariants.length > 0) {
+      for (const a of alerts) {
+        if (a.status !== 'waiting' || a.productId !== pid) continue;
+        const alertColor = norm(a.color);
+        const alertSize = norm(a.size);
+        const matches = normalizedVariants.some(
+          (v) => (!v.color || v.color === alertColor) && (!v.size || v.size === alertSize),
+        );
+        if (matches) targetIds.add(a.id);
+      }
+      return targetIds;
+    }
+
+    const sz = norm(input.size);
+    const clr = norm(input.color);
+    for (const a of alerts) {
+      if (
+        a.status === 'waiting' &&
+        a.productId === pid &&
+        (!sz || norm(a.size) === sz) &&
+        (!clr || norm(a.color) === clr)
+      ) {
+        targetIds.add(a.id);
+      }
+    }
+  }
+
+  return targetIds;
 }
 
 export async function sendRestockAlertEmail(input: RestockEmailInput): Promise<{

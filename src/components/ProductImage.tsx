@@ -86,7 +86,7 @@ export function ProductImage({ src, secondarySrc, alt, className = '', priority 
 
   if (canHoverSwap && displaySecondary) {
     return (
-      <div className={`relative overflow-hidden bg-[#F3EFE7] dark:bg-[#1A1D24] ${className}`}>
+      <div className={`relative overflow-hidden bg-[#F2F0EC] dark:bg-[#1A1D24] ${className}`}>
         <img
           src={displayPrimary}
           alt={alt}
@@ -96,7 +96,7 @@ export function ProductImage({ src, secondarySrc, alt, className = '', priority 
           onError={() => {
             if (!primaryFailed) setPrimaryIdx((idx) => idx + 1);
           }}
-          className="block h-full w-full object-cover object-center transition-all duration-500 ease-out md:group-hover:scale-[1.04] md:group-hover:opacity-0"
+          className="block h-full w-full object-cover object-center transition-all duration-[550ms] ease-[cubic-bezier(0.22,1,0.36,1)] md:group-hover:scale-[1.04] md:group-hover:opacity-0"
         />
         <img
           src={displaySecondary}
@@ -107,7 +107,7 @@ export function ProductImage({ src, secondarySrc, alt, className = '', priority 
           onError={() => {
             if (!secondaryFailed) setSecondaryIdx((idx) => idx + 1);
           }}
-          className="absolute inset-0 hidden h-full w-full scale-[1.02] object-cover object-center opacity-0 transition-all duration-500 ease-out md:block md:group-hover:scale-[1.04] md:group-hover:opacity-100"
+          className="absolute inset-0 hidden h-full w-full scale-[1.01] object-cover object-center opacity-0 transition-all duration-[550ms] ease-[cubic-bezier(0.22,1,0.36,1)] md:block md:group-hover:scale-[1.04] md:group-hover:opacity-100"
         />
       </div>
     );
@@ -123,7 +123,7 @@ export function ProductImage({ src, secondarySrc, alt, className = '', priority 
       onError={() => {
         if (!primaryFailed) setPrimaryIdx((idx) => idx + 1);
       }}
-      className={`block bg-[#F3EFE7] object-cover object-center transition-transform duration-500 ease-out md:group-hover:scale-[1.04] dark:bg-[#1A1D24] ${className}`}
+      className={`block bg-[#F2F0EC] object-cover object-center transition-transform duration-[550ms] ease-[cubic-bezier(0.22,1,0.36,1)] md:group-hover:scale-[1.04] dark:bg-[#1A1D24] ${className}`}
     />
   );
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { Camera, RefreshCw, X } from 'lucide-react';
+import { useI18n } from '../contexts/LanguageContext';
 import { BodyPortal } from './BodyPortal';
 import { extractQrAttendanceCode } from '../utils/attendanceUi';
 
@@ -28,18 +29,27 @@ interface QrAttendanceScannerModalProps {
 
 const SCAN_INTERVAL_MS = 250;
 
-function formatCameraError(err: unknown): string {
+function formatCameraError(err: unknown, language: 'vi' | 'en'): string {
+  const isEn = language === 'en';
   const name = err instanceof Error ? err.name : '';
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-    return 'Bạn chưa cấp quyền camera cho trình duyệt. Hãy bật quyền camera trong Cài đặt Safari/trình duyệt rồi bấm "Thử lại", hoặc nhập mã thủ công.';
+    return isEn
+      ? 'Camera permission is denied. Enable camera access in browser settings and tap Retry, or enter the code manually.'
+      : 'Bạn chưa cấp quyền camera cho trình duyệt. Hãy bật quyền camera trong Cài đặt Safari/trình duyệt rồi bấm "Thử lại", hoặc nhập mã thủ công.';
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return 'Không tìm thấy camera trên thiết bị này. Vui lòng đóng khung quét và nhập mã QR thủ công.';
+    return isEn
+      ? 'No camera found on this device. Please close the scanner and enter the QR code manually.'
+      : 'Không tìm thấy camera trên thiết bị này. Vui lòng đóng khung quét và nhập mã QR thủ công.';
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return 'Camera đang được sử dụng bởi ứng dụng khác. Hãy tắt ứng dụng đó rồi bấm "Thử lại".';
+    return isEn
+      ? 'The camera is in use by another app. Close it and tap Retry.'
+      : 'Camera đang được sử dụng bởi ứng dụng khác. Hãy tắt ứng dụng đó rồi bấm "Thử lại".';
   }
-  return 'Không thể khởi động camera. Hãy kiểm tra quyền truy cập camera hoặc nhập mã thủ công.';
+  return isEn
+    ? 'Unable to start camera. Check permissions or enter the code manually.'
+    : 'Không thể khởi động camera. Hãy kiểm tra quyền truy cập camera hoặc nhập mã thủ công.';
 }
 
 export function QrAttendanceScannerModal({
@@ -47,6 +57,7 @@ export function QrAttendanceScannerModal({
   onClose,
   onScanCode,
 }: QrAttendanceScannerModalProps) {
+  const { language, tr } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -100,7 +111,12 @@ export function QrAttendanceScannerModal({
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setStarting(false);
-      setCameraError('Trình duyệt không hỗ trợ camera trực tiếp. Hãy đóng và nhập mã QR thủ công.');
+      setCameraError(
+        tr(
+          'Trình duyệt không hỗ trợ camera trực tiếp. Hãy đóng và nhập mã QR thủ công.',
+          'Camera is not supported in this browser. Close and enter the QR code manually.',
+        ),
+      );
       return;
     }
 
@@ -223,9 +239,9 @@ export function QrAttendanceScannerModal({
       cleanupMedia();
       setCameraActive(false);
       setStarting(false);
-      setCameraError(formatCameraError(err));
+      setCameraError(formatCameraError(err, language));
     }
-  }, [cleanupMedia]);
+  }, [cleanupMedia, language]);
 
   useEffect(() => {
     if (!open) {
@@ -258,26 +274,26 @@ export function QrAttendanceScannerModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Quét mã QR chấm công"
+        aria-label={tr('Quét mã QR chấm công', 'Scan Attendance QR')}
         className="fixed inset-0 z-[70] flex items-end justify-center bg-black/75 p-0 backdrop-blur-xs sm:items-center sm:p-4"
         onClick={() => onCloseRef.current()}
       >
         <div
-          className="soi-sheet-in w-full max-w-md overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+          className="soi-sheet-in w-full max-w-md overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl dark:bg-zinc-900 dark:text-zinc-100"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5">
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 dark:border-zinc-800">
             <div className="flex items-center gap-2">
-              <Camera className="h-5 w-5 text-[#1D4ED8]" aria-hidden="true" />
-              <h2 className="font-display text-base font-bold text-slate-900">
-                Quét QR chấm công
+              <Camera className="h-5 w-5 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-zinc-100">
+                {tr('Quét QR chấm công', 'Scan Attendance QR')}
               </h2>
             </div>
             <button
               type="button"
               onClick={() => onCloseRef.current()}
-              aria-label="Đóng trình quét QR"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              aria-label={tr('Đóng trình quét QR', 'Close QR scanner')}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -303,7 +319,7 @@ export function QrAttendanceScannerModal({
               {starting && !cameraActive && !cameraError && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm font-medium text-white">
                   <RefreshCw className="h-6 w-6 animate-spin text-[#D9FF00]" aria-hidden="true" />
-                  <span>Đang mở camera...</span>
+                  <span>{tr('Đang mở camera...', 'Opening camera...')}</span>
                 </div>
               )}
 
@@ -316,30 +332,33 @@ export function QrAttendanceScannerModal({
                       onClick={() => void startCamera()}
                       className="inline-flex min-h-[46px] items-center justify-center rounded-xl bg-[#D9FF00] px-5 text-sm font-bold text-[#141413]"
                     >
-                      Thử lại
+                      {tr('Thử lại', 'Retry')}
                     </button>
                     <button
                       type="button"
                       onClick={() => onCloseRef.current()}
                       className="inline-flex min-h-[46px] items-center justify-center rounded-xl border border-white/25 bg-white/10 px-5 text-sm font-semibold text-white hover:bg-white/20"
                     >
-                      Đóng và nhập mã tay
+                      {tr('Đóng và nhập mã tay', 'Close & enter manually')}
                     </button>
                   </div>
                 </div>
               )}
             </div>
 
-            <p className="text-center text-sm text-slate-600">
-              Hướng camera vào mã QR 30 giây đang hiển thị tại quầy thu ngân hoặc kho.
+            <p className="text-center text-sm text-slate-600 dark:text-zinc-400">
+              {tr(
+                'Hướng camera vào mã QR 30 giây đang hiển thị tại quầy thu ngân hoặc kho.',
+                'Point the camera at the 30-second QR code displayed at the counter or warehouse.',
+              )}
             </p>
 
             <button
               type="button"
               onClick={() => onCloseRef.current()}
-              className="flex min-h-[48px] w-full items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+              className="flex min-h-[48px] w-full items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700 hover:bg-slate-100 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-800"
             >
-              Đóng và nhập mã tay
+              {tr('Đóng và nhập mã tay', 'Close & enter manually')}
             </button>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Loader2, Sparkles, X } from 'lucide-react';
+import { Camera, Loader2, Search, X } from 'lucide-react';
 import type { Product } from '../types';
 import { formatVND } from '../utils/commerce';
 import { prepareImageDataUrlForUpload } from '../utils/mediaUpload';
@@ -69,7 +69,7 @@ export function VisualSearchModal({
         error?: string;
       };
       if (!resp.ok || !data.detectedStyle) {
-        throw new Error(data.error || 'AI chưa phân tích được ảnh này.');
+        throw new Error(data.error || 'Chưa phân tích được hình ảnh này. Vui lòng thử ảnh khác.');
       }
       setResult({
         detectedStyle: data.detectedStyle,
@@ -94,20 +94,20 @@ export function VisualSearchModal({
         className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Tìm áo bằng hình ảnh AI"
+      aria-label="Tìm bằng hình ảnh"
       onClick={onClose}
     >
       <div
-        className="soi-modal-in max-h-[88dvh] w-full max-w-lg overflow-auto rounded-2xl border border-[#E3DDD2] !bg-white p-5 text-[#141413] shadow-2xl sm:p-6 dark:border-zinc-700 dark:!bg-zinc-900 dark:text-zinc-100"
+        className="soi-modal-in max-h-[88dvh] w-full max-w-lg overflow-auto rounded-2xl border border-[#E3DDD2] bg-white p-5 text-[#141413] shadow-2xl sm:p-6 dark:border-zinc-800 dark:bg-[#111113] dark:text-zinc-100"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
-            <p className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[#1D4ED8]">
-              <Sparkles className="h-3.5 w-3.5" />
-              Visual Search AI
+            <p className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[#1D4ED8] dark:text-blue-400">
+              <Search className="h-3.5 w-3.5" strokeWidth={1.5} />
+              Tìm bằng hình ảnh
             </p>
-            <h2 className="font-display text-lg font-bold text-[#141413]">
+            <h2 className="font-display text-lg font-bold text-[#141413] dark:text-zinc-50">
               Tìm mẫu áo tương tự bằng ảnh
             </h2>
           </div>
@@ -115,9 +115,9 @@ export function VisualSearchModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng tìm kiếm bằng ảnh"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E4E4E0] text-[#141413]"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E4E4E0] text-[#141413] hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
         </div>
 
@@ -134,35 +134,35 @@ export function VisualSearchModal({
           type="button"
           disabled={loading}
           onClick={() => fileRef.current?.click()}
-          className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#E3DDD2] bg-[#FAF8F4] p-6 text-center transition-colors hover:border-[#1D4ED8] disabled:opacity-60"
+          className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#E3DDD2] bg-[#FAF8F4] p-6 text-center transition-colors hover:border-[#1D4ED8] disabled:opacity-60 dark:border-zinc-700 dark:bg-[#18181B] dark:hover:border-blue-500"
         >
           {loading ? (
-            <Loader2 className="h-7 w-7 animate-spin text-[#1D4ED8]" />
+            <Loader2 className="h-7 w-7 animate-spin text-[#1D4ED8] dark:text-blue-400" strokeWidth={1.5} />
           ) : (
-            <Camera className="h-7 w-7 text-[#1D4ED8]" />
+            <Camera className="h-7 w-7 text-[#1D4ED8] dark:text-blue-400" strokeWidth={1.5} />
           )}
-          <span className="text-xs font-semibold text-[#141413]">
+          <span className="text-xs font-semibold text-[#141413] dark:text-zinc-100">
             {loading ? 'Đang phân tích phong cách & màu áo...' : 'Chụp hoặc chọn ảnh áo mẫu từ điện thoại'}
           </span>
-          <span className="text-[11px] text-[#52525B]">AI sẽ nhận diện phom dáng, màu sắc và gợi ý mẫu tương tự</span>
+          <span className="text-[11px] text-[#52525B] dark:text-zinc-400">Nhận diện phom dáng, màu sắc và gợi ý mẫu tương tự</span>
         </button>
 
         {preview && (
-          <div className="mt-4 overflow-hidden rounded-xl border border-[#E4E4E0] bg-[#F3EFE7]">
+          <div className="mt-4 overflow-hidden rounded-xl border border-[#E4E4E0] bg-[#F3EFE7] dark:border-zinc-800 dark:bg-zinc-900">
             <img src={preview} alt="Ảnh tìm kiếm" className="mx-auto block max-h-44 w-auto object-contain" />
           </div>
         )}
 
         {error && (
-          <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
             {error}
           </p>
         )}
 
         {result && (
-          <div className="mt-4 space-y-3 rounded-xl border border-[#E3DDD2] bg-[#FAF8F4] p-4">
-            <p className="text-xs leading-relaxed text-[#141413]">
-              <strong>AI nhận diện:</strong> {result.detectedStyle}
+          <div className="mt-4 space-y-3 rounded-xl border border-[#E3DDD2] bg-[#FAF8F4] p-4 dark:border-zinc-800 dark:bg-[#18181B]">
+            <p className="text-xs leading-relaxed text-[#141413] dark:text-zinc-200">
+              <strong>Kết quả nhận diện:</strong> {result.detectedStyle}
             </p>
             {result.keywords.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
@@ -174,7 +174,7 @@ export function VisualSearchModal({
                       onApplyKeyword(kw);
                       onClose();
                     }}
-                    className="rounded-full border border-[#E4E4E0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8] hover:border-[#1D4ED8]"
+                    className="rounded-full border border-[#E4E4E0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8] hover:border-[#1D4ED8] dark:border-zinc-700 dark:bg-zinc-900 dark:text-blue-400 dark:hover:border-blue-400"
                   >
                     Lọc: {kw}
                   </button>
@@ -191,14 +191,14 @@ export function VisualSearchModal({
                       onSelectProduct(p.id);
                       onClose();
                     }}
-                    className="flex items-center gap-3 rounded-xl border border-[#E4E4E0] bg-white p-2 text-left hover:border-[#1D4ED8]"
+                    className="flex items-center gap-3 rounded-xl border border-[#E4E4E0] bg-white p-2 text-left hover:border-[#1D4ED8] dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-blue-500"
                   >
-                    <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-[#F3EFE7]">
+                    <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-[#F3EFE7] dark:bg-zinc-800">
                       <ProductImage src={p.imageUrl} alt={p.name} className="absolute inset-0 h-full w-full" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-display text-xs font-bold text-[#141413]">{p.name}</p>
-                      <p className="font-mono text-[11px] font-semibold text-[#1D4ED8] tabular-nums">
+                      <p className="truncate font-display text-xs font-bold text-[#141413] dark:text-zinc-100">{p.name}</p>
+                      <p className="font-mono text-[11px] font-semibold text-[#1D4ED8] tabular-nums dark:text-blue-400">
                         {formatVND(p.price)}
                       </p>
                     </div>

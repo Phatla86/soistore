@@ -96,7 +96,7 @@ export async function connectGoogleWorkspace(): Promise<WorkspaceSession> {
   const clientId = await resolveGoogleDriveClientId();
   if (!clientId) {
     throw new WorkspaceAuthError(
-      'Chưa cấu hình VITE_GOOGLE_DRIVE_CLIENT_ID. Hãy thêm OAuth 2.0 Web Client ID vào biến môi trường Cloud Run / AI Studio để kết nối Google Drive độc lập.',
+      'Chưa cấu hình VITE_GOOGLE_DRIVE_CLIENT_ID. Hãy thêm OAuth 2.0 Web Client ID vào biến môi trường máy chủ triển khai để kết nối Google Drive độc lập.',
       400,
     );
   }

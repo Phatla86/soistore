@@ -106,6 +106,7 @@ export interface PosReceiptRecord {
   note: string;
   cashierName: string;
   createdAt: string;
+  idempotencyKey?: string;
 }
 
 export interface GiftCardHistoryEntry {
@@ -397,11 +398,11 @@ export const LOYALTY_REWARD_OPTIONS: RewardOption[] = [
 
 export const DEFAULT_CMS_SETTINGS: StoreCmsSettings = {
   announcementEnabled: false,
-  announcementText: 'Miễn phí vận chuyển đơn từ 499.000₫ · Đổi size miễn phí trong 30 ngày toàn quốc',
+  announcementText: 'Miễn phí vận chuyển đơn từ 499.000₫ · Đổi size miễn phí trong 7 ngày toàn quốc',
   heroTitle: 'Phom áo đứng dáng cho nhịp sống',
   heroHighlight: 'tối giản.',
   heroSubtitle:
-    'Thiết kế unisex, nam và nữ từ sợi cotton chải kỹ dày dặn. Đồng bộ giỏ hàng và đơn mua tức thì trên mọi thiết bị.',
+    'Áo thun nam nữ từ cotton chải kỹ 250–280GSM dày dặn, giữ phom bền đẹp qua nhiều lần giặt.',
   heroBadge: 'Bộ sưu tập thu đông · Cotton 280GSM',
   heroBannerUrl: '',
   dropEnabled: false,
@@ -455,10 +456,29 @@ export function extractGsmFromMaterial(material: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+const SEARCH_COLOR_ALIASES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/den/i, 'black charcoal'],
+  [/trang|kem/i, 'white ivory cream'],
+  [/xam|ghi/i, 'grey gray heather'],
+  [/be\b/i, 'beige sand'],
+  [/xanh\s*than|navy/i, 'navy blue'],
+  [/xanh\s*la|reu/i, 'green olive moss'],
+  [/nau/i, 'brown espresso'],
+  [/do|do\s*do/i, 'red burgundy'],
+  [/hong/i, 'pink'],
+];
+
 export function smartMatchProduct(product: Product, query: string): boolean {
   const q = stripViAccents(query);
   if (!q) return true;
   const tokens = q.split(/\s+/).filter(Boolean);
+  const colorTerms = product.colors.flatMap((c) => {
+    const normalized = stripViAccents(c.name);
+    const aliases = SEARCH_COLOR_ALIASES.filter(([pattern]) => pattern.test(normalized)).map(
+      ([, en]) => en,
+    );
+    return [c.name, ...aliases];
+  });
   const haystack = stripViAccents(
     [
       product.name,
@@ -467,7 +487,7 @@ export function smartMatchProduct(product: Product, query: string): boolean {
       product.material,
       product.fit,
       product.category === 'men' ? 'nam men' : product.category === 'women' ? 'nu women' : 'unisex cap doi',
-      ...product.colors.map((c) => c.name),
+      ...colorTerms,
       ...product.sizes,
     ].join(' '),
   );
@@ -788,17 +808,17 @@ export function buildPrintableOrderHtml(
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Phiếu ${escapeHtml(order.orderCode)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
-  body{font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;margin:0;padding:${isK80 ? '10px' : '18px'};color:#141413;width:${isK80 ? '280px' : '380px'}}
-  h2{margin:0 0 4px;font-size:${isK80 ? '16px' : '20px'};font-weight:800;line-height:1.15}
+  body{font-family:'Be Vietnam Pro',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:${isK80 ? '10px' : '18px'};color:#141413;width:${isK80 ? '280px' : '380px'}}
+  h2{margin:0 0 4px;font-size:${isK80 ? '16px' : '20px'};font-weight:800;line-height:1.22}
   .meta{font-size:11px;color:#52525b;margin-bottom:10px}
   .box{border:1px dashed #141413;padding:8px;margin:8px 0;font-size:12px}
   table{width:100%;border-collapse:collapse;font-size:11px;margin:8px 0}
   th,td{border-bottom:1px solid #e4e4e0;padding:5px 2px;vertical-align:top}
-  .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
-  .total{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:14px;font-weight:700;text-align:right;margin-top:8px}
-  .cod{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:14px;font-weight:700;border:2px solid #141413;padding:6px;text-align:center;margin-top:8px}
+  .mono{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
+  .total{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;font-weight:700;text-align:right;margin-top:8px}
+  .cod{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;font-weight:700;border:2px solid #141413;padding:6px;text-align:center;margin-top:8px}
   @media print{@page{margin:4mm}}
   </style></head><body>
   <h2>${escapeHtml(brandName)}</h2>
@@ -1003,7 +1023,7 @@ export function computeAffiliateMonthlyTier(
   if (rev >= 50_000_000) {
     return {
       tierName: 'Kim Cương',
-      tierBadge: '💎 Kim Cương (+5%)',
+      tierBadge: 'Kim Cương (+5%)',
       baseRatePct: base,
       bonusRatePct: 5,
       effectiveRatePct: Math.min(35, base + 5),
@@ -1016,7 +1036,7 @@ export function computeAffiliateMonthlyTier(
   if (rev >= 30_000_000) {
     return {
       tierName: 'Vàng',
-      tierBadge: '🥇 Vàng (+3%)',
+      tierBadge: 'Vàng (+3%)',
       baseRatePct: base,
       bonusRatePct: 3,
       effectiveRatePct: Math.min(35, base + 3),
@@ -1029,7 +1049,7 @@ export function computeAffiliateMonthlyTier(
   if (rev >= 10_000_000) {
     return {
       tierName: 'Bạc',
-      tierBadge: '🥈 Bạc (+2%)',
+      tierBadge: 'Bạc (+2%)',
       baseRatePct: base,
       bonusRatePct: 2,
       effectiveRatePct: Math.min(35, base + 2),
@@ -1041,7 +1061,7 @@ export function computeAffiliateMonthlyTier(
   }
   return {
     tierName: 'Đồng',
-    tierBadge: '🥉 Đồng (Chuẩn)',
+    tierBadge: 'Đồng (Chuẩn)',
     baseRatePct: base,
     bonusRatePct: 0,
     effectiveRatePct: base,
@@ -1060,10 +1080,10 @@ export interface KolMilestoneBonus {
 }
 
 export const KOL_MILESTONE_BONUSES: KolMilestoneBonus[] = [
-  { targetOrders: 10, bonusAmount: 200_000, title: 'Khởi đầu bứt phá', badge: '🎯 10 đơn' },
-  { targetOrders: 30, bonusAmount: 500_000, title: 'Tăng tốc chuyên nghiệp', badge: '🚀 30 đơn' },
-  { targetOrders: 50, bonusAmount: 1_000_000, title: 'Thủ lĩnh doanh số', badge: '⭐ 50 đơn' },
-  { targetOrders: 100, bonusAmount: 2_500_000, title: 'Đại sứ thương hiệu', badge: '👑 100 đơn' },
+  { targetOrders: 10, bonusAmount: 200_000, title: 'Khởi đầu ổn định', badge: '10 đơn' },
+  { targetOrders: 30, bonusAmount: 500_000, title: 'Tăng tốc doanh số', badge: '30 đơn' },
+  { targetOrders: 50, bonusAmount: 1_000_000, title: 'Đối tác chủ lực', badge: '50 đơn' },
+  { targetOrders: 100, bonusAmount: 2_500_000, title: 'Đại sứ thương hiệu', badge: '100 đơn' },
 ];
 
 export interface KolLeaderboardItem {
@@ -1079,9 +1099,13 @@ export interface KolLeaderboardItem {
   nextMilestoneOrders: number | null;
 }
 
-export function buildKolLeaderboard(affiliates: AffiliateStat[]): KolLeaderboardItem[] {
+export function buildKolLeaderboard(
+  affiliates: AffiliateStat[],
+  options?: { includeDemo?: boolean },
+): KolLeaderboardItem[] {
+  const includeDemo = options?.includeDemo === true;
   const sorted = [...affiliates]
-    .filter((a) => a.active !== false)
+    .filter((a) => a.active !== false && (includeDemo || !isDemoAffiliateRecord(a)))
     .sort((a, b) => {
       const revDiff = (b.revenueTotal || 0) - (a.revenueTotal || 0);
       if (revDiff !== 0) return revDiff;
@@ -1392,6 +1416,8 @@ export function isDemoAffiliateRecord(aff: Partial<AffiliateStat> | null | undef
   if (!aff) return false;
   const code = normalizeAffiliateCode(aff.code || '');
   const email = String(aff.email || '').trim().toLowerCase();
+  if (email.endsWith('@soistudio.vn')) return true;
+  if (code === 'DEMO10') return true;
   return code === 'KOL-LINHCHI' && (!email || email === 'linhchi.kol@soistudio.vn');
 }
 

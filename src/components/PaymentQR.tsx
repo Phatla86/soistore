@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import { useI18n } from '../contexts/LanguageContext';
 
 interface PaymentQRProps {
   value: string;
@@ -11,6 +12,7 @@ interface PaymentQRProps {
  * and fallback payment payloads) as a crisp data URL image.
  */
 export function PaymentQR({ value, size = 196 }: PaymentQRProps) {
+  const { tr } = useI18n();
   const [dataUrl, setDataUrl] = useState<string>('');
   const [error, setError] = useState(false);
 
@@ -51,9 +53,9 @@ export function PaymentQR({ value, size = 196 }: PaymentQRProps) {
         style={{ width: size, height: size }}
         className="flex items-center justify-center rounded-lg border border-[#E4E4E0] bg-white p-3 text-center text-xs text-[#5C5C58]"
         role="img"
-        aria-label="Mã QR thanh toán VietQR"
+        aria-label={tr('Mã QR thanh toán VietQR', 'VietQR Payment QR Code')}
       >
-        Đang tạo mã QR...
+        {tr('Đang tạo mã QR...', 'Generating QR code...')}
       </div>
     );
   }
@@ -63,7 +65,7 @@ export function PaymentQR({ value, size = 196 }: PaymentQRProps) {
       src={dataUrl}
       width={size}
       height={size}
-      alt="Mã QR thanh toán VietQR"
+      alt={tr('Mã QR thanh toán VietQR', 'VietQR Payment QR Code')}
       className="rounded-lg border border-[#E4E4E0] bg-white p-1.5 object-contain"
     />
   );

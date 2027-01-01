@@ -470,13 +470,14 @@ export async function applyInventoryTransaction(params: {
         const hasVariantMap = Object.keys(nextVariant).length > 0;
         let totalDelta = 0;
 
+        const enforceStock = params.enforceAvailability ?? params.direction === 'deduct';
         for (const line of lineItems) {
           const delta = sign * line.quantity;
           totalDelta += delta;
           if (hasVariantMap && line.size) {
             const vKey = variantStockKey(line.color || '', line.size);
             const curVar = Math.max(0, Math.floor(Number(nextVariant[vKey] ?? 0)));
-            if (params.enforceAvailability && delta < 0 && curVar < line.quantity) {
+            if (enforceStock && delta < 0 && curVar < line.quantity) {
               throw new Error(
                 `INSUFFICIENT_STOCK:${pData.name || line.name || productId} (${line.color} · ${line.size}) chỉ còn ${curVar} sản phẩm.`,
               );
@@ -485,7 +486,7 @@ export async function applyInventoryTransaction(params: {
           }
         }
 
-        if (params.enforceAvailability && totalDelta < 0 && prevTotal < Math.abs(totalDelta)) {
+        if (enforceStock && totalDelta < 0 && prevTotal < Math.abs(totalDelta)) {
           throw new Error(
             `INSUFFICIENT_STOCK:${pData.name || productId} chỉ còn ${prevTotal} sản phẩm trong kho.`,
           );
@@ -502,18 +503,35 @@ export async function applyInventoryTransaction(params: {
         });
 
         const logId = `inv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+        const sizeList = Array.from(
+          new Set(
+            lineItems
+              .map((line) => (typeof line.size === 'string' ? line.size.trim() : ''))
+              .filter(Boolean),
+          ),
+        ).join(', ');
+        const skuLabel = typeof (pData as { sku?: unknown }).sku === 'string'
+          ? String((pData as { sku?: unknown }).sku).slice(0, 40)
+          : productId.slice(0, 40);
+        const nowTs = Timestamp.now();
         tx.set(db.collection('inventoryLogs').doc(logId), {
           id: logId,
           productId,
           productName: (pData.name || lineItems[0]?.name || productId).slice(0, 140),
+          sku: skuLabel,
+          size: sizeList.slice(0, 40) || 'ALL',
           type: params.direction === 'deduct' ? 'sale' : 'return',
           delta: totalDelta,
           previousStock: prevTotal,
           newStock: nextStock,
+          afterStock: nextStock,
           reason: params.reason.slice(0, 200),
+          actor: params.actorName.slice(0, 80),
+          actorName: params.actorName.slice(0, 80),
           adminUid: params.actorUid || 'system',
           adminEmail: params.actorName.slice(0, 120),
-          createdAt: Timestamp.now(),
+          timestamp: nowTs,
+          createdAt: nowTs,
         });
         appliedCount += 1;
       }
@@ -688,35 +706,12 @@ export async function updateOrderStatus(
 
   const prevInventoryApplied = Boolean(baseOrder.inventoryApplied);
   const prevStockRestored = Boolean(baseOrder.stockRestored);
-  const inventoryAction = computeInventoryAction({
+  let inventoryAction = computeInventoryAction({
     prevInventoryApplied,
     prevStockRestored,
     prevStatus,
     nextStatus: targetStatus,
   });
-
-  if (inventoryAction !== 'none' && Array.isArray(baseOrder.items) && baseOrder.items.length > 0) {
-    const invResult = await applyInventoryTransaction({
-      items: baseOrder.items.map((it: OrderItem) => ({
-        productId: it.productId,
-        name: it.name,
-        color: it.color || '',
-        size: it.size || '',
-        quantity: Math.max(1, Math.floor(Number(it.quantity) || 1)),
-      })),
-      direction: inventoryAction,
-      reason:
-        inventoryAction === 'deduct'
-          ? `Xuất kho đơn ${baseOrder.orderCode}`
-          : `Hoàn kho đơn ${baseOrder.orderCode} (${ORDER_STATUS_VI[targetStatus]})`,
-      actorUid: input.actorId,
-      actorName: input.actorName,
-      enforceAvailability: false,
-    });
-    if (!invResult.ok) {
-      return { ok: false, httpStatus: 409, error: invResult.error || 'Không thể cập nhật tồn kho.' };
-    }
-  }
 
   let nextInventoryApplied = prevInventoryApplied;
   let nextStockRestored = prevStockRestored;
@@ -745,7 +740,228 @@ export async function updateOrderStatus(
   };
 
   const prevHistory = Array.isArray(baseOrder.statusHistory) ? baseOrder.statusHistory : [];
-  const nextHistory = [...prevHistory, historyEntry].slice(-50);
+  let nextHistory = [...prevHistory, historyEntry].slice(-50);
+
+  const adminDb = getAdminFirestore();
+  if (adminDb && isFirestoreConnected()) {
+    const orderRef = adminDb.collection('orders').doc(resolvedId);
+    const itemsList = Array.isArray(baseOrder.items) ? baseOrder.items : [];
+    const groupedByProduct = new Map<string, InventoryDeltaItem[]>();
+    for (const it of itemsList) {
+      if (!it.productId) continue;
+      const qty = Math.max(1, Math.floor(Number(it.quantity) || 1));
+      const bucket = groupedByProduct.get(it.productId) || [];
+      bucket.push({
+        productId: it.productId,
+        name: it.name,
+        color: it.color || '',
+        size: it.size || '',
+        quantity: qty,
+      });
+      groupedByProduct.set(it.productId, bucket);
+    }
+
+    try {
+      await adminDb.runTransaction(async (tx) => {
+        const orderSnap = await tx.get(orderRef);
+        const liveData = orderSnap.exists ? (orderSnap.data() as Partial<Order>) : null;
+        const livePrevStatus: OrderStatus =
+          liveData && isValidOrderStatus(liveData.status) ? liveData.status : prevStatus;
+        const livePrevPayment: PaymentStatus =
+          liveData && isValidPaymentStatus(liveData.paymentStatus) ? liveData.paymentStatus : prevPayment;
+
+        if (targetStatus === OrderStatusEnum.Cancelled) {
+          const liveCancelGate = canActorCancelOrder({
+            currentStatus: livePrevStatus,
+            actorRole: input.actorRole,
+            channel: input.channel,
+          });
+          if (!liveCancelGate.allowed) {
+            throw new Error(`CANCEL_LOCKED:${liveCancelGate.error || CUSTOMER_CANCEL_LOCKED_ERROR}`);
+          }
+        }
+        if (!isValidOrderTransition(livePrevStatus, targetStatus)) {
+          throw new Error(
+            `INVALID_TRANSITION:Không thể chuyển trạng thái từ "${ORDER_STATUS_VI[livePrevStatus]}" sang "${ORDER_STATUS_VI[targetStatus]}".`,
+          );
+        }
+
+        const livePrevInvApplied = liveData ? Boolean(liveData.inventoryApplied) : prevInventoryApplied;
+        const livePrevStockRestored = liveData ? Boolean(liveData.stockRestored) : prevStockRestored;
+        const txInvAction = computeInventoryAction({
+          prevInventoryApplied: livePrevInvApplied,
+          prevStockRestored: livePrevStockRestored,
+          prevStatus: livePrevStatus,
+          nextStatus: targetStatus,
+        });
+        inventoryAction = txInvAction;
+
+        const productEntries = txInvAction !== 'none' ? Array.from(groupedByProduct.entries()) : [];
+        const productSnaps = await Promise.all(
+          productEntries.map(([productId]) => tx.get(adminDb.collection('products').doc(productId))),
+        );
+
+        if (txInvAction !== 'none' && productEntries.length > 0) {
+          const sign = txInvAction === 'deduct' ? -1 : 1;
+          const nowTs = Timestamp.now();
+          for (let i = 0; i < productEntries.length; i += 1) {
+            const [productId, lineItems] = productEntries[i];
+            const snap = productSnaps[i];
+            if (!snap.exists) continue;
+            const pData = snap.data() as {
+              name?: string;
+              sku?: string;
+              stock?: number;
+              variantStock?: Record<string, number>;
+            };
+            const prevTotal = Math.max(0, Math.floor(Number(pData.stock) || 0));
+            const nextVariant: Record<string, number> = {
+              ...(pData.variantStock && typeof pData.variantStock === 'object' ? pData.variantStock : {}),
+            };
+            const hasVariantMap = Object.keys(nextVariant).length > 0;
+            let totalDelta = 0;
+
+            for (const line of lineItems) {
+              const delta = sign * line.quantity;
+              totalDelta += delta;
+              if (hasVariantMap && line.size) {
+                const vKey = variantStockKey(line.color || '', line.size);
+                const curVar = Math.max(0, Math.floor(Number(nextVariant[vKey] ?? 0)));
+                if (delta < 0 && curVar < line.quantity) {
+                  throw new Error(
+                    `INSUFFICIENT_STOCK:${pData.name || line.name || productId} (${line.color} · ${line.size}) chỉ còn ${curVar} sản phẩm.`,
+                  );
+                }
+                nextVariant[vKey] = Math.max(0, curVar + delta);
+              }
+            }
+
+            if (totalDelta < 0 && prevTotal < Math.abs(totalDelta)) {
+              throw new Error(
+                `INSUFFICIENT_STOCK:${pData.name || productId} chỉ còn ${prevTotal} sản phẩm trong kho.`,
+              );
+            }
+
+            const nextStock = hasVariantMap
+              ? Object.values(nextVariant).reduce((s, n) => s + Math.max(0, Math.floor(Number(n) || 0)), 0)
+              : Math.max(0, prevTotal + totalDelta);
+
+            tx.update(adminDb.collection('products').doc(productId), {
+              stock: nextStock,
+              ...(hasVariantMap ? { variantStock: nextVariant } : {}),
+              updatedAt: nowTs,
+            });
+
+            const logId = `inv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+            const sizeList = Array.from(
+              new Set(
+                lineItems
+                  .map((line) => (typeof line.size === 'string' ? line.size.trim() : ''))
+                  .filter(Boolean),
+              ),
+            ).join(', ');
+            const skuLabel = typeof pData.sku === 'string' ? pData.sku.slice(0, 40) : productId.slice(0, 40);
+            const invReason =
+              txInvAction === 'deduct'
+                ? `Xuất kho đơn ${baseOrder.orderCode}`
+                : `Hoàn kho đơn ${baseOrder.orderCode} (${ORDER_STATUS_VI[targetStatus]})`;
+            tx.set(adminDb.collection('inventoryLogs').doc(logId), {
+              id: logId,
+              productId,
+              productName: (pData.name || lineItems[0]?.name || productId).slice(0, 140),
+              sku: skuLabel,
+              size: sizeList.slice(0, 40) || 'ALL',
+              type: txInvAction === 'deduct' ? 'sale' : 'return',
+              delta: totalDelta,
+              previousStock: prevTotal,
+              newStock: nextStock,
+              afterStock: nextStock,
+              reason: invReason.slice(0, 200),
+              actor: input.actorName.slice(0, 80),
+              actorName: input.actorName.slice(0, 80),
+              adminUid: input.actorId || 'system',
+              adminEmail: input.actorName.slice(0, 120),
+              timestamp: nowTs,
+              createdAt: nowTs,
+            });
+          }
+        }
+
+        if (txInvAction === 'deduct') {
+          nextInventoryApplied = true;
+          nextStockRestored = false;
+        } else if (txInvAction === 'restore') {
+          nextInventoryApplied = false;
+          nextStockRestored = true;
+        } else {
+          nextInventoryApplied = livePrevInvApplied;
+          nextStockRestored = livePrevStockRestored;
+        }
+
+        const liveHistory = Array.isArray(liveData?.statusHistory) ? liveData.statusHistory : prevHistory;
+        const txHistoryEntry: OrderStatusHistoryEntry = {
+          ...historyEntry,
+          fromStatus: livePrevStatus,
+          fromPaymentStatus: livePrevPayment,
+        };
+        nextHistory = [...liveHistory, txHistoryEntry].slice(-50);
+
+        const fsPayload: Record<string, unknown> = stripUndefinedDeep({
+          status: targetStatus,
+          paymentStatus: nextPayment,
+          trackingNote: nextTrackingNote,
+          inventoryApplied: nextInventoryApplied,
+          stockRestored: nextStockRestored,
+          statusHistory: nextHistory,
+          updatedBy: input.actorName,
+          updatedAt: Timestamp.now(),
+          ...(input.shippingCarrier ? { shippingCarrier: input.shippingCarrier } : {}),
+          ...(input.waybillCode !== undefined ? { waybillCode: input.waybillCode } : {}),
+          ...(typeof input.shippingFee === 'number' && Number.isFinite(input.shippingFee)
+            ? { shippingFee: Math.max(0, Math.round(input.shippingFee)) }
+            : {}),
+          ...(input.packingProofUrl !== undefined ? { packingProofUrl: input.packingProofUrl } : {}),
+          ...(input.packingProofAt !== undefined ? { packingProofAt: input.packingProofAt } : {}),
+          ...(input.packedBy !== undefined ? { packedBy: input.packedBy } : {}),
+        });
+        tx.set(orderRef, fsPayload, { merge: true });
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.startsWith('CANCEL_LOCKED:')) {
+        return { ok: false, httpStatus: 403, error: msg.slice('CANCEL_LOCKED:'.length), currentStatus: prevStatus };
+      }
+      if (msg.startsWith('INVALID_TRANSITION:')) {
+        return { ok: false, httpStatus: 400, error: msg.slice('INVALID_TRANSITION:'.length), currentStatus: prevStatus };
+      }
+      if (msg.startsWith('INSUFFICIENT_STOCK:')) {
+        return { ok: false, httpStatus: 409, error: msg.slice('INSUFFICIENT_STOCK:'.length) };
+      }
+      console.error('[orderStateService] Atomic order/inventory transaction failed:', err);
+      return { ok: false, httpStatus: 500, error: 'Không thể cập nhật trạng thái đơn và tồn kho lúc này.' };
+    }
+  } else if (inventoryAction !== 'none' && Array.isArray(baseOrder.items) && baseOrder.items.length > 0) {
+    const invResult = await applyInventoryTransaction({
+      items: baseOrder.items.map((it: OrderItem) => ({
+        productId: it.productId,
+        name: it.name,
+        color: it.color || '',
+        size: it.size || '',
+        quantity: Math.max(1, Math.floor(Number(it.quantity) || 1)),
+      })),
+      direction: inventoryAction,
+      reason:
+        inventoryAction === 'deduct'
+          ? `Xuất kho đơn ${baseOrder.orderCode}`
+          : `Hoàn kho đơn ${baseOrder.orderCode} (${ORDER_STATUS_VI[targetStatus]})`,
+      actorUid: input.actorId,
+      actorName: input.actorName,
+      enforceAvailability: inventoryAction === 'deduct',
+    });
+    if (!invResult.ok) {
+      return { ok: false, httpStatus: 409, error: invResult.error || 'Không thể cập nhật tồn kho.' };
+    }
+  }
 
   const updatedOrder: Order = {
     ...baseOrder,
@@ -775,27 +991,7 @@ export async function updateOrderStatus(
   }
 
   if (isFirestoreConnected()) {
-    const fsPayload: Record<string, unknown> = stripUndefinedDeep({
-      status: targetStatus,
-      paymentStatus: nextPayment,
-      trackingNote: nextTrackingNote,
-      inventoryApplied: nextInventoryApplied,
-      stockRestored: nextStockRestored,
-      statusHistory: nextHistory,
-      updatedBy: input.actorName,
-      updatedAt: Timestamp.now(),
-      ...(input.shippingCarrier ? { shippingCarrier: input.shippingCarrier } : {}),
-      ...(input.waybillCode !== undefined ? { waybillCode: input.waybillCode } : {}),
-      ...(typeof input.shippingFee === 'number' && Number.isFinite(input.shippingFee)
-        ? { shippingFee: Math.max(0, Math.round(input.shippingFee)) }
-        : {}),
-      ...(input.packingProofUrl !== undefined ? { packingProofUrl: input.packingProofUrl } : {}),
-      ...(input.packingProofAt !== undefined ? { packingProofAt: input.packingProofAt } : {}),
-      ...(input.packedBy !== undefined ? { packedBy: input.packedBy } : {}),
-    });
-
     const jobs: Array<Promise<unknown>> = [
-      setCollectionDoc('orders', resolvedId, fsPayload, true),
       setCollectionDoc(
         'publicOrderLookup',
         resolvedId,

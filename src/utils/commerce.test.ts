@@ -13,9 +13,11 @@ import {
   computeRevenueStats,
   evaluateVoucher,
   filterAndSortProducts,
+  formatComboTierLabel,
   FREE_SHIPPING_THRESHOLD,
   generateReferralCode,
   getAllowedAdminSectionIds,
+  localizeComboLabel,
   slugifyCartItemId,
   STANDARD_SHIPPING_FEE,
   validateCheckoutForm,
@@ -254,6 +256,25 @@ test('computeComboDiscount gives 10% for 2 tees and 15% for 3+ tees', () => {
   const three = computeComboDiscount([{ price: 300000, quantity: 1 }, { price: 200000, quantity: 2 }]);
   assert.equal(three.discount, 105000);
   assert.match(three.label, /15%/);
+});
+
+test('computeComboDiscount falls back to 2-item tier at qty 3-4 when combo3 is 0 and chains nextTier properly', () => {
+  const qty3NoTier3 = computeComboDiscount(
+    [{ price: 300000, quantity: 3 }],
+    { combo2DiscountPct: 10, combo3DiscountPct: 0, wholesale5DiscountPct: 20 },
+  );
+  assert.equal(qty3NoTier3.discountPct, 10);
+  assert.equal(qty3NoTier3.discount, 90000);
+  assert.equal(qty3NoTier3.nextTierQty, 5);
+  assert.equal(qty3NoTier3.nextTierPct, 20);
+
+  const qty1NoTier2 = computeComboDiscount(
+    [{ price: 300000, quantity: 1 }],
+    { combo2DiscountPct: 0, combo3DiscountPct: 15, wholesale5DiscountPct: 20 },
+  );
+  assert.equal(qty1NoTier2.discount, 0);
+  assert.equal(qty1NoTier2.nextTierQty, 3);
+  assert.equal(qty1NoTier2.nextTierPct, 15);
 });
 
 test('calculateOrderTotals stacks combo discount and voucher accurately', () => {
@@ -774,4 +795,46 @@ test('canCustomerCancelOrder allows pending only and locks confirmed onwards wit
     'Đơn đã xác nhận — cần hỗ trợ đổi/hủy vui lòng liên hệ shop.'
   );
 });
+
+test('FREESHIP_THRESHOLD_VND, EN formatVND, formatColorLabel, and localizeComboLabel stay consistent', async () => {
+  const {
+    FREESHIP_THRESHOLD_VND,
+    formatVND,
+    formatColorLabel,
+    localizeComboLabel,
+  } = await import('./commerce');
+
+  assert.equal(FREESHIP_THRESHOLD_VND, 499000);
+  assert.equal(FREE_SHIPPING_THRESHOLD, 499000);
+  assert.equal(FREESHIP_THRESHOLD_VND - 300000, 199000);
+
+  assert.equal(formatVND(300000, 'en'), '300,000 VND');
+  assert.equal(formatVND(199000, 'en'), '199,000 VND');
+  assert.equal(formatVND(499000, 'en'), '499,000 VND');
+  assert.match(formatVND(300000, 'vi'), /300\.000/);
+
+  assert.equal(formatColorLabel('Mặc định', 'en'), 'Default');
+  assert.equal(formatColorLabel('Mặc định', 'vi'), 'Mặc định');
+  assert.equal(formatColorLabel('Đen', 'en'), 'Black');
+
+  assert.equal(localizeComboLabel('Combo 2 áo (-5%)', 'en'), '2-Tee Combo (-5%)');
+  assert.equal(localizeComboLabel('Combo 3 áo (-10%)', 'en'), '3-Tee Combo (-10%)');
+  assert.equal(localizeComboLabel('Combo 3+ áo (-10%)', 'en'), '3+ Tee Combo (-10%)');
+  assert.equal(localizeComboLabel('Combo 2 áo (-5%)', 'vi'), 'Combo 2 áo (-5%)');
+
+  const combo4 = computeComboDiscount(
+    [{ price: 250000, quantity: 4 }],
+    { combo2DiscountPct: 5, combo3DiscountPct: 10, wholesale5DiscountPct: 20 },
+  );
+  assert.equal(formatComboTierLabel(combo4, 'en'), '3+ Tee Combo (-10%)');
+  assert.equal(formatComboTierLabel(combo4, 'vi'), 'Combo từ 3 áo (-10%)');
+
+  const combo2 = computeComboDiscount(
+    [{ price: 250000, quantity: 2 }],
+    { combo2DiscountPct: 5, combo3DiscountPct: 10, wholesale5DiscountPct: 20 },
+  );
+  assert.equal(formatComboTierLabel(combo2, 'en'), '2-Tee Combo (-5%)');
+  assert.equal(formatComboTierLabel(combo2, 'vi'), 'Combo 2 áo (-5%)');
+});
+
 

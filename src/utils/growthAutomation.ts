@@ -380,7 +380,7 @@ export function buildProductTagPrintHtml(config: ProductTagPrintConfig): string 
   <title>In tem tag ${sku} - ${brand}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111827; background: #ffffff; }
+    body { font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #111827; background: #ffffff; }
     .tag { display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; background: #ffffff; }
     .top { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #111827; padding-bottom: 1mm; margin-bottom: 1mm; gap: 2mm; }
     .brand { font-weight: 900; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
@@ -479,9 +479,9 @@ export function resolvePublicStoreUrl(rawAppUrl?: string | null): string {
       /^\d{1,3}(\.\d{1,3}){3}$/.test(h) ||
       h === 'run.app' ||
       h.endsWith('.run.app') ||
-      h.endsWith('.aistudio.google.com') ||
       h.endsWith('.googleusercontent.com') ||
-      h.endsWith('.appspot.com')
+      h.endsWith('.appspot.com') ||
+      h.endsWith('.google.com')
     ) {
       return DEFAULT_PUBLIC_APP_URL;
     }
@@ -740,7 +740,7 @@ export function buildBrandedOrderEmailHtml(params: {
   return `<!doctype html>
 <html lang="vi">
 <head><meta charset="utf-8" /><title>${escapeHtmlText(params.subject)}</title></head>
-<body style="margin:0;padding:24px 12px;background:#f4f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#141413;">
+<body style="margin:0;padding:24px 12px;background:#f4f5f7;font-family:'Be Vietnam Pro',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#141413;">
   <table width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e0;border-radius:16px;overflow:hidden;">
     <tr>
       <td style="background:#111113;padding:20px 24px;color:#ffffff;">

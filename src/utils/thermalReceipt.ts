@@ -73,6 +73,7 @@ export interface ThermalReceiptData {
   address: string;
   hotline: string;
   website: string;
+  exchangeDays?: number;
 }
 
 export function getReceiptPaperSpec(size: ReceiptPaperSize): ReceiptPaperSpec {
@@ -128,17 +129,18 @@ export function formatFullReceiptDateTime(iso?: string): string {
   return `${day}/${month}/${year} ${hour}:${minute}`;
 }
 
-export function formatReceiptPaymentLabel(method: string): string {
+export function formatReceiptPaymentLabel(method: string, language: 'vi' | 'en' = 'vi'): string {
+  const isEn = language === 'en';
   switch (method) {
     case 'vietqr':
-      return 'Chuyển khoản';
+      return isEn ? 'Bank Transfer' : 'Chuyển khoản';
     case 'card':
-      return 'Quẹt thẻ';
+      return isEn ? 'Card' : 'Quẹt thẻ';
     case 'gift_card':
-      return 'Thẻ quà tặng';
+      return isEn ? 'Gift Card' : 'Thẻ quà tặng';
     case 'cash':
     default:
-      return 'Tiền mặt';
+      return isEn ? 'Cash' : 'Tiền mặt';
   }
 }
 
@@ -157,13 +159,18 @@ export function countReceiptItems(receipt: Pick<PosReceiptRecord, 'items'>): num
 
 export function toThermalReceiptData(
   receipt: PosReceiptRecord,
-  shopInfo: Partial<Pick<ShopInfo, 'brandName' | 'address' | 'hotline'>>,
+  shopInfo: Partial<Pick<ShopInfo, 'brandName' | 'address' | 'hotline'>> & {
+    exchangeDays?: number;
+    website?: string;
+  },
   extra?: {
     customerName?: string;
     cashGiven?: number;
     changeDue?: number;
+    language?: 'vi' | 'en';
   },
 ): ThermalReceiptData {
+  const lang = extra?.language ?? 'vi';
   const noteCustomer = extractCustomerNameFromNote(receipt.note);
   const resolvedCustomer = (extra?.customerName || noteCustomer || '').trim();
   const cashGiven =
@@ -178,14 +185,14 @@ export function toThermalReceiptData(
   return {
     receiptCode: receipt.receiptCode,
     createdAtLabel: formatFullReceiptDateTime(receipt.createdAt),
-    cashierName: receipt.cashierName || 'Thu ngân',
+    cashierName: receipt.cashierName || (lang === 'en' ? 'Cashier' : 'Thu ngân'),
     customerName: resolvedCustomer || undefined,
     customerPhone: (receipt.customerPhone || '').trim() || undefined,
-    paymentMethodLabel: formatReceiptPaymentLabel(receipt.paymentMethod),
+    paymentMethodLabel: formatReceiptPaymentLabel(receipt.paymentMethod, lang),
     items: (receipt.items || []).map((item, idx) => ({
       key: `${item.productId}-${item.color}-${item.size}-${idx}`,
       name: item.name,
-      color: item.color || 'Mặc định',
+      color: item.color || (lang === 'en' ? 'Default' : 'Mặc định'),
       size: item.size || '',
       quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
       unitPrice: Math.round(Number(item.unitPrice) || 0),
@@ -201,7 +208,11 @@ export function toThermalReceiptData(
     brandName: (shopInfo.brandName || DEFAULT_STORE_BRAND).trim() || DEFAULT_STORE_BRAND,
     address: (shopInfo.address || DEFAULT_STORE_ADDRESS).trim() || DEFAULT_STORE_ADDRESS,
     hotline: (shopInfo.hotline || DEFAULT_STORE_HOTLINE).trim() || DEFAULT_STORE_HOTLINE,
-    website: DEFAULT_STORE_WEBSITE,
+    website: (shopInfo.website || DEFAULT_STORE_WEBSITE).trim() || DEFAULT_STORE_WEBSITE,
+    exchangeDays:
+      typeof shopInfo.exchangeDays === 'number' && Number.isFinite(shopInfo.exchangeDays)
+        ? Math.max(1, Math.round(shopInfo.exchangeDays))
+        : 7,
   };
 }
 
@@ -222,7 +233,7 @@ export function buildThermalReceiptPrintCss(size: ReceiptPaperSize): string {
       padding: 0;
       background: #ffffff;
       color: #000000;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Plus Jakarta Sans", Arial, sans-serif;
+      font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       font-size: ${spec.fontSizePx}px;
       line-height: 1.4;
       -webkit-font-smoothing: none;
@@ -253,7 +264,7 @@ export function buildThermalReceiptPrintCss(size: ReceiptPaperSize): string {
       font-size: ${spec.brandSizePx}px;
       font-weight: 800;
       letter-spacing: 0.04em;
-      line-height: 1.15;
+      line-height: 1.22;
     }
     .receipt-sub {
       margin: 2px 0 0;
@@ -372,7 +383,9 @@ export function buildThermalReceiptPrintCss(size: ReceiptPaperSize): string {
 export function buildThermalReceiptHtml(
   data: ThermalReceiptData,
   size: ReceiptPaperSize,
+  language: 'vi' | 'en' = 'vi',
 ): string {
+  const isEn = language === 'en';
   const paperClass = size === 'k58' ? 'receipt-k58' : 'receipt-k80';
   const itemsMarkup = data.items
     .map((item) => {
@@ -394,29 +407,30 @@ export function buildThermalReceiptHtml(
     .join('');
 
   const customerRow = data.customerName
-    ? `<div class="receipt-meta-row"><span class="receipt-meta-label">Khách hàng</span><span class="receipt-meta-value">${escapeHtml(data.customerName)}</span></div>`
+    ? `<div class="receipt-meta-row"><span class="receipt-meta-label">${isEn ? 'Customer' : 'Khách hàng'}</span><span class="receipt-meta-value">${escapeHtml(data.customerName)}</span></div>`
     : '';
   const phoneRow = data.customerPhone
-    ? `<div class="receipt-meta-row"><span class="receipt-meta-label">SĐT khách</span><span class="receipt-meta-value">${escapeHtml(data.customerPhone)}</span></div>`
+    ? `<div class="receipt-meta-row"><span class="receipt-meta-label">${isEn ? 'Phone' : 'SĐT khách'}</span><span class="receipt-meta-value">${escapeHtml(data.customerPhone)}</span></div>`
     : '';
   const discountRow =
     data.discount > 0
-      ? `<div class="receipt-summary-row"><span>Giảm giá</span><span>-${escapeHtml(formatReceiptVnd(data.discount))}</span></div>`
+      ? `<div class="receipt-summary-row"><span>${isEn ? 'Discount' : 'Giảm giá'}</span><span>-${escapeHtml(formatReceiptVnd(data.discount))}</span></div>`
       : '';
   const cashRows =
     data.cashGiven !== undefined
       ? `
-        <div class="receipt-summary-row" style="margin-top:4px;"><span>Tiền khách đưa</span><span>${escapeHtml(formatReceiptVnd(data.cashGiven))}</span></div>
-        <div class="receipt-summary-row"><span>Tiền thừa</span><span>${escapeHtml(formatReceiptVnd(data.changeDue ?? 0))}</span></div>
+        <div class="receipt-summary-row" style="margin-top:4px;"><span>${isEn ? 'Cash Tendered' : 'Tiền khách đưa'}</span><span>${escapeHtml(formatReceiptVnd(data.cashGiven))}</span></div>
+        <div class="receipt-summary-row"><span>${isEn ? 'Change' : 'Tiền thừa'}</span><span>${escapeHtml(formatReceiptVnd(data.changeDue ?? 0))}</span></div>
       `
       : '';
+  const exchangeDays = Math.max(1, Math.round(data.exchangeDays ?? 7));
 
   return `<!doctype html>
-<html lang="vi">
+<html lang="${isEn ? 'en' : 'vi'}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Hóa đơn ${escapeHtml(data.receiptCode)}</title>
+  <title>${isEn ? 'Receipt' : 'Hóa đơn'} ${escapeHtml(data.receiptCode)}</title>
   <style>${buildThermalReceiptPrintCss(size)}</style>
 </head>
 <body>
@@ -424,27 +438,27 @@ export function buildThermalReceiptHtml(
     <header class="receipt-header">
       <h1 class="receipt-brand">${escapeHtml(data.brandName)}</h1>
       <p class="receipt-sub">${escapeHtml(data.address)}</p>
-      <p class="receipt-sub">SĐT: ${escapeHtml(data.hotline)}</p>
-      <p class="receipt-title">PHIẾU THANH TOÁN</p>
+      <p class="receipt-sub">${isEn ? 'Phone' : 'SĐT'}: ${escapeHtml(data.hotline)}</p>
+      <p class="receipt-title">${isEn ? 'SALES RECEIPT' : 'PHIẾU THANH TOÁN'}</p>
     </header>
     <hr class="receipt-divider" />
     <section>
       <div class="receipt-meta-row">
-        <span class="receipt-meta-label">Mã bill</span>
+        <span class="receipt-meta-label">${isEn ? 'Order' : 'Mã bill'}</span>
         <span class="receipt-meta-value">${escapeHtml(data.receiptCode)}</span>
       </div>
       <div class="receipt-meta-row">
-        <span class="receipt-meta-label">Ngày giờ</span>
+        <span class="receipt-meta-label">${isEn ? 'Date' : 'Ngày giờ'}</span>
         <span class="receipt-meta-value">${escapeHtml(data.createdAtLabel)}</span>
       </div>
       <div class="receipt-meta-row">
-        <span class="receipt-meta-label">Thu ngân</span>
+        <span class="receipt-meta-label">${isEn ? 'Cashier' : 'Thu ngân'}</span>
         <span class="receipt-meta-value">${escapeHtml(data.cashierName)}</span>
       </div>
       ${customerRow}
       ${phoneRow}
       <div class="receipt-meta-row">
-        <span class="receipt-meta-label">Thanh toán</span>
+        <span class="receipt-meta-label">${isEn ? 'Payment' : 'Thanh toán'}</span>
         <span class="receipt-meta-value">${escapeHtml(data.paymentMethodLabel)}</span>
       </div>
     </section>
@@ -453,20 +467,20 @@ export function buildThermalReceiptHtml(
     <hr class="receipt-divider" />
     <section>
       <div class="receipt-summary-row">
-        <span>Tạm tính</span>
+        <span>${isEn ? 'Subtotal' : 'Tạm tính'}</span>
         <span>${escapeHtml(formatReceiptVnd(data.subtotal))}</span>
       </div>
       ${discountRow}
       <div class="receipt-total-row">
-        <span>TỔNG CỘNG</span>
+        <span>${isEn ? 'TOTAL' : 'TỔNG CỘNG'}</span>
         <span>${escapeHtml(formatReceiptVnd(data.total))}</span>
       </div>
       ${cashRows}
     </section>
-    <div class="receipt-status-box">ĐÃ THANH TOÁN</div>
+    <div class="receipt-status-box">${isEn ? 'PAID' : 'ĐÃ THANH TOÁN'}</div>
     <footer class="receipt-footer">
-      <p>Đổi size miễn phí trong 7 ngày</p>
-      <p>Cảm ơn quý khách &amp; hẹn gặp lại!</p>
+      <p>${isEn ? `${exchangeDays}-day free size exchange` : `Đổi size miễn phí trong ${exchangeDays} ngày`}</p>
+      <p>${isEn ? 'Thank you for shopping with us!' : 'Cảm ơn quý khách &amp; hẹn gặp lại!'}</p>
       <p>${escapeHtml(data.website)}</p>
     </footer>
   </article>

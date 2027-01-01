@@ -31,8 +31,11 @@ test('getVietnamNow converts UTC timestamp to UTC+7 Vietnam time', () => {
 test('getAttendanceTabs hides QR kiosk tab for regular staff', () => {
   const staffTabs = getAttendanceTabs(false).map((t) => t.id);
   const managerTabs = getAttendanceTabs(true).map((t) => t.id);
-  assert.deepEqual(staffTabs, ['checkin', 'ot', 'history']);
-  assert.deepEqual(managerTabs, ['checkin', 'ot', 'history', 'qr']);
+  assert.deepEqual(staffTabs, ['checkin', 'ot', 'history', 'roster']);
+  assert.deepEqual(managerTabs, ['checkin', 'ot', 'history', 'roster', 'qr']);
+
+  const managerTabsEn = getAttendanceTabs(true, 'en').map((t) => t.label);
+  assert.deepEqual(managerTabsEn, ['Check-In', 'OT Report', 'History', 'Roster', 'QR Desk']);
 });
 
 test('extractQrAttendanceCode handles raw tokens and URL query params', () => {

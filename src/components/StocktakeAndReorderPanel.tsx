@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -10,8 +10,9 @@ import {
   Search,
   TrendingUp,
 } from 'lucide-react';
+import { useI18n } from '../contexts/LanguageContext';
 import type { Order, Product, SizeOption } from '../types';
-import { formatVND, getVariantStock, variantStockKey } from '../utils/commerce';
+import { getVariantStock, variantStockKey } from '../utils/commerce';
 import {
   computeSmartReorderSuggestions,
   matchProductByScanCode,
@@ -37,6 +38,7 @@ export function StocktakeAndReorderPanel({
   onRecordAdjustment,
   notify,
 }: StocktakeAndReorderPanelProps) {
+  const { tr } = useI18n();
   const [scanInput, setScanInput] = useState('');
   const [selectedProdId, setSelectedProdId] = useState<string>(products[0]?.id || '');
   const [selectedColor, setSelectedColor] = useState<string>(products[0]?.colors?.[0]?.name || 'Đen');
@@ -44,7 +46,6 @@ export function StocktakeAndReorderPanel({
   const [countedQtyMap, setCountedQtyMap] = useState<Record<string, number>>({});
   const [applyingStocktake, setApplyingStocktake] = useState(false);
 
-  // Camera QR scan via native BarcodeDetector (supported on modern Chrome/Android/Edge)
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraStatus, setCameraStatus] = useState('');
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -93,7 +94,10 @@ export function StocktakeAndReorderPanel({
     if (!code) return;
     const matched = matchProductByScanCode(products, code);
     if (!matched) {
-      notify(`Không tìm thấy sản phẩm khớp mã "${code}".`, 'error');
+      notify(
+        tr(`Không tìm thấy sản phẩm khớp mã "${code}".`, `No product matches code "${code}".`),
+        'error',
+      );
       return;
     }
     setSelectedProdId(matched.id);
@@ -107,7 +111,13 @@ export function StocktakeAndReorderPanel({
       [mapKey]: (prev[mapKey] ?? 0) + 1,
     }));
     setScanInput('');
-    notify(`Đã quét +1 ${matched.sku} (${firstColor} · Size ${firstSize})`, 'success');
+    notify(
+      tr(
+        `Đã quét +1 ${matched.sku} (${firstColor} · Size ${firstSize})`,
+        `Scanned +1 ${matched.sku} (${firstColor} · Size ${firstSize})`,
+      ),
+      'success',
+    );
   };
 
   const startCameraScan = async () => {
@@ -121,7 +131,12 @@ export function StocktakeAndReorderPanel({
       });
       streamRef.current = stream;
       setCameraOpen(true);
-      setCameraStatus('Đang bật camera — đưa mã QR/SKU sản phẩm vào khung hình...');
+      setCameraStatus(
+        tr(
+          'Đang bật camera — đưa mã QR/SKU sản phẩm vào khung hình...',
+          'Camera active — align product QR/SKU code within frame...',
+        ),
+      );
       window.setTimeout(() => {
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -136,7 +151,12 @@ export function StocktakeAndReorderPanel({
       }).BarcodeDetector;
 
       if (!BarcodeCtor) {
-        setCameraStatus('Camera đang mở (thiết bị chưa hỗ trợ BarcodeDetector tự động, hãy gõ mã SKU bên cạnh).');
+        setCameraStatus(
+          tr(
+            'Camera đang mở (thiết bị chưa hỗ trợ BarcodeDetector tự động, hãy gõ mã SKU bên cạnh).',
+            'Camera is open (automatic BarcodeDetector is unavailable on this browser; type the SKU beside it).',
+          ),
+        );
         return;
       }
 
@@ -160,7 +180,13 @@ export function StocktakeAndReorderPanel({
       };
       window.setTimeout(() => void tick(), 500);
     } catch {
-      notify('Không thể truy cập camera thiết bị. Hãy cấp quyền camera hoặc nhập mã SKU.', 'error');
+      notify(
+        tr(
+          'Không thể truy cập camera thiết bị. Hãy cấp quyền camera hoặc nhập mã SKU.',
+          'Unable to access camera. Grant camera permission or enter SKU manually.',
+        ),
+        'error',
+      );
     }
   };
 
@@ -183,7 +209,13 @@ export function StocktakeAndReorderPanel({
   const handleApplyStocktake = async () => {
     const diffs = stocktakeResult.lines.filter((l) => l.delta !== 0);
     if (diffs.length === 0) {
-      notify('Số lượng thực tế khớp 100% với hệ thống, không cần điều chỉnh.', 'info');
+      notify(
+        tr(
+          'Số lượng thực tế khớp 100% với hệ thống, không cần điều chỉnh.',
+          'Physical count matches system stock 100%. No adjustment needed.',
+        ),
+        'info',
+      );
       return;
     }
     setApplyingStocktake(true);
@@ -198,7 +230,13 @@ export function StocktakeAndReorderPanel({
         });
       }
       setCountedQtyMap({});
-      notify(`Đã chốt kiểm kê và cập nhật ${diffs.length} biến thể kho.`, 'success');
+      notify(
+        tr(
+          `Đã chốt kiểm kê và cập nhật ${diffs.length} biến thể kho.`,
+          `Stocktake finalized and updated ${diffs.length} variant(s).`,
+        ),
+        'success',
+      );
     } finally {
       setApplyingStocktake(false);
     }
@@ -213,15 +251,20 @@ export function StocktakeAndReorderPanel({
   return (
     <div className="space-y-4">
       {/* 1. Barcode / QR Stocktake Scanner */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="w-full min-w-0 flex-1">
-            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
-              <QrCode className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-              <span className="min-w-0 flex-1">Kiểm kê kho bằng mã SKU / QR &amp; Camera</span>
+            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words dark:text-zinc-100">
+              <QrCode className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                {tr('Kiểm kê kho bằng mã SKU / QR & Camera', 'SKU / QR & Camera Stocktake')}
+              </span>
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500 break-words">
-              Quét liên tiếp mã SKU trên kệ để đếm thực tế, tự tính chênh lệch và cập nhật tồn kho chỉ với 1 chạm.
+            <p className="mt-0.5 text-xs text-slate-500 break-words dark:text-zinc-400">
+              {tr(
+                'Quét liên tiếp mã SKU trên kệ để đếm thực tế, tự tính chênh lệch và cập nhật tồn kho trực tiếp.',
+                'Scan shelf SKU codes to count physical stock, calculate variances, and adjust inventory directly.',
+              )}
             </p>
           </div>
           <button
@@ -230,11 +273,11 @@ export function StocktakeAndReorderPanel({
             className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
               cameraOpen
                 ? 'bg-rose-600 text-white hover:bg-rose-700'
-                : 'border border-slate-300 bg-slate-50 text-slate-900 hover:border-[#1D4ED8]'
+                : 'border border-slate-300 bg-slate-50 text-slate-900 hover:border-[#1D4ED8] dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100'
             }`}
           >
             <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-            {cameraOpen ? 'Tắt Camera' : 'Mở Camera quét mã'}
+            {cameraOpen ? tr('Tắt Camera', 'Close Camera') : tr('Mở Camera quét mã', 'Scan with Camera')}
           </button>
         </div>
 
@@ -253,28 +296,33 @@ export function StocktakeAndReorderPanel({
           className="mt-3 flex flex-wrap gap-2"
         >
           <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
             <input
               type="text"
               value={scanInput}
               onChange={(e) => setScanInput(e.target.value)}
-              placeholder="Quét máy tít mã hoặc gõ SKU (VD: SOI-001) + Enter..."
-              className="h-10 w-full rounded-xl border border-slate-300 pl-9 pr-3 font-mono text-xs focus:border-[#1D4ED8] focus:outline-none"
+              placeholder={tr(
+                'Quét máy tít mã hoặc gõ SKU (VD: SOI-001) + Enter...',
+                'Scan barcode or type SKU (e.g. SOI-001) + Enter...',
+              )}
+              className="h-10 w-full rounded-xl border border-slate-300 pl-9 pr-3 font-mono text-xs focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
           <button
             type="submit"
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#141413] px-4 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#141413] px-4 text-xs font-bold text-white hover:bg-[#1D4ED8] dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-[#1D4ED8] dark:hover:text-white"
           >
             <Plus className="h-3.5 w-3.5" />
-            Quét +1
+            {tr('Quét +1', 'Scan +1')}
           </button>
         </form>
 
         {selectedProduct && (
-          <div className="mt-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-2 lg:grid-cols-4 dark:border-zinc-800 dark:bg-zinc-800/60 dark:text-zinc-100">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">Sản phẩm kiểm kê</label>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+                {tr('Sản phẩm kiểm kê', 'Product to Count')}
+              </label>
               <select
                 value={selectedProduct.id}
                 onChange={(e) => {
@@ -285,7 +333,7 @@ export function StocktakeAndReorderPanel({
                     setSelectedSize(p.sizes?.[0] || 'M');
                   }
                 }}
-                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100"
               >
                 {products.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -295,12 +343,14 @@ export function StocktakeAndReorderPanel({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">Màu sắc &amp; Size</label>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+                {tr('Màu sắc & Size', 'Color & Size')}
+              </label>
               <div className="grid grid-cols-2 gap-1.5">
                 <select
                   value={selectedColor}
                   onChange={(e) => setSelectedColor(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100"
                 >
                   {(selectedProduct.colors || [{ name: 'Đen', hex: '#141413' }]).map((c) => (
                     <option key={c.name} value={c.name}>{c.name}</option>
@@ -309,7 +359,7 @@ export function StocktakeAndReorderPanel({
                 <select
                   value={selectedSize}
                   onChange={(e) => setSelectedSize(e.target.value as SizeOption)}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100"
                 >
                   {(selectedProduct.sizes || ['S', 'M', 'L', 'XL']).map((sz) => (
                     <option key={sz} value={sz}>Size {sz}</option>
@@ -318,14 +368,15 @@ export function StocktakeAndReorderPanel({
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                Đếm thực tế (Hệ thống: <strong className="font-mono">{systemQtyCurrent}</strong>)
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+                {tr('Đếm thực tế (Hệ thống:', 'Physical Count (System:')}{' '}
+                <strong className="font-mono tabular-nums">{systemQtyCurrent}</strong>)
               </label>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => handleCountDelta(-1)}
-                  className="h-9 w-9 rounded-lg border border-slate-300 bg-white font-mono text-sm font-bold hover:border-slate-900"
+                  className="h-9 w-9 rounded-lg border border-slate-300 bg-white font-mono text-sm font-bold hover:border-slate-900 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100"
                 >
                   -
                 </button>
@@ -334,12 +385,12 @@ export function StocktakeAndReorderPanel({
                   min={0}
                   value={countedCurrent}
                   onChange={(e) => handleSetCounted(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-center font-mono text-xs font-bold tabular-nums"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-center font-mono text-xs font-bold tabular-nums dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100"
                 />
                 <button
                   type="button"
                   onClick={() => handleCountDelta(1)}
-                  className="h-9 w-9 rounded-lg border border-slate-300 bg-white font-mono text-sm font-bold hover:border-slate-900"
+                  className="h-9 w-9 rounded-lg border border-slate-300 bg-white font-mono text-sm font-bold hover:border-slate-900 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100"
                 >
                   +
                 </button>
@@ -354,37 +405,37 @@ export function StocktakeAndReorderPanel({
               >
                 <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 {applyingStocktake
-                  ? 'Đang chốt kho...'
-                  : `Chốt lệch (${stocktakeResult.changedCount} mã)`}
+                  ? tr('Đang chốt kho...', 'Applying...')
+                  : tr(`Chốt lệch (${stocktakeResult.changedCount} mã)`, `Apply Variance (${stocktakeResult.changedCount})`)}
               </button>
             </div>
           </div>
         )}
 
         {stocktakeResult.lines.length > 0 && (
-          <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+          <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200 dark:border-zinc-800">
             <table className="w-full min-w-[480px] text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:bg-zinc-800/70 dark:border-zinc-800 dark:text-zinc-300">
                 <tr>
-                  <th className="px-3 py-2">SKU / Sản phẩm</th>
-                  <th className="px-3 py-2">Biến thể</th>
-                  <th className="px-3 py-2 text-right">Hệ thống</th>
-                  <th className="px-3 py-2 text-right">Thực tế</th>
-                  <th className="px-3 py-2 text-right">Chênh lệch</th>
+                  <th className="px-3 py-2">{tr('SKU / Sản phẩm', 'SKU / Product')}</th>
+                  <th className="px-3 py-2">{tr('Biến thể', 'Variant')}</th>
+                  <th className="px-3 py-2 text-right">{tr('Hệ thống', 'System')}</th>
+                  <th className="px-3 py-2 text-right">{tr('Thực tế', 'Counted')}</th>
+                  <th className="px-3 py-2 text-right">{tr('Chênh lệch', 'Variance')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
                 {stocktakeResult.lines.map((line) => (
                   <tr key={`${line.productId}-${line.variantKey || 'all'}`}>
-                    <td className="px-3 py-2 font-medium text-slate-900">
-                      <span className="font-mono text-[#1D4ED8]">{line.sku}</span> · {line.name}
+                    <td className="px-3 py-2 font-medium text-slate-900 dark:text-zinc-100">
+                      <span className="font-mono text-[#1D4ED8] dark:text-blue-400">{line.sku}</span> · {line.name}
                     </td>
-                    <td className="px-3 py-2 text-slate-600">{line.variantKey?.replace('__', ' / ') || 'Tổng'}</td>
+                    <td className="px-3 py-2 text-slate-600 dark:text-zinc-400">{line.variantKey?.replace('__', ' / ') || tr('Tổng', 'Total')}</td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums">{line.systemQty}</td>
                     <td className="px-3 py-2 text-right font-mono font-bold tabular-nums">{line.actualQty}</td>
                     <td
                       className={`px-3 py-2 text-right font-mono font-bold tabular-nums ${
-                        line.delta > 0 ? 'text-emerald-700' : line.delta < 0 ? 'text-rose-700' : 'text-slate-400'
+                        line.delta > 0 ? 'text-emerald-700 dark:text-emerald-400' : line.delta < 0 ? 'text-rose-700 dark:text-rose-400' : 'text-slate-400 dark:text-zinc-500'
                       }`}
                     >
                       {line.delta > 0 ? `+${line.delta}` : line.delta}
@@ -397,60 +448,65 @@ export function StocktakeAndReorderPanel({
         )}
       </section>
 
-      {/* 2. Smart Reorder Suggestions based on 30-day velocity */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+      {/* 2. Reorder Suggestions based on 30-day velocity */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div className="w-full min-w-0 flex-1">
-            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
+            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words dark:text-zinc-50">
               <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-              <span className="min-w-0 flex-1">Gợi ý nhập hàng thông minh (theo tốc độ bán 30 ngày)</span>
+              <span className="min-w-0 flex-1">
+                {tr('Đề xuất nhập hàng (theo tốc độ bán 30 ngày)', '30-Day Velocity Reorder Suggestions')}
+              </span>
             </h2>
-            <p className="text-xs text-slate-500 break-words">
-              Tự động ước tính số ngày tồn kho còn lại và đề xuất số áo cần đặt xưởng để phủ đủ 30 ngày bán.
+            <p className="text-xs text-slate-500 break-words dark:text-zinc-400">
+              {tr(
+                'Tự động ước tính số ngày tồn kho còn lại và đề xuất số áo cần đặt xưởng để phủ đủ 30 ngày bán.',
+                'Estimates days of stock remaining and suggests reorder quantities to cover 30 days of sales.',
+              )}
             </p>
           </div>
         </div>
 
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[600px] text-left text-xs">
-            <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+            <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:bg-zinc-800/70 dark:border-zinc-800 dark:text-zinc-300">
               <tr>
-                <th className="px-3 py-2.5">Sản phẩm</th>
-                <th className="px-3 py-2.5 text-right">Bán 30 ngày</th>
-                <th className="px-3 py-2.5 text-right">Tồn hiện tại</th>
-                <th className="px-3 py-2.5 text-right">Ước tính còn</th>
-                <th className="px-3 py-2.5 text-right">Đề xuất nhập</th>
-                <th className="px-3 py-2.5 text-right">Thao tác</th>
+                <th className="px-3 py-2.5">{tr('Sản phẩm', 'Product')}</th>
+                <th className="px-3 py-2.5 text-right">{tr('Bán 30 ngày', '30d Sold')}</th>
+                <th className="px-3 py-2.5 text-right">{tr('Tồn hiện tại', 'In Stock')}</th>
+                <th className="px-3 py-2.5 text-right">{tr('Ước tính còn', 'Est. Cover')}</th>
+                <th className="px-3 py-2.5 text-right">{tr('Đề xuất nhập', 'Suggested')}</th>
+                <th className="px-3 py-2.5 text-right">{tr('Thao tác', 'Action')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
               {reorderSuggestions.slice(0, 12).map((s) => (
-                <tr key={s.productId} className="hover:bg-slate-50/60">
+                <tr key={s.productId} className="hover:bg-slate-50/60 dark:hover:bg-zinc-800/60">
                   <td className="px-3 py-2.5">
-                    <p className="font-semibold text-slate-900">{s.name}</p>
-                    <p className="font-mono text-[10px] text-slate-500">{s.sku}</p>
+                    <p className="font-semibold text-slate-900 dark:text-zinc-100">{s.name}</p>
+                    <p className="font-mono text-[10px] text-slate-500 dark:text-zinc-400">{s.sku}</p>
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                    {s.soldInWindow} ({s.dailyVelocity}/ngày)
+                    {s.soldInWindow} ({s.dailyVelocity}{tr('/ngày', '/day')})
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums">{s.currentStock}</td>
                   <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                    {s.daysOfCover !== null ? `${s.daysOfCover} ngày` : '—'}
+                    {s.daysOfCover !== null ? `${s.daysOfCover} ${tr('ngày', 'days')}` : '—'}
                   </td>
                   <td className="px-3 py-2.5 text-right">
                     {s.suggestedReorderQty > 0 ? (
                       <span
-                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] font-bold ${
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
                           s.urgency === 'critical'
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-amber-100 text-amber-800'
+                            ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                         }`}
                       >
-                        <AlertTriangle className="h-3 w-3" />+{s.suggestedReorderQty} áo
+                        <AlertTriangle className="h-3 w-3" />+{s.suggestedReorderQty} {tr('áo', 'pcs')}
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                        <CheckCircle2 className="h-3 w-3" /> Đủ bán
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3 w-3" /> {tr('Đủ bán', 'Healthy')}
                       </span>
                     )}
                   </td>
@@ -466,10 +522,10 @@ export function StocktakeAndReorderPanel({
                             reason: `Nhập hàng theo gợi ý 30 ngày (+${s.suggestedReorderQty})`,
                           })
                         }
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:border-blue-400 dark:hover:text-blue-400"
                       >
                         <RefreshCw className="h-3 w-3" />
-                        Nhập +{s.suggestedReorderQty}
+                        {tr(`Nhập +${s.suggestedReorderQty}`, `Restock +${s.suggestedReorderQty}`)}
                       </button>
                     )}
                   </td>

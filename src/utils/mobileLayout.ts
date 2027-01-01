@@ -1,3 +1,5 @@
+import type { AppLanguage } from './localeDetection';
+
 export interface ShopFilterSnapshot {
   fit: string;
   size: string;
@@ -18,7 +20,16 @@ export function countActiveShopFilters(filters: ShopFilterSnapshot): number {
   return count;
 }
 
-export function formatMobileSummaryCount(totalQty: number, itemCount: number): string {
+export function formatMobileSummaryCount(
+  totalQty: number,
+  itemCount: number,
+  lang: AppLanguage = 'vi',
+): string {
+  if (lang === 'en') {
+    if (totalQty <= 0) return '0 items';
+    if (totalQty === itemCount) return `${itemCount} ${itemCount === 1 ? 'style' : 'styles'}`;
+    return `${totalQty} tees (${itemCount} ${itemCount === 1 ? 'style' : 'styles'})`;
+  }
   if (totalQty <= 0) return '0 sản phẩm';
   if (totalQty === itemCount) return `${itemCount} mẫu áo`;
   return `${totalQty} áo (${itemCount} mẫu)`;
@@ -31,20 +42,24 @@ export interface StudioShelfTabItem {
   label: string;
 }
 
-export function resolveStudioShelfTabs(counts: {
-  dropCount: number;
-  ootdCount: number;
-  productCount: number;
-}): StudioShelfTabItem[] {
+export function resolveStudioShelfTabs(
+  counts: {
+    dropCount: number;
+    ootdCount: number;
+    productCount: number;
+  },
+  lang: AppLanguage = 'vi',
+): StudioShelfTabItem[] {
+  const isEn = lang === 'en';
   const tabs: StudioShelfTabItem[] = [];
   if (counts.dropCount > 0) {
-    tabs.push({ key: 'preorder', label: 'Đợt Drop Sắp Ra' });
+    tabs.push({ key: 'preorder', label: isEn ? 'Upcoming Drops' : 'Đợt Drop Sắp Ra' });
   }
   if (counts.ootdCount >= 2) {
-    tabs.push({ key: 'ootd', label: 'Cộng đồng OOTD' });
+    tabs.push({ key: 'ootd', label: isEn ? 'OOTD Community' : 'Cộng đồng OOTD' });
   }
   if (counts.productCount > 0) {
-    tabs.push({ key: 'fit', label: 'Chọn Fit & Đặt Nhóm' });
+    tabs.push({ key: 'fit', label: isEn ? 'Fit Guide & Group Orders' : 'Chọn Fit & Đặt Nhóm' });
   }
   return tabs;
 }

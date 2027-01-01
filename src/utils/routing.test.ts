@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractCareSkuFromPath, getPathForRoute, resolveAppRoute } from './routing';
+import {
+  extractCareSkuFromPath,
+  getPathForRoute,
+  isOpsPortalPath,
+  isStorefrontDarkPath,
+  resolveAppRoute,
+} from './routing';
 
 test('resolveAppRoute routes / and storefront paths to store', () => {
   assert.equal(resolveAppRoute('/'), 'store');
@@ -55,6 +61,15 @@ test('resolveAppRoute routes /care and /care/:sku to care guide page', () => {
   assert.equal(extractCareSkuFromPath('/'), '');
 });
 
+test('resolveAppRoute routes /tra-cuu and /track to order tracking page', () => {
+  assert.equal(resolveAppRoute('/tra-cuu'), 'track');
+  assert.equal(resolveAppRoute('/tra-cuu/'), 'track');
+  assert.equal(resolveAppRoute('/tra-cuu/SOI-1234'), 'track');
+  assert.equal(resolveAppRoute('/track'), 'track');
+  assert.equal(resolveAppRoute('/track-order'), 'track');
+  assert.equal(resolveAppRoute('/TRACK'), 'track');
+});
+
 test('getPathForRoute returns canonical pathnames', () => {
   assert.equal(getPathForRoute('store'), '/');
   assert.equal(getPathForRoute('admin'), '/admin');
@@ -62,4 +77,29 @@ test('getPathForRoute returns canonical pathnames', () => {
   assert.equal(getPathForRoute('attendance'), '/cham-cong');
   assert.equal(getPathForRoute('affiliate'), '/affiliate');
   assert.equal(getPathForRoute('care'), '/care');
+  assert.equal(getPathForRoute('track'), '/tra-cuu');
 });
+
+test('isOpsPortalPath and isStorefrontDarkPath isolate portal and storefront dark scopes strictly', () => {
+  assert.equal(isStorefrontDarkPath('/'), true);
+  assert.equal(isStorefrontDarkPath('/tra-cuu'), true);
+  assert.equal(isStorefrontDarkPath('/tra-cuu/SOI-1234'), true);
+  assert.equal(isStorefrontDarkPath('/care'), false);
+  assert.equal(isStorefrontDarkPath('/admin'), false);
+  assert.equal(isStorefrontDarkPath('/staff'), false);
+  assert.equal(isStorefrontDarkPath('/pos'), false);
+  assert.equal(isStorefrontDarkPath('/cham-cong'), false);
+  assert.equal(isStorefrontDarkPath('/kol'), false);
+
+  assert.equal(isOpsPortalPath('/'), false);
+  assert.equal(isOpsPortalPath('/tra-cuu'), false);
+  assert.equal(isOpsPortalPath('/care'), false);
+  assert.equal(isOpsPortalPath('/admin'), true);
+  assert.equal(isOpsPortalPath('/staff'), true);
+  assert.equal(isOpsPortalPath('/pos'), true);
+  assert.equal(isOpsPortalPath('/cham-cong'), true);
+  assert.equal(isOpsPortalPath('/chamcong'), true);
+  assert.equal(isOpsPortalPath('/kol'), true);
+  assert.equal(isOpsPortalPath('/affiliate'), true);
+});
+

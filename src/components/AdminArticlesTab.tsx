@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useI18n } from '../contexts/LanguageContext';
 import { emitStoreArticlesUpdated } from '../hooks/useStoreExtensions';
 import {
   buildPublicDriveImageUrl,
@@ -38,6 +39,13 @@ const DEFAULT_CATEGORIES = [
   'Chất liệu & Bảo quản',
   'Câu chuyện thương hiệu',
 ];
+
+const CATEGORY_LABELS_EN: Record<string, string> = {
+  'Xu hướng thời trang': 'Fashion Trends',
+  'Phối đồ & Tips': 'Styling & Tips',
+  'Chất liệu & Bảo quản': 'Fabric & Care',
+  'Câu chuyện thương hiệu': 'Brand Story',
+};
 
 async function readFileAsOptimizedDataUrl(file: File): Promise<string> {
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
@@ -77,6 +85,9 @@ async function readFileAsOptimizedDataUrl(file: File): Promise<string> {
 
 export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
   const { getAdminAuthHeaders } = useApp();
+  const { tr, language } = useI18n();
+  const dateLocale = language === 'en' ? 'en-US' : 'vi-VN';
+  const categoryLabel = (cat: string) => (language === 'en' ? CATEGORY_LABELS_EN[cat] || cat : cat);
   const [articles, setArticles] = useState<JournalArticle[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
@@ -108,7 +119,7 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
         return nextList;
       }
     } catch {
-      notify('Không thể tải danh sách bài viết.', 'error');
+      notify(tr('Không thể tải danh sách bài viết.', 'Could not load articles.'), 'error');
     } finally {
       setLoading(false);
     }
@@ -158,11 +169,11 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
 
   const handleCoverUploadToDrive = async (file: File, forcePrompt = false) => {
     if (!/^image\/(jpeg|jpg|png|webp)$/i.test(file.type)) {
-      notify('Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WebP.', 'error');
+      notify(tr('Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WebP.', 'Only JPG, PNG, or WebP images are supported.'), 'error');
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      notify('Dung lượng ảnh tối đa là 10MB.', 'error');
+      notify(tr('Dung lượng ảnh tối đa là 10MB.', 'Maximum image size is 10MB.'), 'error');
       return;
     }
     setUploadingCover(true);
@@ -186,12 +197,12 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
         makePublic: true,
       });
       if (!uploaded.id) {
-        throw new Error('Google Drive không trả về mã tệp ảnh.');
+        throw new Error(tr('Google Drive không trả về mã tệp ảnh.', 'Google Drive did not return a file ID.'));
       }
       const publicUrl = buildPublicDriveImageUrl(uploaded.id);
       setCoverImageUrl(publicUrl);
       setCoverPreviewFailed(false);
-      notify('Đã tải ảnh bìa lên Google Drive. Bấm Lưu để áp dụng.', 'success');
+      notify(tr('Đã tải ảnh bìa lên Google Drive. Bấm Lưu để áp dụng.', 'Cover uploaded to Google Drive. Click Save to apply.'), 'success');
     } catch (err) {
       if (err instanceof DriveAuthError) {
         setDriveReconnectNeeded(true);
@@ -212,7 +223,7 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
   const handleSubmitArticle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !content.trim()) {
-      notify('Vui lòng nhập tiêu đề và nội dung bài viết.', 'error');
+      notify(tr('Vui lòng nhập tiêu đề và nội dung bài viết.', 'Please enter both a title and article content.'), 'error');
       return;
     }
     const normalizedCover = coverImageUrl.trim() ? normalizeDriveShareImageUrl(coverImageUrl.trim()) : '';
@@ -240,7 +251,9 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
       if (resp.ok) {
         const resData = (await resp.json().catch(() => ({}))) as { article?: JournalArticle };
         notify(
-          isEditing ? 'Đã cập nhật bài viết thành công!' : 'Đã đăng bài viết mới thành công!',
+          isEditing
+            ? tr('Đã cập nhật bài viết thành công!', 'Article updated successfully.')
+            : tr('Đã đăng bài viết mới thành công!', 'Article published successfully.'),
           'success',
         );
         setShowModal(false);
@@ -263,12 +276,15 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
       } else {
         const err = await resp.json().catch(() => ({}));
         notify(
-          err.error || (isEditing ? 'Không thể cập nhật bài viết.' : 'Không thể đăng bài viết.'),
+          err.error ||
+            (isEditing
+              ? tr('Không thể cập nhật bài viết.', 'Could not update article.')
+              : tr('Không thể đăng bài viết.', 'Could not publish article.')),
           'error',
         );
       }
     } catch {
-      notify('Lỗi kết nối máy chủ khi lưu bài viết.', 'error');
+      notify(tr('Lỗi kết nối máy chủ khi lưu bài viết.', 'Server connection error while saving article.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -282,15 +298,15 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
         headers,
       });
       if (resp.ok) {
-        notify('Đã xóa bài viết.', 'info');
+        notify(tr('Đã xóa bài viết.', 'Article deleted.'), 'info');
         const refreshed = await fetchArticles();
         emitStoreArticlesUpdated(refreshed || undefined);
       } else {
         const err = await resp.json().catch(() => ({}));
-        notify(err.error || 'Không thể xóa bài viết.', 'error');
+        notify(err.error || tr('Không thể xóa bài viết.', 'Could not delete article.'), 'error');
       }
     } catch {
-      notify('Lỗi khi xóa bài viết.', 'error');
+      notify(tr('Lỗi khi xóa bài viết.', 'Error deleting article.'), 'error');
     }
   };
 
@@ -306,12 +322,15 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900 sm:text-2xl">
-            <BookOpen className="h-6 w-6 shrink-0 text-[#1D4ED8]" />
-            Quản lý Bài viết &amp; Tạp chí (Blog / Journal)
+          <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900 sm:text-2xl dark:text-zinc-100">
+            <BookOpen className="h-6 w-6 shrink-0 text-[#1D4ED8] dark:text-blue-400" />
+            {tr('Quản lý Bài viết & Tạp chí (Blog / Journal)', 'Articles & Journal Management')}
           </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Dành cho Quản lý &amp; Chủ shop · Đăng, chỉnh sửa bài viết phong cách, cẩm nang phối đồ và tin tức thời trang
+          <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+            {tr(
+              'Dành cho Quản lý & Chủ shop · Đăng, chỉnh sửa bài viết phong cách, cẩm nang phối đồ và tin tức thời trang',
+              'For Managers & Owners · Publish and edit style guides, lookbooks, and brand stories',
+            )}
           </p>
         </div>
         <button
@@ -320,18 +339,21 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
           className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-[#1E40AF]"
         >
           <Plus className="h-4 w-4" />
-          Đăng bài viết mới
+          {tr('Đăng bài viết mới', 'New Article')}
         </button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {loading ? (
-          <div className="col-span-full w-full py-12 text-center text-sm text-slate-400">
-            Đang tải danh sách bài viết...
+          <div className="col-span-full w-full py-12 text-center text-sm text-slate-400 dark:text-zinc-500">
+            {tr('Đang tải danh sách bài viết...', 'Loading articles...')}
           </div>
         ) : articles.length === 0 ? (
-          <div className="col-span-full w-full rounded-2xl border border-dashed border-slate-200 bg-white py-12 px-4 text-center text-sm text-slate-400">
-            Chưa có bài viết nào được đăng. Bấm &ldquo;Đăng bài viết mới&rdquo; để tạo bài đầu tiên.
+          <div className="col-span-full w-full rounded-2xl border border-dashed border-slate-200 bg-white py-12 px-4 text-center text-sm text-slate-400 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-400">
+            {tr(
+              'Chưa có bài viết nào được đăng. Bấm "Đăng bài viết mới" để tạo bài đầu tiên.',
+              'No articles published yet. Click "New Article" to create your first post.',
+            )}
           </div>
         ) : (
           articles.map((art) => {
@@ -342,13 +364,13 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
             return (
               <div
                 key={art.id}
-                className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs"
+                className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100"
               >
-                <div className="relative aspect-[16/9] w-full overflow-hidden rounded-t-xl bg-slate-100">
+                <div className="relative aspect-[16/9] w-full overflow-hidden rounded-t-xl bg-slate-100 dark:bg-zinc-800 dark:text-zinc-100">
                   {showFallback ? (
-                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-slate-100 text-slate-400">
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-slate-100 text-slate-400 dark:bg-zinc-800/80 dark:text-zinc-500">
                       <ImageOff className="h-7 w-7" aria-hidden="true" />
-                      <span className="text-[11px] font-medium">Chưa có ảnh bìa</span>
+                      <span className="text-[11px] font-medium">{tr('Chưa có ảnh bìa', 'No cover image')}</span>
                     </div>
                   ) : (
                     <img
@@ -364,39 +386,39 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                   )}
                 </div>
                 <div className="flex flex-1 flex-col p-4">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span className="truncate rounded-full bg-blue-50 px-2 py-0.5 font-semibold text-[#1D4ED8]">
-                      {art.category}
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                    <span className="truncate rounded-full bg-blue-50 px-2 py-0.5 font-semibold text-[#1D4ED8] dark:bg-blue-500/15 dark:text-blue-300">
+                      {categoryLabel(art.category)}
                     </span>
-                    <span className="flex shrink-0 items-center gap-1">
+                    <span className="flex shrink-0 items-center gap-1 tabular-nums">
                       <Clock className="h-3 w-3" />
-                      {art.readTimeMin} phút đọc
+                      {art.readTimeMin} {tr('phút đọc', 'min read')}
                     </span>
                   </div>
-                  <h3 className="mt-2 line-clamp-2 text-sm font-bold text-slate-900">{art.title}</h3>
-                  <p className="mt-1 line-clamp-2 flex-1 text-xs text-slate-600">{art.excerpt}</p>
-                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-400">
-                    <span className="shrink-0">
+                  <h3 className="mt-2 line-clamp-2 text-sm font-bold text-slate-900 dark:text-zinc-100">{art.title}</h3>
+                  <p className="mt-1 line-clamp-2 flex-1 text-xs text-slate-600 dark:text-zinc-400">{art.excerpt}</p>
+                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-400 dark:border-zinc-800 dark:text-zinc-500">
+                    <span className="shrink-0 tabular-nums">
                       {Number.isFinite(Date.parse(art.publishedAt))
-                        ? new Date(art.publishedAt).toLocaleDateString('vi-VN')
-                        : 'Vừa đăng'}
+                        ? new Date(art.publishedAt).toLocaleDateString(dateLocale)
+                        : tr('Vừa đăng', 'Just published')}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => openEditModal(art)}
-                        className="inline-flex h-8 items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100"
+                        className="inline-flex h-8 items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
                       >
                         <Pencil className="h-3 w-3" aria-hidden="true" />
-                        Sửa bài
+                        {tr('Sửa bài', 'Edit')}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleDeleteArticle(art.id)}
-                        className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-100 hover:text-rose-700"
+                        className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-100 hover:text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
                       >
                         <Trash2 className="h-3 w-3" aria-hidden="true" />
-                        Xóa bài
+                        {tr('Xóa bài', 'Delete')}
                       </button>
                     </div>
                   </div>
@@ -414,21 +436,21 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
             onClick={closeModal}
             role="dialog"
             aria-modal="true"
-            aria-label={editingArticle ? 'Chỉnh sửa bài viết' : 'Đăng bài viết mới'}
+            aria-label={editingArticle ? tr('Chỉnh sửa bài viết', 'Edit Article') : tr('Đăng bài viết mới', 'New Article')}
           >
             <div
-              className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-6"
+              className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-6 dark:bg-zinc-900 dark:text-zinc-100"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h3 className="text-base font-bold text-slate-900">
-                  {editingArticle ? 'Chỉnh sửa bài viết' : 'Đăng bài viết mới'}
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-zinc-800">
+                <h3 className="text-base font-bold text-slate-900 dark:text-zinc-100">
+                  {editingArticle ? tr('Chỉnh sửa bài viết', 'Edit Article') : tr('Đăng bài viết mới', 'New Article')}
                 </h3>
                 <button
                   type="button"
                   onClick={closeModal}
-                  aria-label="Đóng biểu mẫu bài viết"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                  aria-label={tr('Đóng biểu mẫu bài viết', 'Close article form')}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -436,8 +458,8 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
 
               <form onSubmit={handleSubmitArticle} className="mt-4 space-y-3.5">
                 <div>
-                  <label htmlFor="article-title" className="mb-1 block text-xs font-semibold text-slate-700">
-                    Tiêu đề bài viết *
+                  <label htmlFor="article-title" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                    {tr('Tiêu đề bài viết *', 'Article Title *')}
                   </label>
                   <input
                     id="article-title"
@@ -445,32 +467,32 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                     required
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Ví dụ: Bí quyết phối đồ cùng áo thun Oversize tôn dáng"
-                    className="h-11 w-full rounded-lg border border-slate-300 px-3 text-base focus:border-[#1D4ED8] focus:outline-none sm:text-sm"
+                    placeholder={tr('Ví dụ: Bí quyết phối đồ cùng áo thun Oversize tôn dáng', 'e.g. How to style an oversized tee effortlessly')}
+                    className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 focus:border-[#1D4ED8] focus:outline-none sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="article-category" className="mb-1 block text-xs font-semibold text-slate-700">
-                      Chuyên mục
+                    <label htmlFor="article-category" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                      {tr('Chuyên mục', 'Category')}
                     </label>
                     <select
                       id="article-category"
                       value={category}
                       onChange={(e) => setCategory(e.target.value)}
-                      className="h-11 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-base focus:border-[#1D4ED8] focus:outline-none sm:text-sm"
+                      className="h-11 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-base text-slate-900 focus:border-[#1D4ED8] focus:outline-none sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                     >
                       {categoryOptions.map((cat) => (
                         <option key={cat} value={cat}>
-                          {cat}
+                          {categoryLabel(cat)}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="article-read-time" className="mb-1 block text-xs font-semibold text-slate-700">
-                      Thời gian đọc (phút)
+                    <label htmlFor="article-read-time" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                      {tr('Thời gian đọc (phút)', 'Read Time (min)')}
                     </label>
                     <input
                       id="article-read-time"
@@ -479,14 +501,14 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                       max={30}
                       value={readTimeMin}
                       onChange={(e) => setReadTimeMin(e.target.value)}
-                      className="h-11 w-full rounded-lg border border-slate-300 px-3 font-mono text-base focus:border-[#1D4ED8] focus:outline-none sm:text-sm"
+                      className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-base tabular-nums text-slate-900 focus:border-[#1D4ED8] focus:outline-none sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                     />
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <label htmlFor="article-cover" className="block text-xs font-semibold text-slate-700">
-                    Ảnh bìa bài viết (Dán URL hoặc tải lên Google Drive)
+                  <label htmlFor="article-cover" className="block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                    {tr('Ảnh bìa bài viết (Dán URL hoặc tải lên Google Drive)', 'Cover Image (Paste URL or Upload to Google Drive)')}
                   </label>
                   <input
                     id="article-cover"
@@ -496,8 +518,8 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                       setCoverPreviewFailed(false);
                       setCoverImageUrl(e.target.value);
                     }}
-                    placeholder="https://... hoặc /..."
-                    className="h-11 w-full rounded-lg border border-slate-300 px-3 text-base focus:border-[#1D4ED8] focus:outline-none sm:text-sm"
+                    placeholder={tr('https://... hoặc /...', 'https://... or /...')}
+                    className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 focus:border-[#1D4ED8] focus:outline-none sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                   <div className="flex flex-wrap items-center gap-2">
                     <input
@@ -511,14 +533,14 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                       type="button"
                       disabled={uploadingCover}
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
                     >
                       <CloudUpload className="h-4 w-4" aria-hidden="true" />
                       {uploadingCover
-                        ? 'Đang tải lên Drive...'
+                        ? tr('Đang tải lên Drive...', 'Uploading to Drive...')
                         : driveReconnectNeeded
-                          ? 'Kết nối lại Google Drive'
-                          : 'Tải ảnh lên Google Drive'}
+                          ? tr('Kết nối lại Google Drive', 'Reconnect Google Drive')
+                          : tr('Tải ảnh lên Google Drive', 'Upload to Google Drive')}
                     </button>
                     {coverImageUrl.trim() && (
                       <button
@@ -527,24 +549,26 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                           setCoverImageUrl('');
                           setCoverPreviewFailed(false);
                         }}
-                        className="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                        className="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700"
                       >
-                        Xóa ảnh bìa
+                        {tr('Xóa ảnh bìa', 'Remove Cover')}
                       </button>
                     )}
                   </div>
-                  <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                  <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:bg-zinc-950 dark:border-zinc-800 dark:text-zinc-100">
                     {!normalizedPreviewUrl || coverPreviewFailed ? (
-                      <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-400">
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-400 dark:text-zinc-500">
                         <ImageOff className="h-6 w-6" aria-hidden="true" />
                         <span className="text-[11px] font-medium">
-                          {coverPreviewFailed ? 'Không tải được ảnh bìa từ URL này' : 'Chưa chọn ảnh bìa'}
+                          {coverPreviewFailed
+                            ? tr('Không tải được ảnh bìa từ URL này', 'Could not load cover from this URL')
+                            : tr('Chưa chọn ảnh bìa', 'No cover selected')}
                         </span>
                       </div>
                     ) : (
                       <img
                         src={normalizedPreviewUrl}
-                        alt="Xem trước ảnh bìa bài viết"
+                        alt={tr('Xem trước ảnh bìa bài viết', 'Article cover preview')}
                         referrerPolicy="no-referrer"
                         onError={() => setCoverPreviewFailed(true)}
                         className="h-full w-full object-cover"
@@ -554,22 +578,22 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                 </div>
 
                 <div>
-                  <label htmlFor="article-excerpt" className="mb-1 block text-xs font-semibold text-slate-700">
-                    Đoạn tóm tắt (Excerpt)
+                  <label htmlFor="article-excerpt" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                    {tr('Đoạn tóm tắt (Excerpt)', 'Excerpt')}
                   </label>
                   <textarea
                     id="article-excerpt"
                     rows={2}
                     value={excerpt}
                     onChange={(e) => setExcerpt(e.target.value)}
-                    placeholder="Tóm tắt ngắn 1-2 câu về bài viết..."
-                    className="w-full rounded-lg border border-slate-300 p-2.5 text-base focus:border-[#1D4ED8] focus:outline-none sm:text-sm"
+                    placeholder={tr('Tóm tắt ngắn 1-2 câu về bài viết...', 'Short 1-2 sentence summary...')}
+                    className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-base text-slate-900 focus:border-[#1D4ED8] focus:outline-none sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="article-content" className="mb-1 block text-xs font-semibold text-slate-700">
-                    Nội dung bài viết *
+                  <label htmlFor="article-content" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                    {tr('Nội dung bài viết *', 'Article Content *')}
                   </label>
                   <textarea
                     id="article-content"
@@ -577,8 +601,8 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                     rows={6}
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
-                    placeholder="Nội dung chi tiết bài viết..."
-                    className="w-full rounded-lg border border-slate-300 p-2.5 text-base focus:border-[#1D4ED8] focus:outline-none sm:text-sm"
+                    placeholder={tr('Nội dung chi tiết bài viết...', 'Full article content...')}
+                    className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-base text-slate-900 focus:border-[#1D4ED8] focus:outline-none sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                 </div>
 
@@ -586,9 +610,9 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                   <button
                     type="button"
                     onClick={closeModal}
-                    className="flex-1 rounded-lg border border-slate-300 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="flex-1 rounded-lg border border-slate-300 bg-white py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
                   >
-                    Hủy
+                    {tr('Hủy', 'Cancel')}
                   </button>
                   <button
                     type="submit"
@@ -596,10 +620,10 @@ export function AdminArticlesTab({ notify }: AdminArticlesTabProps) {
                     className="flex-1 rounded-lg bg-[#1D4ED8] py-2.5 text-xs font-bold text-white hover:bg-[#1E40AF] disabled:opacity-50"
                   >
                     {saving
-                      ? 'Đang lưu...'
+                      ? tr('Đang lưu...', 'Saving...')
                       : editingArticle
-                        ? 'Lưu cập nhật'
-                        : 'Xuất bản bài viết'}
+                        ? tr('Lưu cập nhật', 'Save Changes')
+                        : tr('Xuất bản bài viết', 'Publish Article')}
                   </button>
                 </div>
               </form>

@@ -65,35 +65,35 @@ export function AccountSuiteSection() {
   return (
     <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* #39 Fit Profile + #49 Badges + #13 Store Credit */}
-      <div className="rounded-2xl border border-[#E4E4E0] bg-white p-5 space-y-4">
+      <div className="space-y-4 rounded-2xl border border-[#E4E4E0] bg-white p-5 dark:border-zinc-800 dark:bg-[#111113] dark:text-zinc-100">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Ruler className="h-4 w-4 text-[#1D4ED8]" />
-            <h3 className="font-display text-sm font-bold text-[#141413]">
+            <Ruler className="h-4 w-4 text-[#1D4ED8] dark:text-blue-400" />
+            <h3 className="font-display text-sm font-bold text-[#141413] dark:text-zinc-50">
               Hồ sơ số đo (Fit Profile)
             </h3>
           </div>
-          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-[#1D4ED8]">
+          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-[#1D4ED8] dark:bg-blue-950/50 dark:text-blue-400">
             Gợi ý: Size {savedSize || previewSize}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
+        <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 dark:text-zinc-300">
           <label>
             Cao (cm)
-            <input type="number" value={heightCm} onChange={(e) => setHeightCm(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] px-2 font-mono" />
+            <input type="number" value={heightCm} onChange={(e) => setHeightCm(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] px-2 font-mono dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
           </label>
           <label>
             Nặng (kg)
-            <input type="number" value={weightKg} onChange={(e) => setWeightKg(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] px-2 font-mono" />
+            <input type="number" value={weightKg} onChange={(e) => setWeightKg(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] px-2 font-mono dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
           </label>
           <label>
             Vai (cm)
-            <input type="number" value={shoulderCm} onChange={(e) => setShoulderCm(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] px-2 font-mono" />
+            <input type="number" value={shoulderCm} onChange={(e) => setShoulderCm(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] px-2 font-mono dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
           </label>
           <label>
             Kiểu mặc
-            <select value={fitPref} onChange={(e) => setFitPref(e.target.value as 'slim' | 'regular' | 'oversized')} className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] bg-white px-2">
+            <select value={fitPref} onChange={(e) => setFitPref(e.target.value as 'slim' | 'regular' | 'oversized')} className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] bg-white px-2 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
               <option value="slim">Ôm vừa</option>
               <option value="regular">Tiêu chuẩn</option>
               <option value="oversized">Rộng thoải mái</option>
@@ -128,22 +128,22 @@ export function AccountSuiteSection() {
                 notify('Lỗi kết nối khi lưu hồ sơ số đo.', 'error');
               }
             }}
-            className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+            className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-zinc-200"
           >
             Lưu hồ sơ số đo
           </button>
 
-          <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">
+          <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
             <Wallet className="h-3.5 w-3.5" />
             Ví Store Credit: <span className="font-mono">{formatVND(walletBalance)}</span>
           </div>
         </div>
 
         {badges.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F0EFEA] pt-3">
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F0EFEA] pt-3 dark:border-zinc-800">
             <Award className="h-3.5 w-3.5 text-amber-500" />
             {badges.map((b) => (
-              <span key={b.code} className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+              <span key={b.code} className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
                 {b.label}
               </span>
             ))}
@@ -152,11 +152,11 @@ export function AccountSuiteSection() {
       </div>
 
       {/* #40 My Wardrobe + #14 Shareable Wishlist + #12 NPS Survey */}
-      <div className="rounded-2xl border border-[#E4E4E0] bg-white p-5 space-y-4">
+      <div className="space-y-4 rounded-2xl border border-[#E4E4E0] bg-white p-5 dark:border-zinc-800 dark:bg-[#111113] dark:text-zinc-100">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Shirt className="h-4 w-4 text-[#1D4ED8]" />
-            <h3 className="font-display text-sm font-bold text-[#141413]">
+            <Shirt className="h-4 w-4 text-[#1D4ED8] dark:text-blue-400" />
+            <h3 className="font-display text-sm font-bold text-[#141413] dark:text-zinc-50">
               Tủ đồ đã mua & Wishlist chia sẻ
             </h3>
           </div>
@@ -197,7 +197,7 @@ export function AccountSuiteSection() {
                 notify('Lỗi kết nối khi chia sẻ Wishlist.', 'error');
               }
             }}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E4E4E0] px-2.5 text-[11px] font-semibold text-[#141413] hover:border-[#141413]"
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E4E4E0] px-2.5 text-[11px] font-semibold text-[#141413] hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500"
           >
             <Heart className="h-3 w-3 text-rose-500" />
             Chia sẻ Wishlist ({wishlistIds.length})
@@ -205,8 +205,8 @@ export function AccountSuiteSection() {
         </div>
 
         {shareLink && (
-          <div className="flex items-center gap-2 rounded-lg bg-stone-50 px-3 py-1.5 text-[11px]">
-            <span className="truncate font-mono text-[#1D4ED8]">{shareLink}</span>
+          <div className="flex items-center gap-2 rounded-lg bg-stone-50 px-3 py-1.5 text-[11px] dark:bg-zinc-900">
+            <span className="truncate font-mono text-[#1D4ED8] dark:text-blue-400">{shareLink}</span>
             <button
               type="button"
               onClick={async () => {
@@ -219,7 +219,7 @@ export function AccountSuiteSection() {
                 }
               }}
               aria-label="Sao chép link wishlist"
-              className="shrink-0 text-stone-600 hover:text-black"
+              className="shrink-0 text-stone-600 hover:text-black dark:text-zinc-400 dark:hover:text-white"
             >
               <Copy className="h-3.5 w-3.5" />
             </button>
@@ -227,22 +227,22 @@ export function AccountSuiteSection() {
         )}
 
         {wardrobeItems.length === 0 ? (
-          <p className="text-xs text-[#5C5C58]">Chưa có áo nào trong tủ đồ. Các mẫu đã mua sẽ tự hiển thị tại đây.</p>
+          <p className="text-xs text-[#5C5C58] dark:text-zinc-400">Chưa có áo nào trong tủ đồ. Các mẫu đã mua sẽ tự hiển thị tại đây.</p>
         ) : (
           <div className="flex flex-wrap gap-1.5">
             {wardrobeItems.map((it, idx) => (
-              <span key={idx} className="rounded-lg bg-stone-100 px-2.5 py-1 text-[11px] text-stone-700">
+              <span key={idx} className="rounded-lg bg-stone-100 px-2.5 py-1 text-[11px] text-stone-700 dark:bg-zinc-800 dark:text-zinc-200">
                 {it.name} · {it.color} ({it.size})
               </span>
             ))}
           </div>
         )}
 
-        <div className="border-t border-[#F0EFEA] pt-3 space-y-2">
-          <p className="text-xs font-semibold text-[#141413]">Đánh giá nhanh trải nghiệm (NPS)</p>
+        <div className="space-y-2 border-t border-[#F0EFEA] pt-3 dark:border-zinc-800">
+          <p className="text-xs font-semibold text-[#141413] dark:text-zinc-100">Đánh giá nhanh trải nghiệm (NPS)</p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <input value={npsOrder} onChange={(e) => setNpsOrder(e.target.value)} placeholder="Mã đơn (tuỳ chọn)" className="h-8 rounded-lg border border-[#E4E4E0] px-2 text-xs" />
-            <select value={npsScore} onChange={(e) => setNpsScore(e.target.value)} className="h-8 rounded-lg border border-[#E4E4E0] bg-white px-2 text-xs">
+            <input value={npsOrder} onChange={(e) => setNpsOrder(e.target.value)} placeholder="Mã đơn (tuỳ chọn)" className="h-8 rounded-lg border border-[#E4E4E0] px-2 text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-500" />
+            <select value={npsScore} onChange={(e) => setNpsScore(e.target.value)} className="h-8 rounded-lg border border-[#E4E4E0] bg-white px-2 text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
               {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n}/10 điểm</option>)}
             </select>
             <button
@@ -275,7 +275,7 @@ export function AccountSuiteSection() {
               <Send className="h-3 w-3" /> Gửi
             </button>
           </div>
-          <input value={npsComment} onChange={(e) => setNpsComment(e.target.value)} placeholder="Góp ý ngắn để SỢI phục vụ bạn tốt hơn..." className="h-8 w-full rounded-lg border border-[#E4E4E0] px-2.5 text-xs" />
+          <input value={npsComment} onChange={(e) => setNpsComment(e.target.value)} placeholder="Góp ý ngắn để SỢI phục vụ bạn tốt hơn..." className="h-8 w-full rounded-lg border border-[#E4E4E0] px-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-500" />
         </div>
       </div>
     </div>

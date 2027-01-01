@@ -1,21 +1,22 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
+import { DemoBanner } from './components/DemoBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { applyScopedThemeToDocument } from './components/PortalThemeToggle';
 import { StorefrontApp } from './components/StorefrontApp';
 import { AppProvider } from './contexts/AppContext';
+import { BrandingProvider } from './contexts/BrandingContext';
+import { CurrencyProvider } from './contexts/CurrencyContext';
+import { DemoProvider, useDemoMode } from './contexts/DemoContext';
+import { LanguageProvider, useI18n } from './contexts/LanguageContext';
 import {
-  ADMIN_DOCUMENT_TITLE,
-  AFFILIATE_DOCUMENT_TITLE,
-  ATTENDANCE_DOCUMENT_TITLE,
-  CARE_DOCUMENT_TITLE,
   extractCareSkuFromPath,
-  POS_DOCUMENT_TITLE,
-  STAFF_DOCUMENT_TITLE,
   getPathForRoute,
   resolveAppRoute,
-  STORE_DOCUMENT_TITLE,
   type AppRoute,
 } from './utils/routing';
 import { resolvePwaPortalMeta } from './utils/pwaAndTheme';
+import { syncBaseSeoAndSchema } from './utils/seo';
+import { useBranding } from './contexts/BrandingContext';
 import type { GenZThemeId } from './utils/genzThemes';
 
 const AdminPortal = lazy(() =>
@@ -36,11 +37,18 @@ const AffiliateDashboard = lazy(() =>
 const CareGuidePage = lazy(() =>
   import('./components/CareGuidePage').then((m) => ({ default: m.CareGuidePage })),
 );
+const OrderTrackingPage = lazy(() =>
+  import('./components/OrderTrackingPage').then((m) => ({ default: m.OrderTrackingPage })),
+);
+const DemoPortalShowcase = lazy(() =>
+  import('./components/DemoPortalShowcase').then((m) => ({ default: m.DemoPortalShowcase })),
+);
 
 function RouteLoadingFallback() {
+  const { t } = useI18n();
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#FAF8F4] px-4 text-sm font-medium text-[#5C5C58]">
-      Đang tải trang...
+    <div className="flex min-h-screen items-center justify-center bg-[#FAF8F4] px-4 text-sm font-medium text-[#5C5C58] dark:bg-zinc-950 dark:text-zinc-400">
+      {t('common.loadingPage')}
     </div>
   );
 }
@@ -83,46 +91,56 @@ function syncPortalHeadTags(pathname: string) {
 }
 
 function AppRouter() {
+  const { language } = useI18n();
+  const { branding } = useBranding();
+  const { isDemoMode } = useDemoMode();
   const [pathname, setPathname] = useState<string>(() => window.location.pathname);
   const route: AppRoute = resolveAppRoute(pathname);
 
   useEffect(() => {
     const onPopState = () => {
-      setPathname(window.location.pathname);
+      const nextPath = window.location.pathname;
+      applyScopedThemeToDocument(nextPath);
+      setPathname(nextPath);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  useLayoutEffect(() => {
+    applyScopedThemeToDocument(pathname);
+  }, [route, pathname]);
+
   useEffect(() => {
     syncPortalHeadTags(pathname);
-    document.title =
-      route === 'admin'
-        ? ADMIN_DOCUMENT_TITLE
-        : route === 'pos'
-          ? POS_DOCUMENT_TITLE
-          : route === 'staff'
-            ? STAFF_DOCUMENT_TITLE
-            : route === 'attendance'
-              ? ATTENDANCE_DOCUMENT_TITLE
-              : route === 'affiliate'
-                ? AFFILIATE_DOCUMENT_TITLE
-                : route === 'care'
-                  ? CARE_DOCUMENT_TITLE
-                  : STORE_DOCUMENT_TITLE;
-  }, [route, pathname]);
+    syncBaseSeoAndSchema({
+      route,
+      pathname,
+      language,
+      brandName: branding.brandName,
+      logoUrl: branding.logoUrl,
+    });
+  }, [route, pathname, language, branding.brandName, branding.logoUrl]);
 
   const navigateTo = (next: AppRoute) => {
     const targetPath = getPathForRoute(next);
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({}, '', targetPath);
+    const search = isDemoMode ? '?demo=1' : '';
+    applyScopedThemeToDocument(targetPath);
+    if (window.location.pathname !== targetPath || window.location.search !== search) {
+      window.history.pushState({}, '', `${targetPath}${search}`);
     }
     setPathname(targetPath);
     window.scrollTo({ top: 0 });
   };
 
+  let content: React.ReactNode;
+
   if (route === 'admin') {
-    return (
+    content = isDemoMode ? (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <DemoPortalShowcase portal="admin" onExitToStore={() => navigateTo('store')} />
+      </Suspense>
+    ) : (
       <Suspense fallback={<RouteLoadingFallback />}>
         <AdminPortal
           onExitToStore={() => navigateTo('store')}
@@ -130,10 +148,12 @@ function AppRouter() {
         />
       </Suspense>
     );
-  }
-
-  if (route === 'pos') {
-    return (
+  } else if (route === 'pos') {
+    content = isDemoMode ? (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <DemoPortalShowcase portal="pos" onExitToStore={() => navigateTo('store')} />
+      </Suspense>
+    ) : (
       <Suspense fallback={<RouteLoadingFallback />}>
         <PosPortal
           onExitToStore={() => navigateTo('store')}
@@ -142,10 +162,12 @@ function AppRouter() {
         />
       </Suspense>
     );
-  }
-
-  if (route === 'staff') {
-    return (
+  } else if (route === 'staff') {
+    content = isDemoMode ? (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <DemoPortalShowcase portal="staff" onExitToStore={() => navigateTo('store')} />
+      </Suspense>
+    ) : (
       <Suspense fallback={<RouteLoadingFallback />}>
         <StaffPortal
           onExitToStore={() => navigateTo('store')}
@@ -153,10 +175,12 @@ function AppRouter() {
         />
       </Suspense>
     );
-  }
-
-  if (route === 'attendance') {
-    return (
+  } else if (route === 'attendance') {
+    content = isDemoMode ? (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <DemoPortalShowcase portal="attendance" onExitToStore={() => navigateTo('store')} />
+      </Suspense>
+    ) : (
       <Suspense fallback={<RouteLoadingFallback />}>
         <AttendancePortal
           onExitToStore={() => navigateTo('store')}
@@ -165,18 +189,18 @@ function AppRouter() {
         />
       </Suspense>
     );
-  }
-
-  if (route === 'affiliate') {
-    return (
+  } else if (route === 'affiliate') {
+    content = isDemoMode ? (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <DemoPortalShowcase portal="affiliate" onExitToStore={() => navigateTo('store')} />
+      </Suspense>
+    ) : (
       <Suspense fallback={<RouteLoadingFallback />}>
         <AffiliateDashboard onNavigateStore={() => navigateTo('store')} />
       </Suspense>
     );
-  }
-
-  if (route === 'care') {
-    return (
+  } else if (route === 'care') {
+    content = (
       <Suspense fallback={<RouteLoadingFallback />}>
         <CareGuidePage
           sku={extractCareSkuFromPath(pathname)}
@@ -184,17 +208,44 @@ function AppRouter() {
         />
       </Suspense>
     );
+  } else if (route === 'track') {
+    content = (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <OrderTrackingPage onBackToStore={() => navigateTo('store')} />
+      </Suspense>
+    );
+  } else {
+    content = <StorefrontApp />;
   }
 
-  return <StorefrontApp />;
+  return (
+    <>
+      <DemoBanner currentRoute={route} onNavigate={navigateTo} />
+      <ErrorBoundary
+        key={route}
+        portalName={route}
+        onResetToStore={route !== 'store' ? () => navigateTo('store') : undefined}
+      >
+        {content}
+      </ErrorBoundary>
+    </>
+  );
 }
 
 export default function App() {
   return (
     <ErrorBoundary>
-      <AppProvider>
-        <AppRouter />
-      </AppProvider>
+      <LanguageProvider>
+        <DemoProvider>
+          <AppProvider>
+            <BrandingProvider>
+              <CurrencyProvider>
+                <AppRouter />
+              </CurrencyProvider>
+            </BrandingProvider>
+          </AppProvider>
+        </DemoProvider>
+      </LanguageProvider>
     </ErrorBoundary>
   );
 }

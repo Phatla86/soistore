@@ -650,7 +650,45 @@ test('mergeAffiliatePayoutsForCloudSync deduplicates by id and keeps terminal st
   assert.equal(merged.find((p) => p.id === 'pay-2')?.status, 'paid');
 });
 
+test('buildKolLeaderboard excludes demo KOL records in live mode and preserves them when includeDemo is true', async () => {
+  const { buildKolLeaderboard } = await import('./features');
+  const sampleList = [
+    {
+      code: 'KOL-LINHCHI',
+      displayName: 'Linh Chi',
+      email: 'linhchi.kol@soistudio.vn',
+      revenueTotal: 90_000_000,
+      orders: 80,
+      commissionTotal: 9_000_000,
+      updatedAt: '2026-12-24T00:00:00Z',
+      clicks: 900,
+    },
+    {
+      code: 'DEMO10',
+      displayName: 'Demo Creator',
+      revenueTotal: 50_000_000,
+      orders: 40,
+      commissionTotal: 5_000_000,
+      updatedAt: '2026-12-24T00:00:00Z',
+      clicks: 500,
+    },
+    {
+      code: 'KOL-REAL01',
+      displayName: 'Real Partner',
+      email: 'partner@realshop.vn',
+      revenueTotal: 12_000_000,
+      orders: 11,
+      commissionTotal: 1_200_000,
+      updatedAt: '2026-12-24T00:00:00Z',
+      clicks: 120,
+    },
+  ];
 
+  const liveBoard = buildKolLeaderboard(sampleList);
+  assert.equal(liveBoard.length, 1);
+  assert.equal(liveBoard[0].code, 'KOL-REAL01');
 
-
-
+  const demoBoard = buildKolLeaderboard(sampleList, { includeDemo: true });
+  assert.equal(demoBoard.length, 3);
+  assert.equal(demoBoard[0].code, 'KOL-LINHCHI');
+});

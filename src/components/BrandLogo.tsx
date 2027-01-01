@@ -9,6 +9,7 @@ import {
 
 interface BrandLogoProps {
   brandName?: string;
+  logoUrl?: string;
   themeId?: GenZThemeId;
   /** Force white rounded container when placed on a dark surface (e.g., dark footer/header) */
   onDarkSurface?: boolean;
@@ -29,6 +30,7 @@ function readActiveThemeId(): GenZThemeId {
 
 export function BrandLogo({
   brandName,
+  logoUrl,
   themeId,
   onDarkSurface = false,
   size = 'default',
@@ -36,6 +38,10 @@ export function BrandLogo({
 }: BrandLogoProps) {
   const [observedTheme, setObservedTheme] = useState<GenZThemeId>(() => themeId || readActiveThemeId());
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [logoUrl]);
 
   useEffect(() => {
     if (themeId) {
@@ -63,10 +69,14 @@ export function BrandLogo({
 
   const activeTheme = themeId || observedTheme;
   const assets = getBrandAssets(activeTheme);
+  const customSrc = logoUrl?.trim() || '';
   const altText = brandName?.trim() || 'SỢI STORE';
   const heightCls = size === 'sm' ? 'h-7 sm:h-8' : 'h-8 sm:h-10';
 
-  if (failed) {
+  const isCustomBrandRename =
+    !customSrc && altText.toLocaleUpperCase('vi-VN') !== 'SỢI STORE';
+
+  if (failed || isCustomBrandRename) {
     return (
       <span
         className={`inline-flex shrink-0 items-center font-display text-lg font-black uppercase tracking-tight whitespace-nowrap sm:text-xl ${
@@ -78,10 +88,33 @@ export function BrandLogo({
     );
   }
 
+  if (customSrc) {
+    return (
+      <span
+        className={`inline-flex shrink-0 items-center gap-2 ${
+          onDarkSurface
+            ? 'rounded-lg border border-white/15 bg-zinc-100/95 px-2.5 py-1 text-[#141413]'
+            : 'text-[#141413] dark:rounded-lg dark:border dark:border-white/15 dark:bg-zinc-100/95 dark:px-2.5 dark:py-1 dark:text-[#141413]'
+        } ${className}`}
+      >
+        <img
+          src={customSrc}
+          alt={altText}
+          onError={() => setFailed(true)}
+          decoding="async"
+          className={`${heightCls} w-auto max-w-[140px] shrink-0 object-contain`}
+        />
+        <span className="font-display text-sm font-black uppercase tracking-tight whitespace-nowrap sm:text-base">
+          {altText}
+        </span>
+      </span>
+    );
+  }
+
   if (onDarkSurface) {
     return (
       <span
-        className={`inline-flex shrink-0 items-center rounded-[10px] bg-white px-2.5 py-1.5 ${className}`}
+        className={`inline-flex shrink-0 items-center rounded-lg border border-white/15 bg-zinc-100/95 px-2.5 py-1 ${className}`}
       >
         <img
           src={assets.logo}
@@ -98,7 +131,7 @@ export function BrandLogo({
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center dark:rounded-[10px] dark:bg-white dark:px-2.5 dark:py-1.5 ${className}`}
+      className={`inline-flex shrink-0 items-center dark:rounded-lg dark:border dark:border-white/15 dark:bg-zinc-100/95 dark:px-2.5 dark:py-1 ${className}`}
     >
       <img
         src={assets.logo}

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Layers, Paintbrush, ShoppingBag, Sparkles, X } from 'lucide-react';
+import { Check, Layers, Paintbrush, ShoppingBag, Tag, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { computeComboDiscount, formatVND } from '../utils/commerce';
+import { useCurrency } from '../contexts/CurrencyContext';
+import { useI18n } from '../contexts/LanguageContext';
+import { computeComboDiscount, formatColorLabel } from '../utils/commerce';
 import type { SizeOption } from '../types';
 import { BodyPortal } from './BodyPortal';
 import { ProductImage } from './ProductImage';
@@ -25,6 +27,9 @@ export function BundleBuilderModal({
   onClose,
   onOpenPrintStudio,
 }: BundleBuilderModalProps) {
+  const { language } = useI18n();
+  const { formatPrice } = useCurrency();
+  const isEn = language === 'en';
   const { products, shopInfo, addToCart, notify } = useApp();
 
   const availableProducts = useMemo(() => {
@@ -114,12 +119,19 @@ export function BundleBuilderModal({
         await addToCart(r.product, r.slot.size, r.slot.color, 1);
       }
       notify(
-        `Đã thêm Combo ${bundleCount} áo (tiết kiệm ${formatVND(combo.discount)}) vào giỏ hàng.`,
+        isEn
+          ? `Added ${bundleCount}-Tee Combo (saved ${formatPrice(combo.discount)}) to bag.`
+          : `Đã thêm Combo ${bundleCount} áo (tiết kiệm ${formatPrice(combo.discount)}) vào giỏ hàng.`,
         'success',
       );
       onClose();
     } catch {
-      notify('Không thể thêm Combo vào giỏ. Vui lòng thử lại.', 'error');
+      notify(
+        isEn
+          ? 'Could not add combo to bag. Please try again.'
+          : 'Không thể thêm Combo vào giỏ. Vui lòng thử lại.',
+        'error',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -129,222 +141,234 @@ export function BundleBuilderModal({
     <BodyPortal>
       <div
         className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="bundle-builder-title"
-    >
-      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white text-[#141413] shadow-2xl">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[#E4E4E0] px-6 py-4">
-          <div>
-            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
-              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-              Mix & Match Combo Builder
-            </p>
-            <h2 id="bundle-builder-title" className="mt-0.5 font-display text-xl font-extrabold">
-              Tự Phối Combo {bundleCount} Áo · Giảm ngay {bundleCount === 2 ? shopInfo.combo2DiscountPct : shopInfo.combo3DiscountPct}%
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng trình phối combo"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E4E4E0] text-[#52525B] hover:border-[#141413] hover:text-[#141413]"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Mode Switcher */}
-        <div className="border-b border-[#E4E4E0] bg-[#F7F7F5] px-6 py-3">
-          <div className="grid grid-cols-2 gap-2.5">
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bundle-builder-title"
+      >
+        <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white text-[#141413] shadow-2xl dark:border-zinc-800 dark:bg-[#111113] dark:text-zinc-100">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-4 border-b border-[#E4E4E0] px-6 py-4 dark:border-zinc-800">
+            <div>
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-400">
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                Mix &amp; Match Combo Builder
+              </p>
+              <h2 id="bundle-builder-title" className="mt-0.5 font-display text-xl font-extrabold dark:text-zinc-50">
+                {isEn
+                  ? `Build Your ${bundleCount}-Tee Combo · Save ${bundleCount === 2 ? shopInfo.combo2DiscountPct : shopInfo.combo3DiscountPct}%`
+                  : `Tự Phối Combo ${bundleCount} Áo · Giảm ngay ${bundleCount === 2 ? shopInfo.combo2DiscountPct : shopInfo.combo3DiscountPct}%`}
+              </h2>
+            </div>
             <button
               type="button"
-              onClick={() => setBundleCount(2)}
-              className={`flex h-11 items-center justify-between rounded-xl border px-4 text-xs font-bold transition-colors ${
-                bundleCount === 2
-                  ? 'border-[#141413] bg-[#141413] text-white'
-                  : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
-              }`}
+              onClick={onClose}
+              aria-label={isEn ? 'Close combo builder' : 'Đóng trình phối combo'}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E4E4E0] text-[#52525B] hover:border-[#141413] hover:text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-white"
             >
-              <span>Combo 2 Áo Tự Chọn</span>
-              <span className="font-mono text-[#60A5FA]">-{shopInfo.combo2DiscountPct}%</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setBundleCount(3)}
-              className={`flex h-11 items-center justify-between rounded-xl border px-4 text-xs font-bold transition-colors ${
-                bundleCount === 3
-                  ? 'border-[#141413] bg-[#141413] text-white'
-                  : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
-              }`}
-            >
-              <span>Combo 3 Áo Tự Chọn</span>
-              <span className="font-mono text-[#60A5FA]">-{shopInfo.combo3DiscountPct}%</span>
+              <X className="h-4 w-4" />
             </button>
           </div>
-        </div>
 
-        {/* Slot Rows */}
-        <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5">
-          {resolvedSlots.map(({ slot, product }, idx) => {
-            if (!product) return null;
-            const sizesForProduct = product.sizes.length > 0 ? product.sizes : ALL_SIZES;
-            return (
-              <div
-                key={`bundle-slot-${idx}`}
-                className="flex flex-col gap-3 rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] p-3.5 sm:flex-row sm:items-center"
-              >
-                <div className="flex items-center gap-3 sm:w-5/12">
-                  <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-[#E4E4E0] bg-white">
-                    <ProductImage
-                      src={product.imageUrl}
-                      alt={product.name}
-                      className="h-full w-full"
-                    />
-                    <span className="absolute left-1 top-1 rounded bg-[#141413] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                      #{idx + 1}
-                    </span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <label className="block text-[11px] font-semibold text-[#52525B]">
-                      Mẫu áo #{idx + 1}
-                    </label>
-                    <select
-                      value={product.id}
-                      onChange={(e) => updateSlot(idx, { productId: e.target.value })}
-                      aria-label={`Chọn mẫu áo số ${idx + 1}`}
-                      className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] bg-white px-2.5 text-xs font-semibold text-[#141413]"
-                    >
-                      {availableProducts.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} — {formatVND(p.price)}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="mt-1 font-mono text-xs font-bold text-[#1D4ED8] tabular-nums">
-                      {formatVND(product.price)}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Color & Size Pickers */}
-                <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <span className="block text-[11px] font-semibold text-[#52525B]">
-                      Màu: <strong className="text-[#141413]">{slot.color}</strong>
-                    </span>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {product.colors.map((c) => {
-                        const selected = slot.color === c.name;
-                        return (
-                          <button
-                            key={c.name}
-                            type="button"
-                            onClick={() => updateSlot(idx, { color: c.name })}
-                            title={c.name}
-                            aria-label={`Áo #${idx + 1} màu ${c.name}`}
-                            className={`inline-flex h-8 w-8 items-center justify-center rounded-full border-2 transition-transform ${
-                              selected ? 'scale-105 border-[#1D4ED8]' : 'border-[#E4E4E0]'
-                            }`}
-                            style={{ backgroundColor: c.hex }}
-                          >
-                            {selected && (
-                              <Check
-                                className={`h-3.5 w-3.5 ${
-                                  c.hex.toLowerCase() === '#ffffff' || c.hex.toLowerCase() === '#f4f4f0'
-                                    ? 'text-[#141413]'
-                                    : 'text-white'
-                                }`}
-                              />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className="block text-[11px] font-semibold text-[#52525B]">
-                      Kích cỡ
-                    </span>
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {sizesForProduct.map((sz) => {
-                        const selected = slot.size === sz;
-                        return (
-                          <button
-                            key={sz}
-                            type="button"
-                            onClick={() => updateSlot(idx, { size: sz })}
-                            className={`inline-flex h-8 min-w-[2.25rem] items-center justify-center rounded-lg border px-2 font-mono text-xs font-bold transition-colors ${
-                              selected
-                                ? 'border-[#141413] bg-[#141413] text-white'
-                                : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]'
-                            }`}
-                          >
-                            {sz}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-
-          {onOpenPrintStudio && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[#E4E4E0] bg-white px-4 py-3 text-xs">
-              <span className="text-[#52525B]">
-                Muốn in tên, câu slogan hoặc logo riêng lên áo?
-              </span>
+          {/* Mode Switcher */}
+          <div className="border-b border-[#E4E4E0] bg-[#F7F7F5] px-6 py-3 dark:border-zinc-800 dark:bg-[#18181B]">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenPrintStudio();
-                }}
-                className="inline-flex items-center gap-1.5 font-bold text-[#1D4ED8] hover:underline"
+                onClick={() => setBundleCount(2)}
+                className={`flex h-11 items-center justify-between rounded-xl border px-4 text-xs font-bold transition-colors ${
+                  bundleCount === 2
+                    ? 'border-[#141413] bg-[#141413] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]'
+                    : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500'
+                }`}
               >
-                <Paintbrush className="h-3.5 w-3.5" aria-hidden="true" />
-                Mở Studio In Theo Yêu Cầu
+                <span>{isEn ? '2-Tee Combo' : 'Combo 2 Áo Tự Chọn'}</span>
+                <span className={`font-mono ${bundleCount === 2 ? 'text-[#60A5FA] dark:text-blue-600' : 'text-[#1D4ED8] dark:text-blue-400'}`}>-{shopInfo.combo2DiscountPct}%</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBundleCount(3)}
+                className={`flex h-11 items-center justify-between rounded-xl border px-4 text-xs font-bold transition-colors ${
+                  bundleCount === 3
+                    ? 'border-[#141413] bg-[#141413] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]'
+                    : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500'
+                }`}
+              >
+                <span>{isEn ? '3-Tee Combo' : 'Combo 3 Áo Tự Chọn'}</span>
+                <span className={`font-mono ${bundleCount === 3 ? 'text-[#60A5FA] dark:text-blue-600' : 'text-[#1D4ED8] dark:text-blue-400'}`}>-{shopInfo.combo3DiscountPct}%</span>
               </button>
             </div>
-          )}
-        </div>
+          </div>
 
-        {/* Footer */}
-        <div className="border-t border-[#E4E4E0] bg-white px-6 py-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <div className="flex items-center gap-2 text-xs text-[#52525B]">
-                <span>Tạm tính ({bundleCount} áo):</span>
-                <span className="font-mono line-through tabular-nums">{formatVND(subtotal)}</span>
-                {combo.discount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded bg-[#EFF6FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#1D4ED8] tabular-nums">
-                    <Sparkles className="h-3 w-3" aria-hidden="true" />
-                    Giảm {formatVND(combo.discount)}
-                  </span>
-                )}
+          {/* Slot Rows */}
+          <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5">
+            {resolvedSlots.map(({ slot, product }, idx) => {
+              if (!product) return null;
+              const sizesForProduct = product.sizes.length > 0 ? product.sizes : ALL_SIZES;
+              return (
+                <div
+                  key={`bundle-slot-${idx}`}
+                  className="flex flex-col gap-3 rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] p-3.5 sm:flex-row sm:items-center dark:border-zinc-800 dark:bg-[#18181B]"
+                >
+                  <div className="flex items-center gap-3 sm:w-5/12">
+                    <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-[#E4E4E0] bg-white dark:border-zinc-700 dark:bg-zinc-900">
+                      <ProductImage
+                        src={product.imageUrl}
+                        alt={product.name}
+                        className="h-full w-full"
+                      />
+                      <span className="absolute left-1 top-1 rounded bg-[#141413] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white dark:bg-zinc-950">
+                        #{idx + 1}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <label className="block text-[11px] font-semibold text-[#52525B] dark:text-zinc-400">
+                        {isEn ? `Tee #${idx + 1}` : `Mẫu áo #${idx + 1}`}
+                      </label>
+                      <select
+                        value={product.id}
+                        onChange={(e) => updateSlot(idx, { productId: e.target.value })}
+                        aria-label={isEn ? `Select tee #${idx + 1}` : `Chọn mẫu áo số ${idx + 1}`}
+                        className="mt-1 h-9 w-full rounded-lg border border-[#E4E4E0] bg-white px-2.5 text-xs font-semibold text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                      >
+                        {availableProducts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — {formatPrice(p.price)}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 font-mono text-xs font-bold text-[#1D4ED8] tabular-nums dark:text-blue-400">
+                        {formatPrice(product.price)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Color & Size Pickers */}
+                  <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <span className="block text-[11px] font-semibold text-[#52525B] dark:text-zinc-400">
+                        {isEn ? 'Color:' : 'Màu:'}{' '}
+                        <strong className="text-[#141413] dark:text-zinc-100">{formatColorLabel(slot.color, language)}</strong>
+                      </span>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {product.colors.map((c) => {
+                          const selected = slot.color === c.name;
+                          const label = formatColorLabel(c.name, language);
+                          return (
+                            <button
+                              key={c.name}
+                              type="button"
+                              onClick={() => updateSlot(idx, { color: c.name })}
+                              title={label}
+                              aria-label={isEn ? `Tee #${idx + 1} color ${label}` : `Áo #${idx + 1} màu ${label}`}
+                              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border-2 transition-transform ${
+                                selected ? 'scale-105 border-[#1D4ED8] dark:border-blue-400' : 'border-[#E4E4E0] dark:border-zinc-700'
+                              }`}
+                              style={{ backgroundColor: c.hex }}
+                            >
+                              {selected && (
+                                <Check
+                                  className={`h-3.5 w-3.5 ${
+                                    c.hex.toLowerCase() === '#ffffff' || c.hex.toLowerCase() === '#f4f4f0'
+                                      ? 'text-[#141413]'
+                                      : 'text-white'
+                                  }`}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-semibold text-[#52525B] dark:text-zinc-400">
+                        {isEn ? 'Size' : 'Kích cỡ'}
+                      </span>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {sizesForProduct.map((sz) => {
+                          const selected = slot.size === sz;
+                          return (
+                            <button
+                              key={sz}
+                              type="button"
+                              onClick={() => updateSlot(idx, { size: sz })}
+                              className={`inline-flex h-8 min-w-[2.25rem] items-center justify-center rounded-lg border px-2 font-mono text-xs font-bold transition-colors ${
+                                selected
+                                  ? 'border-[#141413] bg-[#141413] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]'
+                                  : 'border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500'
+                              }`}
+                            >
+                              {sz}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {onOpenPrintStudio && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[#E4E4E0] bg-white px-4 py-3 text-xs dark:border-zinc-700 dark:bg-zinc-900/60">
+                <span className="text-[#52525B] dark:text-zinc-400">
+                  {isEn
+                    ? 'Want to print a custom name, slogan, or logo?'
+                    : 'Muốn in tên, câu slogan hoặc logo riêng lên áo?'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenPrintStudio();
+                  }}
+                  className="inline-flex items-center gap-1.5 font-bold text-[#1D4ED8] hover:underline dark:text-blue-400"
+                >
+                  <Paintbrush className="h-3.5 w-3.5" aria-hidden="true" />
+                  {isEn ? 'Open Custom Print Studio' : 'Mở Studio In Theo Yêu Cầu'}
+                </button>
               </div>
-              <p className="mt-0.5 font-mono text-2xl font-extrabold text-[#141413] tabular-nums">
-                {formatVND(finalTotal)}
-              </p>
-            </div>
+            )}
+          </div>
 
-            <button
-              type="button"
-              disabled={submitting || resolvedSlots.length === 0}
-              onClick={() => void handleAddBundle()}
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#141413] px-6 text-sm font-bold text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-50 whitespace-nowrap"
-            >
-              <ShoppingBag className="h-4 w-4" aria-hidden="true" />
-              {submitting ? 'Đang thêm vào giỏ...' : `Thêm Combo ${bundleCount} áo vào giỏ`}
-            </button>
+          {/* Footer */}
+          <div className="border-t border-[#E4E4E0] bg-white px-6 py-4 dark:border-zinc-800 dark:bg-[#111113]">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="flex items-center gap-2 text-xs text-[#52525B] dark:text-zinc-400">
+                  <span>{isEn ? `Subtotal (${bundleCount} tees):` : `Tạm tính (${bundleCount} áo):`}</span>
+                  <span className="font-mono line-through tabular-nums">{formatPrice(subtotal)}</span>
+                  {combo.discount > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded bg-[#EFF6FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#1D4ED8] tabular-nums dark:bg-blue-950/50 dark:text-blue-400">
+                      <Tag className="h-3 w-3" aria-hidden="true" />
+                      {isEn ? `Save ${formatPrice(combo.discount)}` : `Giảm ${formatPrice(combo.discount)}`}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 font-mono text-2xl font-extrabold text-[#141413] tabular-nums dark:text-zinc-50">
+                  {formatPrice(finalTotal)}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={submitting || resolvedSlots.length === 0}
+                onClick={() => void handleAddBundle()}
+                className="inline-flex h-12 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#141413] px-6 text-sm font-bold text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-zinc-200"
+              >
+                <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+                {submitting
+                  ? isEn
+                    ? 'Adding to bag...'
+                    : 'Đang thêm vào giỏ...'
+                  : isEn
+                    ? `Add ${bundleCount}-Tee Combo to Bag`
+                    : `Thêm Combo ${bundleCount} áo vào giỏ`}
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
     </BodyPortal>
   );
 }

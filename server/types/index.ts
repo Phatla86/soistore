@@ -81,9 +81,11 @@ export interface ServerPaymentRecord {
   paymentRef: string;
   orderCode: string;
   payosOrderCode?: number;
+  stripeSessionId?: string;
   paymentMethod: 'vietqr' | 'bank2' | 'card';
-  provider: 'payos' | 'sepay' | 'casso' | 'manual';
+  provider: 'payos' | 'sepay' | 'casso' | 'stripe' | 'manual';
   expectedAmount: number;
+  expectedUsdCents?: number;
   status: 'pending' | 'paid' | 'cancelled' | 'expired';
   paidAmount?: number;
   paidAt?: string;
@@ -91,6 +93,20 @@ export interface ServerPaymentRecord {
   checkoutUrl?: string | null;
   createdAtMs: number;
   expiresAtMs: number;
+}
+
+export interface PaymentAuditLogEntry {
+  id: string;
+  gateway: 'vietqr_sepay' | 'vietqr_casso' | 'stripe_usd';
+  orderId: string;
+  orderCode: string;
+  transactionRef: string;
+  amountVnd: number;
+  amountUsdCents?: number;
+  currency: 'VND' | 'USD';
+  status: 'paid' | 'ignored_already_paid' | 'rejected_underpaid';
+  description?: string;
+  createdAt: string;
 }
 
 export interface ServerChatMessage {

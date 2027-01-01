@@ -57,16 +57,51 @@ export const CAREER_SALARY_LADDER: SalaryGradeStep[] = [
   },
 ];
 
+export const CAREER_SALARY_LADDER_EN: Record<number, { title: string; summary: string }> = {
+  1: {
+    title: 'Grade 1 · Trainee / Part-time',
+    summary: 'Learn order picking, POS checkout, and 250–280GSM fabric standards.',
+  },
+  2: {
+    title: 'Grade 2 · Regular Staff',
+    summary: 'Meet SLA standards with packing error rate under 1% for 1 quarter.',
+  },
+  3: {
+    title: 'Grade 3 · Specialist / Senior',
+    summary: 'Master POS, exchanges/returns, and help onboard new team members.',
+  },
+  4: {
+    title: 'Grade 4 · Shift Lead',
+    summary: 'Coordinate shifts, keep shrinkage < 0.5%, and close shift revenue.',
+  },
+  5: {
+    title: 'Grade 5 · Store Manager',
+    summary: 'Own store-wide KPIs, team training, and inventory optimization.',
+  },
+};
+
 export const SHIFT_LABELS: Record<ShiftSlot, string> = {
   morning: 'Ca sáng (08:00–14:00)',
   afternoon: 'Ca chiều (14:00–20:00)',
   evening: 'Ca tối (20:00–23:00)',
 };
 
+export const SHIFT_LABELS_EN: Record<ShiftSlot, string> = {
+  morning: 'Morning (08:00–14:00)',
+  afternoon: 'Afternoon (14:00–20:00)',
+  evening: 'Evening (20:00–23:00)',
+};
+
 export const SHIFT_SHORT_LABELS: Record<ShiftSlot, string> = {
   morning: 'Sáng 08–14h',
   afternoon: 'Chiều 14–20h',
   evening: 'Tối 20–23h',
+};
+
+export const SHIFT_SHORT_LABELS_EN: Record<ShiftSlot, string> = {
+  morning: 'AM 08–14h',
+  afternoon: 'PM 14–20h',
+  evening: 'Eve 20–23h',
 };
 
 export const SHIFT_START_MINUTES: Record<ShiftSlot, number> = {
@@ -87,6 +122,47 @@ export const STAFF_POSITION_LABELS: Record<'cashier' | 'packer' | 'support' | 'm
   support: 'CSKH',
   manager: 'Quản lý ca',
 };
+
+export const STAFF_POSITION_LABELS_EN: Record<'cashier' | 'packer' | 'support' | 'manager', string> = {
+  cashier: 'Cashier',
+  packer: 'Packer',
+  support: 'Support',
+  manager: 'Shift Manager',
+};
+
+export function getShiftLabel(slot: ShiftSlot, language: 'vi' | 'en' = 'vi'): string {
+  return language === 'en' ? SHIFT_LABELS_EN[slot] || slot : SHIFT_LABELS[slot] || slot;
+}
+
+export function getShiftShortLabel(slot: ShiftSlot, language: 'vi' | 'en' = 'vi'): string {
+  return language === 'en' ? SHIFT_SHORT_LABELS_EN[slot] || slot : SHIFT_SHORT_LABELS[slot] || slot;
+}
+
+export function getStaffPositionLabel(
+  position: 'cashier' | 'packer' | 'support' | 'manager' | string,
+  language: 'vi' | 'en' = 'vi',
+): string {
+  if (language === 'en') {
+    if (position in STAFF_POSITION_LABELS_EN) {
+      return STAFF_POSITION_LABELS_EN[position as keyof typeof STAFF_POSITION_LABELS_EN];
+    }
+    const lower = String(position || '').trim().toLowerCase();
+    if (lower === 'thu ngân') return 'Cashier';
+    if (lower === 'đóng gói') return 'Packer';
+    if (lower === 'cskh') return 'Support';
+    if (lower === 'quản lý ca' || lower === 'quản lý') return 'Shift Manager';
+    return position;
+  }
+  return STAFF_POSITION_LABELS[position as keyof typeof STAFF_POSITION_LABELS] || position;
+}
+
+export function getSalaryGradeMeta(level: number, language: 'vi' | 'en' = 'vi'): { title: string; summary: string } {
+  const step = CAREER_SALARY_LADDER.find((s) => s.level === level) || CAREER_SALARY_LADDER[0];
+  if (language === 'en' && CAREER_SALARY_LADDER_EN[step.level]) {
+    return CAREER_SALARY_LADDER_EN[step.level];
+  }
+  return { title: step.title, summary: step.summary };
+}
 
 export type OtRequestStatus = 'pending' | 'approved' | 'rejected';
 
@@ -539,6 +615,7 @@ export function analyzeShiftCoverage(
   assignments: ShiftAssignment[],
   dates: string[],
   shiftsToCheck: ShiftSlot[] = ['morning', 'afternoon'],
+  language: 'vi' | 'en' = 'vi',
 ): ShiftCoverageIssue[] {
   const issues: ShiftCoverageIssue[] = [];
   for (const date of dates) {
@@ -550,15 +627,18 @@ export function analyzeShiftCoverage(
       const hasPacker = slotItems.some((a) => a.position === 'packer');
       if (!hasCashier || !hasPacker) {
         const missingParts: string[] = [];
-        if (!hasCashier) missingParts.push('Thu ngân');
-        if (!hasPacker) missingParts.push('Đóng gói');
+        if (!hasCashier) missingParts.push(language === 'en' ? 'Cashier' : 'Thu ngân');
+        if (!hasPacker) missingParts.push(language === 'en' ? 'Packer' : 'Đóng gói');
         issues.push({
           date,
           shift,
           missingCashier: !hasCashier,
           missingPacker: !hasPacker,
           assignedCount: slotItems.length,
-          message: `${date} · ${SHIFT_SHORT_LABELS[shift]}: Thiếu ${missingParts.join(' & ')}`,
+          message:
+            language === 'en'
+              ? `${date} · ${SHIFT_SHORT_LABELS_EN[shift]}: Missing ${missingParts.join(' & ')}`
+              : `${date} · ${SHIFT_SHORT_LABELS[shift]}: Thiếu ${missingParts.join(' & ')}`,
         });
       }
     }
@@ -896,6 +976,7 @@ export interface PrintablePayslipOptions {
   website?: string;
   issuedAt?: string;
   paperSize?: PayslipPaperSize;
+  language?: 'vi' | 'en';
 }
 
 function fmtHoursVn(hours: number): string {
@@ -909,16 +990,18 @@ export function buildPrintablePayslipHtml(
 ): string {
   const opts: PrintablePayslipOptions =
     typeof brandOrOptions === 'string' ? { brandName: brandOrOptions } : brandOrOptions || {};
+  const isEn = opts.language === 'en';
+  const locale = isEn ? 'en-US' : 'vi-VN';
   const brandName = (opts.brandName || 'SỢI STORE').trim() || 'SỢI STORE';
   const hotline = (opts.hotline || '0901 234 567').trim();
-  const address = (opts.address || 'TP. Hồ Chí Minh · Việt Nam').trim();
+  const address = (opts.address || (isEn ? 'Ho Chi Minh City · Vietnam' : 'TP. Hồ Chí Minh · Việt Nam')).trim();
   const website = (opts.website || 'https://soistore.id.vn').trim();
   const issuedDate = opts.issuedAt
     ? new Date(opts.issuedAt)
     : new Date();
   const issuedStr = Number.isFinite(issuedDate.getTime())
-    ? issuedDate.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
-    : new Date().toLocaleDateString('vi-VN');
+    ? issuedDate.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
+    : new Date().toLocaleDateString(locale);
 
   const otRate = p.overtimeRatePerHour && p.overtimeRatePerHour > 0 ? p.overtimeRatePerHour : DEFAULT_OT_HOURLY_RATE;
   const totalDeductions = Math.max(0, Math.round((p.latePenalty || 0) + (p.advanceDeducted || 0)));
@@ -929,10 +1012,12 @@ export function buildPrintablePayslipHtml(
         (p.basePay || 0) + (p.overtimePay || 0) + (p.mealAllowance || 0) + (p.kpiBonus || 0) + (p.salesCommission || 0),
     ),
   );
-  const netWords = numberToVietnameseWords(p.netPay || 0);
+  const netWords = isEn
+    ? `${Math.round(p.netPay || 0).toLocaleString('en-US')} VND`
+    : numberToVietnameseWords(p.netPay || 0);
   const slipCode = `PL-${p.month.replace(/[^0-9]/g, '')}-${p.employeeId.slice(-6).toUpperCase()}`;
   const ackDateText = p.acknowledgedAt
-    ? new Date(p.acknowledgedAt).toLocaleString('vi-VN', {
+    ? new Date(p.acknowledgedAt).toLocaleString(locale, {
         hour: '2-digit',
         minute: '2-digit',
         day: '2-digit',
@@ -940,6 +1025,7 @@ export function buildPrintablePayslipHtml(
         year: 'numeric',
       })
     : '';
+  const localizedPos = getStaffPositionLabel(p.positionLabel, isEn ? 'en' : 'vi');
 
   const paperSize: PayslipPaperSize = opts.paperSize === 'A6' ? 'A6' : 'A5';
   const isA6 = paperSize === 'A6';
@@ -955,13 +1041,13 @@ export function buildPrintablePayslipHtml(
   const sigHeight = isA6 ? '38px' : '48px';
 
   return `<!doctype html>
-<html lang="vi">
+<html lang="${isEn ? 'en' : 'vi'}">
 <head>
   <meta charset="utf-8" />
-  <title>Phiếu lương ${paperSize} ${escHtml(p.month)} - ${escHtml(p.employeeName)}</title>
+  <title>${isEn ? 'Payslip' : 'Phiếu lương'} ${paperSize} ${escHtml(p.month)} - ${escHtml(p.employeeName)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <style>
     @page {
       size: ${paperSize} portrait;
@@ -977,7 +1063,7 @@ export function buildPrintablePayslipHtml(
       padding: 0;
       background: #ffffff;
       color: #0f172a;
-      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+      font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       font-size: ${baseFontPx};
       line-height: 1.35;
     }
@@ -1064,7 +1150,7 @@ export function buildPrintablePayslipHtml(
       font-weight: 800;
       letter-spacing: 0.02em;
       color: #0f172a;
-      line-height: 1.15;
+      line-height: 1.22;
     }
     .doc-meta {
       margin-top: 3px;
@@ -1311,21 +1397,21 @@ export function buildPrintablePayslipHtml(
           <div class="brand-mark">S</div>
           <div>
             <div class="brand-name">${escHtml(brandName)}</div>
-            <div class="brand-sub">Bộ phận Nhân sự &amp; Kế toán Tiền lương</div>
+            <div class="brand-sub">${isEn ? 'Human Resources &amp; Payroll Department' : 'Bộ phận Nhân sự &amp; Kế toán Tiền lương'}</div>
           </div>
         </div>
         <div class="brand-info">
-          Địa chỉ: ${escHtml(address)}<br />
+          ${isEn ? 'Address' : 'Địa chỉ'}: ${escHtml(address)}<br />
           Hotline: ${escHtml(hotline)} &nbsp;·&nbsp; Website: ${escHtml(website)}
         </div>
       </div>
       <div class="header-right">
-        <span class="doc-badge">BẢO MẬT · CONFIDENTIAL</span>
-        <h1 class="doc-title">PHIẾU LƯƠNG NHÂN VIÊN</h1>
+        <span class="doc-badge">${isEn ? 'CONFIDENTIAL' : 'BẢO MẬT · CONFIDENTIAL'}</span>
+        <h1 class="doc-title">${isEn ? 'EMPLOYEE PAYSLIP' : 'PHIẾU LƯƠNG NHÂN VIÊN'}</h1>
         <div class="doc-meta">
-          Kỳ lương: <strong class="mono">${escHtml(p.month)}</strong><br />
-          Mã phiếu: <strong class="mono">${escHtml(slipCode)}</strong><br />
-          Ngày xuất: <span class="mono">${escHtml(issuedStr)}</span>
+          ${isEn ? 'Pay period' : 'Kỳ lương'}: <strong class="mono">${escHtml(p.month)}</strong><br />
+          ${isEn ? 'Slip code' : 'Mã phiếu'}: <strong class="mono">${escHtml(slipCode)}</strong><br />
+          ${isEn ? 'Issued' : 'Ngày xuất'}: <span class="mono">${escHtml(issuedStr)}</span>
         </div>
       </div>
     </div>
@@ -1333,22 +1419,22 @@ export function buildPrintablePayslipHtml(
     <table class="emp-grid">
       <tr>
         <td style="width:50%;border-right:1px solid #e2e8f0;">
-          <span class="emp-label">Họ và tên nhân viên</span>
+          <span class="emp-label">${isEn ? 'Employee full name' : 'Họ và tên nhân viên'}</span>
           <span class="emp-val">${escHtml(p.employeeName)}</span>
         </td>
         <td style="width:50%;">
-          <span class="emp-label">Chức vụ &amp; Bậc lương</span>
-          <span class="emp-val">${escHtml(p.positionLabel)} · Bậc ${p.gradeLevel}</span>
+          <span class="emp-label">${isEn ? 'Role &amp; Salary Grade' : 'Chức vụ &amp; Bậc lương'}</span>
+          <span class="emp-val">${escHtml(localizedPos)} · ${isEn ? `Grade ${p.gradeLevel}` : `Bậc ${p.gradeLevel}`}</span>
         </td>
       </tr>
       <tr>
         <td style="border-right:1px solid #e2e8f0;">
-          <span class="emp-label">Email nhận phiếu lương</span>
+          <span class="emp-label">${isEn ? 'Payslip email' : 'Email nhận phiếu lương'}</span>
           <span class="emp-val">${escHtml(p.employeeEmail)}</span>
         </td>
         <td>
-          <span class="emp-label">Ngày công chuẩn &amp; OT đã duyệt</span>
-          <span class="emp-val mono">${p.workedDays} ngày (${fmtHoursVn(p.workedHours)}h) · OT ${fmtHoursVn(p.overtimeHours)}h</span>
+          <span class="emp-label">${isEn ? 'Standard days &amp; Approved OT' : 'Ngày công chuẩn &amp; OT đã duyệt'}</span>
+          <span class="emp-val mono">${p.workedDays} ${isEn ? 'days' : 'ngày'} (${fmtHoursVn(p.workedHours)}h) · OT ${fmtHoursVn(p.overtimeHours)}h</span>
         </td>
       </tr>
     </table>
@@ -1356,60 +1442,60 @@ export function buildPrintablePayslipHtml(
     <table class="pay-table">
       <thead>
         <tr>
-          <th style="width:38%;">Khoản mục thu nhập / khấu trừ</th>
-          <th style="width:38%;">Diễn giải chi tiết</th>
-          <th class="num" style="width:24%;">Thành tiền (VNĐ)</th>
+          <th style="width:38%;">${isEn ? 'Earnings / Deductions Item' : 'Khoản mục thu nhập / khấu trừ'}</th>
+          <th style="width:38%;">${isEn ? 'Details' : 'Diễn giải chi tiết'}</th>
+          <th class="num" style="width:24%;">${isEn ? 'Amount (VND)' : 'Thành tiền (VNĐ)'}</th>
         </tr>
       </thead>
       <tbody>
         <tr class="section-row">
-          <td colspan="3">I. Khoản thu nhập (+)</td>
+          <td colspan="3">${isEn ? 'I. Earnings (+)' : 'I. Khoản thu nhập (+)'}</td>
         </tr>
         <tr>
-          <td>Lương giờ công chuẩn</td>
-          <td class="detail-muted">${p.workedDays} ngày công · ${fmtHoursVn(p.workedHours)} giờ chuẩn</td>
+          <td>${isEn ? 'Standard hours pay' : 'Lương giờ công chuẩn'}</td>
+          <td class="detail-muted">${p.workedDays} ${isEn ? 'work days' : 'ngày công'} · ${fmtHoursVn(p.workedHours)} ${isEn ? 'standard hrs' : 'giờ chuẩn'}</td>
           <td class="num earn-amt">${fmtVndPlain(p.basePay)}</td>
         </tr>
         <tr>
-          <td>Tăng ca (OT đã duyệt)</td>
-          <td class="detail-muted">${fmtHoursVn(p.overtimeHours)} giờ OT đã duyệt × ${Math.round(otRate).toLocaleString('vi-VN')}đ/h</td>
+          <td>${isEn ? 'Overtime (Approved OT)' : 'Tăng ca (OT đã duyệt)'}</td>
+          <td class="detail-muted">${fmtHoursVn(p.overtimeHours)} ${isEn ? 'approved OT hrs' : 'giờ OT đã duyệt'} × ${Math.round(otRate).toLocaleString(locale)}${isEn ? ' VND/h' : 'đ/h'}</td>
           <td class="num earn-amt">+${fmtVndPlain(p.overtimePay)}</td>
         </tr>
         <tr>
-          <td>Phụ cấp ăn trưa</td>
-          <td class="detail-muted">${p.workedDays} ngày công thực tế</td>
+          <td>${isEn ? 'Meal allowance' : 'Phụ cấp ăn trưa'}</td>
+          <td class="detail-muted">${p.workedDays} ${isEn ? 'actual work days' : 'ngày công thực tế'}</td>
           <td class="num earn-amt">+${fmtVndPlain(p.mealAllowance)}</td>
         </tr>
         <tr>
-          <td>Thưởng KPI vai trò</td>
-          <td class="detail-muted">Đánh giá hiệu suất kỳ ${escHtml(p.month)}</td>
+          <td>${isEn ? 'Role KPI bonus' : 'Thưởng KPI vai trò'}</td>
+          <td class="detail-muted">${isEn ? `Performance review ${escHtml(p.month)}` : `Đánh giá hiệu suất kỳ ${escHtml(p.month)}`}</td>
           <td class="num earn-amt">+${fmtVndPlain(p.kpiBonus)}</td>
         </tr>
         <tr>
-          <td>Hoa hồng doanh số</td>
-          <td class="detail-muted">Doanh thu ghi nhận trong kỳ</td>
+          <td>${isEn ? 'Sales commission' : 'Hoa hồng doanh số'}</td>
+          <td class="detail-muted">${isEn ? 'Attributed revenue in period' : 'Doanh thu ghi nhận trong kỳ'}</td>
           <td class="num earn-amt">+${fmtVndPlain(p.salesCommission)}</td>
         </tr>
         <tr class="subtotal-row">
-          <td colspan="2">Tổng thu nhập (Gross Pay)</td>
+          <td colspan="2">${isEn ? 'Total Gross Pay' : 'Tổng thu nhập (Gross Pay)'}</td>
           <td class="num earn-amt">${fmtVndPlain(totalGross)}</td>
         </tr>
 
         <tr class="section-row">
-          <td colspan="3">II. Khoản khấu trừ (-)</td>
+          <td colspan="3">${isEn ? 'II. Deductions (-)' : 'II. Khoản khấu trừ (-)'}</td>
         </tr>
         <tr>
-          <td>Khấu trừ đi muộn</td>
-          <td class="detail-muted">${p.lateMinutes} phút đi muộn trong kỳ</td>
+          <td>${isEn ? 'Late penalty' : 'Khấu trừ đi muộn'}</td>
+          <td class="detail-muted">${p.lateMinutes} ${isEn ? 'late minutes in period' : 'phút đi muộn trong kỳ'}</td>
           <td class="num deduct-amt">-${fmtVndPlain(p.latePenalty)}</td>
         </tr>
         <tr>
-          <td>Đã tạm ứng trong kỳ</td>
-          <td class="detail-muted">Tổng các phiếu tạm ứng đã chi</td>
+          <td>${isEn ? 'Salary advances' : 'Đã tạm ứng trong kỳ'}</td>
+          <td class="detail-muted">${isEn ? 'Total approved advances paid' : 'Tổng các phiếu tạm ứng đã chi'}</td>
           <td class="num deduct-amt">-${fmtVndPlain(p.advanceDeducted)}</td>
         </tr>
         <tr class="subtotal-row">
-          <td colspan="2">Tổng khấu trừ</td>
+          <td colspan="2">${isEn ? 'Total Deductions' : 'Tổng khấu trừ'}</td>
           <td class="num deduct-amt">-${fmtVndPlain(totalDeductions)}</td>
         </tr>
       </tbody>
@@ -1419,38 +1505,38 @@ export function buildPrintablePayslipHtml(
       <table class="net-top">
         <tr>
           <td>
-            <div class="net-label">THỰC LĨNH (NET PAY)</div>
-            <div class="net-sub">Tổng thu nhập trừ các khoản khấu trừ trong kỳ ${escHtml(p.month)}</div>
+            <div class="net-label">${isEn ? 'NET PAY' : 'THỰC LĨNH (NET PAY)'}</div>
+            <div class="net-sub">${isEn ? `Gross earnings minus deductions for ${escHtml(p.month)}` : `Tổng thu nhập trừ các khoản khấu trừ trong kỳ ${escHtml(p.month)}`}</div>
           </td>
           <td class="net-amount">${fmtVndPlain(p.netPay)}</td>
         </tr>
       </table>
       <div class="net-words">
-        Bằng chữ: <strong>${escHtml(netWords)}</strong>
+        ${isEn ? 'Amount:' : 'Bằng chữ:'} <strong>${escHtml(netWords)}</strong>
       </div>
     </div>
 
     <table class="sig-table">
       <tr>
         <td>
-          <div class="sig-title">Đại diện ${escHtml(brandName)}</div>
-          <div class="sig-sub">(Ký, ghi rõ họ tên &amp; xác nhận)</div>
+          <div class="sig-title">${isEn ? `${escHtml(brandName)} Representative` : `Đại diện ${escHtml(brandName)}`}</div>
+          <div class="sig-sub">${isEn ? '(Signature, full name &amp; confirmation)' : '(Ký, ghi rõ họ tên &amp; xác nhận)'}</div>
           <div class="sig-space"></div>
           <div class="sig-line"></div>
-          <div class="sig-name">Ban Quản Lý / Kế toán</div>
+          <div class="sig-name">${isEn ? 'Management / Accounting' : 'Ban Quản Lý / Kế toán'}</div>
         </td>
         <td>
-          <div class="sig-title">Nhân viên xác nhận</div>
-          <div class="sig-sub">(Đã kiểm tra và đồng ý số liệu lương)</div>
+          <div class="sig-title">${isEn ? 'Employee Confirmation' : 'Nhân viên xác nhận'}</div>
+          <div class="sig-sub">${isEn ? '(Reviewed and agreed to payroll figures)' : '(Đã kiểm tra và đồng ý số liệu lương)'}</div>
           <div class="sig-space">
             ${
               p.acknowledgedAt
                 ? `<div class="digital-stamp">
-                    <div class="digital-stamp-title">✓ ĐÃ XÁC NHẬN ĐIỆN TỬ</div>
+                    <div class="digital-stamp-title">${isEn ? 'DIGITALLY CONFIRMED' : 'ĐÃ XÁC NHẬN ĐIỆN TỬ'}</div>
                     <div class="digital-stamp-name">${escHtml(p.employeeName)}</div>
                     <div class="digital-stamp-time">${escHtml(ackDateText)}</div>
                   </div>`
-                : `<span style="font-size:10px;color:#94a3b8;font-style:italic;">Chưa xác nhận trên hệ thống</span>`
+                : `<span style="font-size:10px;color:#94a3b8;font-style:italic;">${isEn ? 'Not yet confirmed in system' : 'Chưa xác nhận trên hệ thống'}</span>`
             }
           </div>
           <div class="sig-line"></div>
@@ -1460,7 +1546,11 @@ export function buildPrintablePayslipHtml(
     </table>
 
     <div class="footer-note">
-      Phiếu lương bảo mật được xuất từ hệ thống Nhân sự ${escHtml(brandName)} (${escHtml(website)}). Mọi thắc mắc vui lòng phản hồi trong vòng 48 giờ kể từ khi nhận phiếu.
+      ${
+        isEn
+          ? `Confidential payslip generated from ${escHtml(brandName)} HR System (${escHtml(website)}). Please report any discrepancies within 48 hours of receipt.`
+          : `Phiếu lương bảo mật được xuất từ hệ thống Nhân sự ${escHtml(brandName)} (${escHtml(website)}). Mọi thắc mắc vui lòng phản hồi trong vòng 48 giờ kể từ khi nhận phiếu.`
+      }
     </div>
   </div>
 </body>

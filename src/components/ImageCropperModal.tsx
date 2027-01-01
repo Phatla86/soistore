@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Cloud, Crop, X } from 'lucide-react';
+import { useI18n } from '../contexts/LanguageContext';
 import { preloadGoogleDriveGis } from '../lib/googleDrive';
 import { BodyPortal } from './BodyPortal';
 
@@ -51,6 +52,7 @@ export function ImageCropperModal({
   onClose,
   onConfirm,
 }: ImageCropperModalProps) {
+  const { tr } = useI18n();
   const [zoom, setZoom] = useState(1);
   const [offsetY, setOffsetY] = useState(0);
   const [offsetX, setOffsetX] = useState(0);
@@ -115,41 +117,41 @@ export function ImageCropperModal({
         className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-[calc(1rem+env(safe-area-inset-top,0px))] backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
-      aria-label="Cắt ảnh tỉ lệ 4:3"
+      aria-label={tr('Cắt ảnh tỉ lệ 4:3', 'Crop image 4:3')}
       onClick={onClose}
     >
       <div
-        className="soi-modal-in w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+        className="soi-modal-in w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between">
-          <p className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
-            <Crop className="h-4 w-4 text-[#1D4ED8]" />
-            Căn khung ảnh sản phẩm (4:3)
+          <p className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-zinc-100">
+            <Crop className="h-4 w-4 text-[#1D4ED8] dark:text-blue-400" />
+            {tr('Căn khung ảnh sản phẩm (4:3)', 'Crop Product Image (4:3)')}
           </p>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Đóng cắt ảnh"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 text-slate-700"
+            aria-label={tr('Đóng cắt ảnh', 'Close image cropper')}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 text-slate-700 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-slate-200 bg-[#F3EFE7]">
+        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-slate-200 bg-[#F3EFE7] dark:border-zinc-800 dark:bg-zinc-950">
           <img
             ref={previewImgRef}
             src={dataUrl}
-            alt="Xem trước cắt ảnh"
+            alt={tr('Xem trước cắt ảnh', 'Crop preview')}
             style={{ transform: `translate(${offsetX}px, ${offsetY}px) scale(${zoom})` }}
             className="absolute inset-0 h-full w-full object-cover transition-transform"
           />
         </div>
 
-        <div className="mt-4 space-y-2.5 text-xs text-slate-700">
+        <div className="mt-4 space-y-2.5 text-xs text-slate-700 dark:text-zinc-300">
           <label className="flex items-center gap-3">
-            <span className="w-16 font-medium">Thu phóng</span>
+            <span className="w-16 font-medium">{tr('Thu phóng', 'Zoom')}</span>
             <input
               type="range"
               min={1}
@@ -161,7 +163,7 @@ export function ImageCropperModal({
             />
           </label>
           <label className="flex items-center gap-3">
-            <span className="w-16 font-medium">Lên/Xuống</span>
+            <span className="w-16 font-medium">{tr('Lên/Xuống', 'Vertical')}</span>
             <input
               type="range"
               min={-90}
@@ -173,7 +175,7 @@ export function ImageCropperModal({
             />
           </label>
           <label className="flex items-center gap-3">
-            <span className="w-16 font-medium">Trái/Phải</span>
+            <span className="w-16 font-medium">{tr('Trái/Phải', 'Horizontal')}</span>
             <input
               type="range"
               min={-90}
@@ -187,17 +189,23 @@ export function ImageCropperModal({
         </div>
 
         {driveConnected && driveAutoUpload && (
-          <p className="mt-3 flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">
+          <p className="mt-3 flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-950/40 dark:text-emerald-300">
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            Ảnh sẽ tự động lưu vào Google Drive &amp; tự đổi thành link ảnh cố định trên web.
+            {tr(
+              'Ảnh sẽ tự động lưu vào Google Drive & tự đổi thành link ảnh cố định trên web.',
+              'Image will auto-save to Google Drive and convert to a permanent web URL.',
+            )}
           </p>
         )}
 
         {showConnectCta && (
-          <p className="mt-3 flex items-start gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] leading-relaxed text-blue-900">
-            <Cloud className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
+          <p className="mt-3 flex items-start gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] leading-relaxed text-blue-900 dark:border-blue-500/35 dark:bg-blue-950/40 dark:text-blue-300">
+            <Cloud className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
             <span>
-              Chưa kết nối phiên Google Drive. Nhấn nút xanh bên dưới để mở Drive lưu ảnh vào thư mục áo &amp; tự đổi thành link vĩnh viễn.
+              {tr(
+                'Chưa kết nối phiên Google Drive. Nhấn nút xanh bên dưới để mở Drive lưu ảnh vào thư mục áo & tự đổi thành link vĩnh viễn.',
+                'Google Drive is not connected. Click the blue button below to save into your Drive folder with a permanent link.',
+              )}
             </span>
           </p>
         )}
@@ -206,9 +214,9 @@ export function ImageCropperModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-10 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 sm:flex-none"
+            className="h-10 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 sm:flex-none dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100"
           >
-            Hủy
+            {tr('Hủy', 'Cancel')}
           </button>
 
           {showConnectCta ? (
@@ -216,9 +224,9 @@ export function ImageCropperModal({
               <button
                 type="button"
                 onClick={handleApply}
-                className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-slate-500"
+                className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-slate-500 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100"
               >
-                Tải không dùng Drive
+                {tr('Tải không dùng Drive', 'Upload without Drive')}
               </button>
               <button
                 type="button"
@@ -226,7 +234,9 @@ export function ImageCropperModal({
                 onClick={handleConnectDriveAndApply}
                 className="h-10 flex-1 rounded-xl bg-[#1D4ED8] px-3 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
               >
-                {driveConnecting ? 'Đang mở Drive...' : 'Kết nối Drive & Đổi link'}
+                {driveConnecting
+                  ? tr('Đang mở Drive...', 'Opening Drive...')
+                  : tr('Kết nối Drive & Đổi link', 'Connect Drive & Save')}
               </button>
             </>
           ) : (
@@ -235,7 +245,9 @@ export function ImageCropperModal({
               onClick={handleApply}
               className="h-10 flex-1 rounded-xl bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF]"
             >
-              {driveConnected && driveAutoUpload ? 'Cắt, lưu Drive & đổi link' : 'Cắt & Tải lên'}
+              {driveConnected && driveAutoUpload
+                ? tr('Cắt, lưu Drive & đổi link', 'Crop & Save to Drive')
+                : tr('Cắt & Tải lên', 'Crop & Upload')}
             </button>
           )}
         </div>

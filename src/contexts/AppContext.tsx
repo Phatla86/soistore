@@ -16,6 +16,7 @@ import {
   increment,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -38,6 +39,11 @@ import { clearDriveAccessToken } from '../lib/googleDrive';
 import { clearWorkspaceAccessToken } from '../lib/googleWorkspace';
 import { syncHrEmployeesCloudBridge, syncHrWorkforceDataCloudBridge } from '../lib/hrFirestore';
 import { syncAffiliatesCloudBridge } from '../lib/affiliateFirestore';
+import {
+  applyScopedThemeToDocument,
+  STOREFRONT_DARK_STORAGE_KEY,
+  STOREFRONT_THEME_EVENT,
+} from '../components/PortalThemeToggle';
 import { mergeChatMessages } from '../utils/chat';
 import { shouldShowToast } from '../utils/toastDedupe';
 import {
@@ -51,6 +57,7 @@ import {
   findBestVoucher,
   findOrdersForLookup,
   formatPaymentMethodLabel,
+  formatVND,
   generateOrderCode,
   generateReferralCode,
   getOrderTimestampValue,
@@ -126,6 +133,20 @@ import {
 import { trackGa4AddToCart, trackGa4Purchase } from '../utils/analytics';
 import { calculateCarrierShippingQuote, generateWaybillCode, normalizeCarrier } from '../utils/shipping';
 import { sanitizeCustomerTags } from '../utils/adminOps';
+import { useI18n } from './LanguageContext';
+import { DEMO_MODE_STORAGE_KEY, useDemoMode } from './DemoContext';
+
+function isDemoSessionActive(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const param = new URLSearchParams(window.location.search).get('demo');
+    if (param === '1' || param === 'true') return true;
+    if (param === '0' || param === 'false') return false;
+    return window.sessionStorage.getItem(DEMO_MODE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 const ADMIN_GATE_STORAGE_KEY = 'soi_studio_admin_gate_v1';
 const ADMIN_DEVICE_ID_KEY = 'soi_studio_admin_device_v1';
@@ -158,8 +179,6 @@ const GUEST_WISHLIST_KEY = 'soi_studio_wishlist_v1';
 const RECENT_VIEWED_KEY = 'soi_studio_recent_v1';
 const RESTOCK_SUBS_KEY = 'soi_studio_restock_subs_v1';
 const ADMIN_SOUND_KEY = 'soi_studio_admin_sound_v1';
-const THEME_KEY = 'soi_studio_theme_v1';
-const LANG_KEY = 'soi_studio_lang_v1';
 const CART_TS_KEY = 'soi_studio_cart_ts_v1';
 const GIFT_STORAGE_KEY = 'soi_studio_gift_v1';
 
@@ -514,18 +533,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(THEME_KEY) === 'dark';
+      return localStorage.getItem(STOREFRONT_DARK_STORAGE_KEY) === 'true';
     } catch {
       return false;
     }
   });
-  const [lang, setLangState] = useState<Lang>(() => {
-    try {
-      return localStorage.getItem(LANG_KEY) === 'en' ? 'en' : 'vi';
-    } catch {
-      return 'vi';
-    }
-  });
+  const { language: lang, setLanguage: setLang } = useI18n();
+  const { isDemoMode, notifyDemoSimulated } = useDemoMode();
   const [abandonedDismissed, setAbandonedDismissed] = useState(false);
 
   const [publicProducts, setPublicProducts] = useState<Product[]>([]);
@@ -849,29 +863,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authReady, isAdmin, refreshInAppNotifications, refreshGuestOrders]);
 
-  // Sync dark mode class on <html> (keep /admin portal unaffected)
   useEffect(() => {
-    const isAdminPath = window.location.pathname.startsWith('/admin');
-    document.documentElement.classList.toggle('store-dark', darkMode && !isAdminPath);
-    try {
-      localStorage.setItem(THEME_KEY, darkMode ? 'dark' : 'light');
-    } catch {
-      // ignore storage error
-    }
-  }, [darkMode]);
+    const syncStoreDark = () => {
+      applyScopedThemeToDocument(window.location.pathname);
+    };
+    const onThemeEvent = (ev: Event) => {
+      const next = (ev as CustomEvent<boolean>).detail;
+      if (typeof next === 'boolean') {
+        setDarkMode(next);
+      }
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === STOREFRONT_DARK_STORAGE_KEY) {
+        setDarkMode(ev.newValue === 'true');
+      }
+    };
+    syncStoreDark();
+    window.addEventListener('popstate', syncStoreDark);
+    window.addEventListener(STOREFRONT_THEME_EVENT, onThemeEvent);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('popstate', syncStoreDark);
+      window.removeEventListener(STOREFRONT_THEME_EVENT, onThemeEvent);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   const toggleDarkMode = useCallback(() => {
-    setDarkMode((prev) => !prev);
+    setDarkMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(STOREFRONT_DARK_STORAGE_KEY, next ? 'true' : 'false');
+      } catch {
+        // ignore storage error
+      }
+      applyScopedThemeToDocument(window.location.pathname);
+      window.dispatchEvent(new CustomEvent(STOREFRONT_THEME_EVENT, { detail: next }));
+      return next;
+    });
   }, []);
 
-  const setLang = useCallback((next: Lang) => {
-    setLangState(next);
-    try {
-      localStorage.setItem(LANG_KEY, next);
-    } catch {
-      // ignore storage error
-    }
-  }, []);
+  // lang and setLang are managed by LanguageProvider to keep all portals synchronized.
 
   // Track cart freshness for gentle abandoned-cart reminder
   const [cartUpdatedAt, setCartUpdatedAt] = useState<number>(() => {
@@ -902,7 +934,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const notify = useCallback((message: string, tone: ToastNotice['tone'] = 'info', durationMs = 4200) => {
+  const notify = useCallback((message: string, tone: ToastNotice['tone'] = 'info', durationMs = 2500) => {
     const now = Date.now();
     if (!shouldShowToast(toastHistoryRef.current, message, now)) return;
     const id = `t-${now}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1443,8 +1475,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAdminRoleChecked(true);
       setAuthReady(true);
 
-      // Ensure user profile exists on first sign-in
-      if (nextUser.emailVerified) {
+      // Ensure user profile exists on first sign-in (skip all writes in Demo Mode)
+      if (nextUser.emailVerified && !isDemoSessionActive()) {
         const userRef = doc(db, 'users', nextUser.uid);
         try {
           const existingSnap = await getDoc(userRef);
@@ -1762,7 +1794,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (err) => console.warn('Return requests read error:', err),
     );
     const u7 = onSnapshot(
-      query(collection(db, 'inventoryLogs'), limit(120)),
+      query(collection(db, 'inventoryLogs'), orderBy('createdAt', 'desc'), limit(120)),
       (s) => {
         const rows = s.docs.map((d) => d.data() as InventoryLog);
         rows.sort((a, b) => {
@@ -1970,11 +2002,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const toggleWishlist = useCallback(
     async (productId: string) => {
       const exists = wishlistIds.includes(productId);
-      if (!user) {
+      if (!user || isDemoMode) {
         setWishlistIds((prev) =>
           exists ? prev.filter((id) => id !== productId) : [productId, ...prev.slice(0, 39)],
         );
-        notify(exists ? 'Đã bỏ khỏi danh sách yêu thích.' : 'Đã lưu vào Yêu thích.', 'info');
+        if (isDemoMode) {
+          notifyDemoSimulated();
+        } else {
+          notify(exists ? 'Đã bỏ khỏi danh sách yêu thích.' : 'Đã lưu vào Yêu thích.', 'info');
+        }
         return;
       }
       const path = `users/${user.uid}/wishlist/${productId}`;
@@ -2252,7 +2288,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const syncedVouchers = useMemo(() => {
     return vouchers.map((v) => {
       if (v.code.toUpperCase() === 'FREESHIP' && shopInfo.freeShipThreshold > 0) {
-        const label = `Freeship đơn từ ${shopInfo.freeShipThreshold.toLocaleString('vi-VN')}₫`;
+        const label =
+          lang === 'en'
+            ? `Free shipping over ${formatVND(shopInfo.freeShipThreshold, 'en')}`
+            : `Freeship đơn từ ${formatVND(shopInfo.freeShipThreshold, 'vi')}`;
         return {
           ...v,
           title: label,
@@ -2262,12 +2301,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return v;
     });
-  }, [vouchers, shopInfo.freeShipThreshold]);
+  }, [vouchers, shopInfo.freeShipThreshold, lang]);
 
   const syncedAdminVouchers = useMemo(() => {
     return adminVouchers.map((v) => {
       if (v.code.toUpperCase() === 'FREESHIP' && shopInfo.freeShipThreshold > 0) {
-        const label = `Freeship đơn từ ${shopInfo.freeShipThreshold.toLocaleString('vi-VN')}₫`;
+        const label =
+          lang === 'en'
+            ? `Free shipping over ${formatVND(shopInfo.freeShipThreshold, 'en')}`
+            : `Freeship đơn từ ${formatVND(shopInfo.freeShipThreshold, 'vi')}`;
         return {
           ...v,
           title: label,
@@ -2277,13 +2319,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return v;
     });
-  }, [adminVouchers, shopInfo.freeShipThreshold]);
+  }, [adminVouchers, shopInfo.freeShipThreshold, lang]);
 
   const allUsableVouchers = useMemo(() => {
     const byCode = new Map<string, Voucher>();
     const normalizeVoucher = (v: Voucher): Voucher => {
       if (v.code.toUpperCase() === 'FREESHIP' && shopInfo.freeShipThreshold > 0) {
-        const label = `Freeship đơn từ ${shopInfo.freeShipThreshold.toLocaleString('vi-VN')}₫`;
+        const label =
+          lang === 'en'
+            ? `Free shipping over ${formatVND(shopInfo.freeShipThreshold, 'en')}`
+            : `Freeship đơn từ ${formatVND(shopInfo.freeShipThreshold, 'vi')}`;
         return {
           ...v,
           title: label,
@@ -2296,7 +2341,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     for (const v of syncedVouchers) byCode.set(v.code.toUpperCase(), v);
     for (const pv of personalVouchers) byCode.set(pv.code.toUpperCase(), normalizeVoucher(pv));
     return Array.from(byCode.values());
-  }, [syncedVouchers, personalVouchers, shopInfo.freeShipThreshold]);
+  }, [syncedVouchers, personalVouchers, shopInfo.freeShipThreshold, lang]);
 
   const appliedVoucher = useMemo(() => {
     if (!appliedVoucherCode) return null;
@@ -2316,7 +2361,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const applyVoucherCode = useCallback(
     (code: string) => {
       const normalized = code.trim().toUpperCase();
-      if (!normalized) return { ok: false, message: 'Vui lòng nhập mã giảm giá.' };
+      if (!normalized) {
+        return {
+          ok: false,
+          message: lang === 'en' ? 'Please enter a promo code.' : 'Vui lòng nhập mã giảm giá.',
+        };
+      }
       const match = allUsableVouchers.find((v) => v.code.toUpperCase() === normalized);
       const userUsageCount = myOrders.filter(
         (o) => o.status !== 'cancelled' && (o.voucherCode || '').toUpperCase() === normalized,
@@ -2325,43 +2375,75 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const prod = publicProducts.find((p) => p.id === item.productId);
         return { productId: item.productId, category: prod?.category };
       });
-      const check = evaluateVoucher(match, cartSubtotal, Date.now(), shopInfo.shippingFee, {
-        userUsageCount,
-        cartItems: cartItemsCtx,
-      });
+      const check = evaluateVoucher(
+        match,
+        cartSubtotal,
+        Date.now(),
+        shopInfo.shippingFee,
+        {
+          userUsageCount,
+          cartItems: cartItemsCtx,
+        },
+        lang,
+      );
       if (!check.valid) {
-        return { ok: false, message: check.reason || 'Mã giảm giá không hợp lệ.' };
+        return {
+          ok: false,
+          message: check.reason || (lang === 'en' ? 'Invalid promo code.' : 'Mã giảm giá không hợp lệ.'),
+        };
       }
       setAppliedVoucherCode(normalized);
-      return { ok: true, message: `Đã áp dụng mã ${normalized}.` };
+      return {
+        ok: true,
+        message: lang === 'en' ? `Applied code ${normalized}.` : `Đã áp dụng mã ${normalized}.`,
+      };
     },
-    [cartSubtotal, allUsableVouchers, shopInfo.shippingFee, myOrders, cart, publicProducts],
+    [cartSubtotal, allUsableVouchers, shopInfo.shippingFee, myOrders, cart, publicProducts, lang],
   );
 
   const applyBestVoucher = useCallback(() => {
     if (!bestVoucher.voucher || bestVoucher.totalSavings <= 0) {
-      return { ok: false, message: 'Hiện chưa có voucher phù hợp cho đơn hàng này.' };
+      return {
+        ok: false,
+        message:
+          lang === 'en'
+            ? 'No eligible voucher for this order yet.'
+            : 'Hiện chưa có voucher phù hợp cho đơn hàng này.',
+      };
     }
     setAppliedVoucherCode(bestVoucher.voucher.code.toUpperCase());
     return {
       ok: true,
-      message: `Đã tự động chọn mã lợi nhất: ${bestVoucher.voucher.code} (tiết kiệm ${bestVoucher.totalSavings.toLocaleString('vi-VN')}₫).`,
+      message:
+        lang === 'en'
+          ? `Best voucher applied: ${bestVoucher.voucher.code} (save ${formatVND(bestVoucher.totalSavings, 'en')}).`
+          : `Đã tự động chọn mã lợi nhất: ${bestVoucher.voucher.code} (tiết kiệm ${formatVND(bestVoucher.totalSavings, 'vi')}).`,
     };
-  }, [bestVoucher]);
+  }, [bestVoucher, lang]);
 
   const clearVoucher = useCallback(() => setAppliedVoucherCode(''), []);
 
   const signInWithGoogle = useCallback(async () => {
     try {
       const cred = await signInWithPopup(auth, googleProvider);
-      notify(`Xin chào, ${cred.user.displayName || cred.user.email}.`, 'success');
+      notify(
+        lang === 'en'
+          ? `Welcome, ${cred.user.displayName || cred.user.email}.`
+          : `Xin chào, ${cred.user.displayName || cred.user.email}.`,
+        'success',
+      );
       return cred.user;
     } catch (err) {
       console.error('Sign in failed:', err);
-      notify('Đăng nhập Google chưa hoàn tất. Vui lòng thử lại.', 'error');
+      notify(
+        lang === 'en'
+          ? 'Google sign-in was not completed. Please try again.'
+          : 'Đăng nhập Google chưa hoàn tất. Vui lòng thử lại.',
+        'error',
+      );
       return null;
     }
-  }, [notify]);
+  }, [notify, lang]);
 
   const logout = useCallback(async () => {
     clearDriveAccessToken();
@@ -2369,8 +2451,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await signOut(auth);
     setAppliedVoucherCode('');
     setPersonalVouchers([]);
-    notify('Đã đăng xuất an toàn.', 'info');
-  }, [notify]);
+    notify(lang === 'en' ? 'Signed out securely.' : 'Đã đăng xuất an toàn.', 'info');
+  }, [notify, lang]);
 
   const saveUserProfile = useCallback(
     async (patch: { displayName: string; phone: string; address: string; birthDate?: string }) => {
@@ -2414,9 +2496,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!birthDate) {
         return { ok: false, message: 'Vui lòng lưu ngày sinh trước khi nhận quà sinh nhật.' };
       }
+      const idToken = await user.getIdToken();
       const resp = await fetch('/api/features/birthday-gift', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           userId: user.uid,
           userEmail: user.email || '',
@@ -2461,6 +2547,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (profile.referredBy) {
         return { ok: false, message: `Tài khoản đã áp dụng mã ${profile.referredBy}.` };
       }
+      if (isDemoMode) {
+        setProfile((prev) =>
+          prev ? { ...prev, referredBy: code, bonusPoints: (prev.bonusPoints || 0) + 20 } : null,
+        );
+        notifyDemoSimulated();
+        return {
+          ok: true,
+          message: lang === 'en' ? 'Demo Mode: referral simulated locally.' : 'Chế độ Demo: đã mô phỏng mã giới thiệu.',
+        };
+      }
       try {
         await updateDoc(doc(db, 'users', user.uid), {
           referredBy: code,
@@ -2483,6 +2579,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveAddress = useCallback(
     async (addr: Omit<SavedAddress, 'updatedAt'>) => {
       if (!user) throw new Error('Vui lòng đăng nhập.');
+      if (isDemoMode) {
+        notifyDemoSimulated();
+        return;
+      }
       const addrId = addr.id || `addr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       try {
         const batch = writeBatch(db);
@@ -2518,6 +2618,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteAddress = useCallback(
     async (addrId: string) => {
       if (!user) return;
+      if (isDemoMode) {
+        setSavedAddresses((prev) => prev.filter((a) => a.id !== addrId));
+        notifyDemoSimulated();
+        return;
+      }
       try {
         await deleteDoc(doc(db, 'users', user.uid, 'addresses', addrId));
         notify('Đã xóa địa chỉ.', 'info');
@@ -2526,12 +2631,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notify(formatFirestoreUserError(err, 'Không thể xóa địa chỉ lúc này.'), 'error');
       }
     },
-    [user, notify],
+    [user, notify, isDemoMode, notifyDemoSimulated],
   );
 
   const setDefaultAddress = useCallback(
     async (addrId: string) => {
       if (!user) return;
+      if (isDemoMode) {
+        setSavedAddresses((prev) => prev.map((a) => ({ ...a, isDefault: a.id === addrId })));
+        notifyDemoSimulated();
+        return;
+      }
       try {
         const batch = writeBatch(db);
         for (const a of savedAddresses) {
@@ -2554,16 +2664,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (product: Product, size: SizeOption, color: string, qty = 1, imageUrlOverride?: string) => {
       const id = slugifyCartItemId(product.id, size, color);
       const chosenImg = imageUrlOverride || product.imageUrl;
+      const previousCart = cart;
       const existingItem = cart.find((i) => i.id === id);
       const nextQty = Math.min(200, (existingItem?.quantity || 0) + Math.max(1, qty));
-
-      if (!user) {
-        setCart((prev) => {
-          if (existingItem) {
-            return prev.map((i) => (i.id === id ? { ...i, quantity: nextQty, imageUrl: chosenImg } : i));
-          }
-          return [
-            ...prev,
+      const optimisticCart: CartItem[] = existingItem
+        ? cart.map((i) => (i.id === id ? { ...i, quantity: nextQty, imageUrl: chosenImg } : i))
+        : [
+            ...cart,
             {
               id,
               productId: product.id,
@@ -2575,15 +2682,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               quantity: nextQty,
             },
           ];
-        });
-        trackStorePixelEvent(shopInfo, 'AddToCart', {
-          value: product.price * Math.max(1, qty),
-          contentName: product.name,
-        });
-        trackGa4AddToCart(shopInfo, product, { color, size, quantity: Math.max(1, qty) });
-        notify('Đã thêm vào giỏ hàng ✓', 'success', 2000);
+
+      // 0ms optimistic UI update
+      setCart(optimisticCart);
+
+      if (!user || isDemoMode) {
+        if (isDemoMode) {
+          notifyDemoSimulated();
+        } else {
+          trackStorePixelEvent(shopInfo, 'AddToCart', {
+            value: product.price * Math.max(1, qty),
+            contentName: product.name,
+          });
+          trackGa4AddToCart(shopInfo, product, { color, size, quantity: Math.max(1, qty) });
+          notify(lang === 'en' ? 'Added to bag.' : 'Đã thêm vào giỏ hàng.', 'success', 2000);
+        }
         return;
       }
+
+      const now = Date.now();
+      setCartUpdatedAt(now);
+      setAbandonedDismissed(false);
+      try { localStorage.setItem(CART_TS_KEY, String(now)); } catch { /* ignore */ }
+      notify(lang === 'en' ? 'Added to bag.' : 'Đã thêm vào giỏ hàng.', 'success', 2000);
 
       const itemPath = `users/${user.uid}/cartItems/${id}`;
       try {
@@ -2610,42 +2731,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             updatedAt: serverTimestamp(),
           });
         }
-        const now = Date.now();
-        setCartUpdatedAt(now);
-        setAbandonedDismissed(false);
-        try { localStorage.setItem(CART_TS_KEY, String(now)); } catch { /* ignore */ }
         trackStorePixelEvent(shopInfo, 'AddToCart', {
           value: product.price * Math.max(1, qty),
           contentName: product.name,
         });
         trackGa4AddToCart(shopInfo, product, { color, size, quantity: Math.max(1, qty) });
-        notify('Đã thêm vào giỏ hàng ✓', 'success', 2000);
       } catch (err) {
+        setCart(previousCart);
         logFirestoreError(err, OperationType.WRITE, itemPath);
-        notify(formatFirestoreUserError(err, 'Không thể thêm sản phẩm vào giỏ hàng.'), 'error');
+        notify(
+          formatFirestoreUserError(
+            err,
+            lang === 'en' ? 'Could not add item to bag.' : 'Không thể thêm sản phẩm vào giỏ hàng.',
+          ),
+          'error',
+        );
       }
     },
-    [cart, user, shopInfo, notify],
+    [cart, user, shopInfo, notify, lang, isDemoMode, notifyDemoSimulated],
   );
 
   const updateCartQuantity = useCallback(
     async (itemId: string, quantity: number) => {
+      const previousCart = cart;
       if (quantity <= 0) {
-        if (!user) {
-          setCart((prev) => prev.filter((i) => i.id !== itemId));
+        setCart((prev) => prev.filter((i) => i.id !== itemId));
+        if (!user || isDemoMode) {
+          if (isDemoMode) notifyDemoSimulated();
           return;
         }
         try {
           await deleteDoc(doc(db, 'users', user.uid, 'cartItems', itemId));
         } catch (err) {
+          setCart(previousCart);
           logFirestoreError(err, OperationType.DELETE, `users/${user.uid}/cartItems/${itemId}`);
           notify(formatFirestoreUserError(err, 'Không thể xóa sản phẩm khỏi giỏ.'), 'error');
         }
         return;
       }
       const clamped = Math.min(200, quantity);
-      if (!user) {
-        setCart((prev) => prev.map((i) => (i.id === itemId ? { ...i, quantity: clamped } : i)));
+      setCart((prev) => prev.map((i) => (i.id === itemId ? { ...i, quantity: clamped } : i)));
+      if (!user || isDemoMode) {
+        if (isDemoMode) notifyDemoSimulated();
         return;
       }
       try {
@@ -2654,11 +2781,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
+        setCart(previousCart);
         logFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/cartItems/${itemId}`);
         notify(formatFirestoreUserError(err, 'Không thể cập nhật số lượng giỏ hàng.'), 'error');
       }
     },
-    [user, notify],
+    [cart, user, notify, isDemoMode, notifyDemoSimulated],
   );
 
   const removeFromCart = useCallback(
@@ -2669,9 +2797,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const clearCart = useCallback(async () => {
-    if (!user) {
+    if (!user || isDemoMode) {
       setCart([]);
-      localStorage.removeItem(GUEST_CART_KEY);
+      if (!isDemoMode) {
+        localStorage.removeItem(GUEST_CART_KEY);
+      } else {
+        notifyDemoSimulated();
+      }
       return;
     }
     try {
@@ -2684,7 +2816,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       logFirestoreError(err, OperationType.DELETE, `users/${user.uid}/cartItems`);
       notify(formatFirestoreUserError(err, 'Không thể xóa giỏ hàng.'), 'error');
     }
-  }, [user, cart, notify]);
+  }, [user, cart, notify, isDemoMode, notifyDemoSimulated]);
 
   const createPaymentSession = useCallback(
     async (
@@ -2697,7 +2829,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: cart.map((i) => ({ price: i.price, quantity: i.quantity })),
+          items: cart.map((i) => ({ productId: i.productId, price: i.price, quantity: i.quantity })),
           voucher: appliedVoucher,
           paymentMethod,
           orderCode,
@@ -2765,6 +2897,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const p = publicProducts.find((item) => item.id === productId);
         return typeof p?.costPrice === 'number' && p.costPrice > 0 ? Math.round(p.costPrice) : undefined;
       };
+
+      if (isDemoMode) {
+        const simTotals = calculateOrderTotals(cart, appliedVoucher, Date.now(), {
+          shippingFee: shopInfo.shippingFee,
+          freeShipThreshold: shopInfo.freeShipThreshold,
+          combo2DiscountPct: shopInfo.combo2DiscountPct,
+          combo3DiscountPct: shopInfo.combo3DiscountPct,
+          wholesale5DiscountPct: shopInfo.wholesale5DiscountPct,
+          wholesale10DiscountPct: shopInfo.wholesale10DiscountPct,
+          wholesale20DiscountPct: shopInfo.wholesale20DiscountPct,
+          giftWrap: useGiftWrap,
+        });
+        const simOrderCode = `SOI-DEMO-${Math.floor(1000 + Math.random() * 9000)}`;
+        const simOrder: Order = {
+          id: `demo-ord-${Date.now()}`,
+          orderCode: simOrderCode,
+          userId: user?.uid || 'demo-guest',
+          customerName: input.customerName.trim().slice(0, 80) || 'Demo Buyer',
+          customerEmail: input.customerEmail?.trim() || 'demo@soistore.id.vn',
+          customerPhone: input.customerPhone.replace(/\s+/g, '').slice(0, 20) || '0900000088',
+          shippingAddress: input.shippingAddress.trim().slice(0, 280),
+          note: input.note.trim().slice(0, 300),
+          items: cart.slice(0, 20).map((i) => ({
+            productId: i.productId,
+            name: i.name.slice(0, 120),
+            price: i.price,
+            imageUrl: i.imageUrl,
+            size: i.size,
+            color: i.color.slice(0, 40),
+            quantity: i.quantity,
+          })),
+          subtotal: simTotals.subtotal,
+          comboDiscount: simTotals.comboDiscount,
+          wholesaleDiscount: simTotals.wholesaleDiscount,
+          discount: simTotals.discount,
+          shippingFee: simTotals.shippingFee,
+          giftWrap: useGiftWrap,
+          giftFee: simTotals.giftFee,
+          total: simTotals.total,
+          voucherCode: appliedVoucher && !simTotals.voucherError ? appliedVoucher.code : '',
+          paymentMethod: input.paymentMethod,
+          paymentStatus: input.paymentMethod === 'cod' ? 'unpaid' : 'paid',
+          paymentRef: input.paymentMethod === 'cod' ? '' : `SOI-DEMO-PAY`,
+          status: 'pending',
+          trackingNote:
+            lang === 'en'
+              ? 'Demo Mode: order simulated locally.'
+              : 'Chế độ Demo: đơn hàng được mô phỏng cục bộ.',
+          isGuest: !user,
+          shippingCarrier: carrier,
+          shippingProvince,
+          ...(shippingDistrict ? { shippingDistrict } : {}),
+          attribution,
+        };
+        setMyOrders((prev) => [simOrder, ...prev]);
+        setCart([]);
+        setAppliedVoucherCode('');
+        setGiftWrapState(false);
+        setGiftMessageState('');
+        notifyDemoSimulated(simOrderCode);
+        return simOrder;
+      }
 
       // Guest Checkout (no Google sign-in required)
       if (!user || !user.emailVerified) {
@@ -2911,7 +3105,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         voucherCode: appliedVoucher && !totals.voucherError ? appliedVoucher.code : '',
         ...(cleanRef ? { referralCode: cleanRef } : {}),
         paymentMethod: input.paymentMethod,
-        paymentStatus: input.paymentMethod === 'cod' ? 'unpaid' : input.paymentStatus || 'paid',
+        paymentStatus: 'unpaid',
         paymentRef:
           input.paymentMethod === 'cod'
             ? ''
@@ -2922,7 +3116,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         trackingNote: (
           input.paymentMethod === 'cod'
             ? `Thanh toán khi nhận hàng (COD)${safeCodDeposit > 0 ? ` · Cần cọc ${safeCodDeposit.toLocaleString('vi-VN')}₫` : ''}${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`
-            : `Đã xác nhận thanh toán trực tuyến${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`
+            : `Chờ đối soát chuyển khoản trực tuyến${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`
         ).slice(0, 200),
         isGuest: false,
         shippingCarrier: carrier,
@@ -2987,9 +3181,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }),
           }).catch(() => {});
         }
+        const notifyIdToken = await user.getIdToken().catch(() => '');
         fetch('/api/notifications/order', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(notifyIdToken ? { Authorization: `Bearer ${notifyIdToken}` } : {}),
+          },
           body: JSON.stringify({
             kind: 'new_order',
             orderId,
@@ -3367,6 +3565,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         'Đơn hàng đã được xác nhận nên không thể tự hủy. Vui lòng liên hệ SỢI STORE để được hỗ trợ.';
 
       try {
+        if (isDemoMode) {
+          syncLocalOrderStatus('cancelled', lang === 'en' ? 'Demo Mode: cancellation simulated.' : 'Chế độ Demo: đã mô phỏng hủy đơn.');
+          notifyDemoSimulated();
+          return { ok: true, currentStatus: 'cancelled' as OrderStatus };
+        }
         if (!user) {
           const errMsg = 'Vui lòng đăng nhập tài khoản để hủy đơn hàng.';
           notify(errMsg, 'error');
@@ -3492,6 +3695,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       itemSummary?: string;
       imageUrl?: string;
     }) => {
+      if (isDemoMode) {
+        notifyDemoSimulated();
+        return;
+      }
       if (!user || !user.emailVerified) {
         throw new Error('Vui lòng đăng nhập Google để gửi yêu cầu.');
       }
@@ -3515,9 +3722,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
         emitWs('rma:created', { orderCode: input.order.orderCode, isGuest: false });
+        const rmaIdToken = await user.getIdToken().catch(() => '');
         fetch('/api/notifications/order', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(rmaIdToken ? { Authorization: `Bearer ${rmaIdToken}` } : {}),
+          },
           body: JSON.stringify({
             kind: 'return_request',
             requestId: reqId,
@@ -3571,6 +3782,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const submitReview = useCallback(
     async (input: { productId: string; rating: number; comment: string; sizePurchased: SizeOption; imageUrl?: string }) => {
+      if (isDemoMode) {
+        notifyDemoSimulated();
+        return;
+      }
       if (!user || !user.emailVerified) {
         throw new Error('Vui lòng đăng nhập Google để gửi đánh giá.');
       }
@@ -3603,9 +3818,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }).then(() => {
           setProfile((prev) => (prev ? { ...prev, bonusPoints: (prev.bonusPoints || 0) + 20 } : null));
         }).catch(() => {});
+        const reviewIdToken = await user.getIdToken().catch(() => '');
         fetch('/api/reviews/notify-pending', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(reviewIdToken ? { Authorization: `Bearer ${reviewIdToken}` } : {}),
+          },
           body: JSON.stringify({
             reviewId,
             productId: input.productId,
@@ -3789,8 +4008,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               headers,
               body: JSON.stringify(
                 restockedVariants.length > 0
-                  ? { productId: input.id, variants: restockedVariants }
-                  : { productId: input.id },
+                  ? {
+                      productId: input.id,
+                      variants: restockedVariants,
+                      productImageUrl: nextProductSnapshot.imageUrl,
+                      productPrice: nextProductSnapshot.price,
+                    }
+                  : {
+                      productId: input.id,
+                      productImageUrl: nextProductSnapshot.imageUrl,
+                      productPrice: nextProductSnapshot.price,
+                    },
               ),
             }).catch(() => null);
             const notifyRes = r && r.ok
@@ -3867,16 +4095,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...(nextVariantStock ? { variantStock: nextVariantStock } : {}),
           updatedAt: serverTimestamp(),
         });
+        const actorLabel = (profile?.displayName || user?.displayName || 'Quản lý').slice(0, 80);
+        const sizeLabel =
+          input.variantKey && input.variantKey !== 'ALL' && input.variantKey.includes('__')
+            ? input.variantKey.split('__')[1]?.slice(0, 24) || ''
+            : input.variantKey && input.variantKey !== 'ALL'
+              ? input.variantKey.slice(0, 24)
+              : 'ALL';
         batch.set(doc(db, 'inventoryLogs', logId), {
           id: logId,
           productId: prod.id,
           productName: prod.name.slice(0, 120),
           sku: prod.sku.slice(0, 40),
+          size: sizeLabel,
           delta: intDelta,
           newStock,
+          afterStock: newStock,
           type: input.type,
           reason: input.reason.trim().slice(0, 240) || (input.type === 'restock' ? 'Nhập kho' : 'Điều chỉnh tồn kho'),
-          actorName: (profile?.displayName || user?.displayName || 'Quản lý').slice(0, 80),
+          actor: actorLabel,
+          actorName: actorLabel,
+          timestamp: serverTimestamp(),
           createdAt: serverTimestamp(),
         });
         await batch.commit();
@@ -3933,8 +4172,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               headers,
               body: JSON.stringify(
                 restockedVariants.length > 0
-                  ? { productId: prod.id, variants: restockedVariants }
-                  : { productId: prod.id },
+                  ? {
+                      productId: prod.id,
+                      variants: restockedVariants,
+                      productImageUrl: prod.imageUrl,
+                      productPrice: prod.price,
+                    }
+                  : {
+                      productId: prod.id,
+                      productImageUrl: prod.imageUrl,
+                      productPrice: prod.price,
+                    },
               ),
             }).catch(() => null);
             const notifyRes = r && r.ok

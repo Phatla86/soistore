@@ -1,4 +1,5 @@
 import type { Product } from '../types';
+import { FREESHIP_THRESHOLD_VND, formatVND } from './commerce';
 
 export type PerkSecondaryLinkTarget = 'wheel' | 'mystery' | 'bundle' | 'print' | 'shop' | 'url';
 
@@ -58,9 +59,9 @@ export const DEFAULT_HOMEPAGE_CONTENT: HomepageContentConfig = {
     enabled: true,
     items: [
       'NEW DROP · COTTON 280GSM DÀY DẶN',
-      'COMBO 10%–15% KHI MUA TỪ 2–3 ÁO',
+      'COMBO 5%–10% KHI MUA TỪ 2–3 ÁO',
       'ĐỔI SIZE MIỄN PHÍ 7 NGÀY',
-      'FREESHIP TỪ 499.000₫',
+      `FREESHIP TỪ ${formatVND(FREESHIP_THRESHOLD_VND, 'vi')}`,
       'IN ÁO RIÊNG & ĐỒNG PHỤC STUDIO',
     ],
   },
@@ -70,7 +71,7 @@ export const DEFAULT_HOMEPAGE_CONTENT: HomepageContentConfig = {
     title: 'Phom áo đứng dáng cho nhịp sống',
     highlightText: 'tối giản.',
     subtitle:
-      'Thiết kế unisex, nam và nữ từ sợi cotton chải kỹ dày dặn. Đồng bộ giỏ hàng và đơn mua tức thì trên mọi thiết bị.',
+      'Áo thun nam nữ từ cotton chải kỹ 250–280GSM dày dặn, giữ phom bền đẹp qua nhiều lần giặt.',
     primaryCtaLabel: 'Khám phá ngay',
     secondaryCtaLabel: 'Xem Lookbook',
     spotlightProductId: '',
@@ -85,7 +86,7 @@ export const DEFAULT_HOMEPAGE_CONTENT: HomepageContentConfig = {
     {
       code: '02',
       label: 'VẬN CHUYỂN',
-      title: 'Freeship từ 499.000₫',
+      title: `Freeship từ ${formatVND(FREESHIP_THRESHOLD_VND, 'vi')}`,
       description: 'Hỗ trợ VietQR, Thẻ & COD toàn quốc.',
     },
     {
@@ -105,44 +106,44 @@ export const DEFAULT_HOMEPAGE_CONTENT: HomepageContentConfig = {
     enabled: true,
     badge: 'CLUB PERKS',
     title: 'Hộp bí ẩn & Vòng quay',
-    description: 'Săn áo Drop giá sốc & quà tặng thành viên mới.',
+    description: 'Quà tặng thành viên và ưu đãi theo đợt mở bán.',
     primaryCtaLabel: 'Mở đặc quyền',
-    secondaryLinkLabel: 'Quay quà khách mới →',
+    secondaryLinkLabel: 'Quay quà khách mới',
     secondaryLinkTarget: 'wheel',
     secondaryLinkUrl: '',
   },
   featuredFilter: {
-    eyebrow: 'OOTD · Ready to wear',
+    eyebrow: 'Bộ sưu tập nổi bật',
     title: 'Sản phẩm nổi bật',
     chips: [
       {
         id: 'all',
-        label: 'Tất cả Drop',
-        caption: 'Full 250–280GSM',
+        label: 'Tất cả',
+        caption: '',
         keywords: [],
       },
       {
         id: 'street',
-        label: 'Skate / Street',
-        caption: 'Boxy · Oversize',
+        label: 'Boxy / Street',
+        caption: '',
         keywords: ['boxy', 'oversize', '280', 'heavy', 'unisex'],
       },
       {
         id: 'campus',
-        label: 'Đi học / Daily',
-        caption: 'Unisex tối giản',
+        label: 'Daily',
+        caption: '',
         keywords: ['regular', 'relaxed', 'cơ bản', 'unisex', 'men'],
       },
       {
         id: 'cafe',
-        label: 'Cafe cuối tuần',
-        caption: 'Heavyweight sạch',
+        label: 'Cafe',
+        caption: '',
         keywords: ['pocket', 'heavy', 'wash', 'supima', 'featured'],
       },
       {
         id: 'babytee',
-        label: 'Baby Tee / Nữ',
-        caption: 'Ôm phom tôn dáng',
+        label: 'Nữ / Baby Tee',
+        caption: '',
         keywords: ['women', 'baby', 'ôm'],
       },
     ],

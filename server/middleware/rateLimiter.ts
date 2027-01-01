@@ -41,3 +41,4 @@ export const aiRateLimiter = createRateLimiter(60_000, 15, 'trợ lý AI');
 export const uploadRateLimiter = createRateLimiter(60_000, 30, 'tải ảnh lên');
 export const passcodeRateLimiter = createRateLimiter(5 * 60_000, 10, 'xác thực quản trị');
 export const analyticsRateLimiter = createRateLimiter(60_000, 60, 'ghi nhận lượt truy cập');
+export const webhookRateLimiter = createRateLimiter(60_000, 60, 'webhook thanh toán');

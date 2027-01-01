@@ -27,8 +27,23 @@ export function buildAdminCommandItems(params: {
   affiliates: AffiliateStat[];
   query: string;
   limit?: number;
+  lang?: 'vi' | 'en';
+  formatAmount?: (vnd: number) => string;
 }): AdminCommandItem[] {
-  const { sections, orders, products, employees, affiliates, query, limit = 18 } = params;
+  const {
+    sections,
+    orders,
+    products,
+    employees,
+    affiliates,
+    query,
+    limit = 18,
+    lang = 'vi',
+    formatAmount,
+  } = params;
+  const isEn = lang === 'en';
+  const fmtMoney = (vnd: number) =>
+    formatAmount ? formatAmount(vnd) : `${Number(vnd || 0).toLocaleString('vi-VN')}₫`;
   const allowedIds = new Set(sections.map((s) => s.id));
   const q = String(query || '').trim().toLowerCase();
   const matches = (...fields: Array<string | undefined | null>) => {
@@ -44,14 +59,20 @@ export function buildAdminCommandItems(params: {
         id: `sec:${sec.id}`,
         kind: 'section',
         title: sec.label,
-        subtitle: sec.groupLabel ? `Chuyển nhanh đến mục ${sec.groupLabel}` : 'Mở màn hình quản trị',
-        badge: 'Mục quản trị',
+        subtitle: sec.groupLabel
+          ? isEn
+            ? `Jump to ${sec.groupLabel}`
+            : `Chuyển nhanh đến mục ${sec.groupLabel}`
+          : isEn
+            ? 'Open workspace view'
+            : 'Mở màn hình quản trị',
+        badge: sec.groupLabel || (isEn ? 'Section' : 'Mục quản trị'),
         targetSection: sec.id,
       });
     }
   }
 
-  if (allowedIds.has('orders')) {
+  if (allowedIds.has('orders') || allowedIds.has('overview')) {
     for (const order of orders) {
       if (
         matches(
@@ -66,9 +87,9 @@ export function buildAdminCommandItems(params: {
           id: `order:${order.id}`,
           kind: 'order',
           title: `#${order.orderCode} · ${order.customerName}`,
-          subtitle: `${order.customerPhone} · ${Number(order.total || 0).toLocaleString('vi-VN')}₫`,
+          subtitle: `${order.customerPhone} · ${fmtMoney(Number(order.total || 0))}`,
           badge: order.status,
-          targetSection: 'orders',
+          targetSection: allowedIds.has('orders') ? 'orders' : 'overview',
           searchHint: order.orderCode,
         });
       }
@@ -83,8 +104,10 @@ export function buildAdminCommandItems(params: {
           id: `prod:${p.id}`,
           kind: 'product',
           title: `${p.name} (${p.sku})`,
-          subtitle: `Tồn kho: ${p.stock} · Giá bán ${Number(p.price || 0).toLocaleString('vi-VN')}₫`,
-          badge: 'Sản phẩm',
+          subtitle: isEn
+            ? `Stock: ${p.stock} · Price ${fmtMoney(Number(p.price || 0))}`
+            : `Tồn kho: ${p.stock} · Giá bán ${fmtMoney(Number(p.price || 0))}`,
+          badge: isEn ? 'Product' : 'Sản phẩm',
           targetSection: 'products',
           searchHint: p.sku,
         });
@@ -100,7 +123,18 @@ export function buildAdminCommandItems(params: {
           kind: 'employee',
           title: emp.fullName,
           subtitle: `${emp.email}${emp.position ? ` · ${emp.position}` : ''}`,
-          badge: emp.roleTitle === 'owner' ? 'Chủ sở hữu' : emp.roleTitle === 'manager' ? 'Quản lý' : 'Nhân viên',
+          badge:
+            emp.roleTitle === 'owner'
+              ? isEn
+                ? 'Owner'
+                : 'Chủ sở hữu'
+              : emp.roleTitle === 'manager'
+                ? isEn
+                  ? 'Manager'
+                  : 'Quản lý'
+                : isEn
+                  ? 'Staff'
+                  : 'Nhân viên',
           targetSection: 'hr',
           searchHint: emp.email,
         });
@@ -115,8 +149,10 @@ export function buildAdminCommandItems(params: {
           id: `aff:${aff.code}`,
           kind: 'affiliate',
           title: `${aff.code} · ${aff.displayName || aff.code}`,
-          subtitle: `${aff.orders || 0} đơn · Hoa hồng ${Number(aff.commissionTotal || 0).toLocaleString('vi-VN')}₫`,
-          badge: 'KOL / CTV',
+          subtitle: isEn
+            ? `${aff.orders || 0} orders · Commission ${fmtMoney(Number(aff.commissionTotal || 0))}`
+            : `${aff.orders || 0} đơn · Hoa hồng ${fmtMoney(Number(aff.commissionTotal || 0))}`,
+          badge: 'KOL / Affiliate',
           targetSection: 'kol',
           searchHint: aff.code,
         });
@@ -124,7 +160,6 @@ export function buildAdminCommandItems(params: {
     }
   }
 
-  // Prioritize sections on empty query, otherwise exact/order matches first
   return results.slice(0, limit);
 }
 

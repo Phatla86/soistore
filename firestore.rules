@@ -245,7 +245,10 @@ service cloud.firestore {
           'referralCode', 'paymentMethod', 'paymentStatus', 'paymentRef',
           'status', 'trackingNote', 'packingProofUrl', 'packingProofAt', 'packedBy',
           'isGuest', 'source', 'shippingCarrier', 'shippingProvince',
-          'shippingDistrict', 'waybillCode', 'giftWrap', 'giftFee', 'giftMessage',
+          'shippingDistrict', 'waybillCode', 'trackingCode', 'carrier',
+          'expectedDelivery', 'labelUrl', 'shippingLabelUrl',
+          'vietqrEventId', 'stripeSessionId', 'stripePaymentIntentId', 'paidAt',
+          'giftWrap', 'giftFee', 'giftMessage',
           'attribution', 'inventoryApplied', 'stockRestored', 'statusHistory', 'updatedBy', 'emailLogs',
           'telegramChatId', 'telegramMessageId',
           'createdAt', 'updatedAt'
@@ -286,6 +289,15 @@ service cloud.firestore {
         && (!('shippingProvince' in d) || (d.shippingProvince is string && d.shippingProvince.size() <= 80))
         && (!('shippingDistrict' in d) || (d.shippingDistrict is string && d.shippingDistrict.size() <= 80))
         && (!('waybillCode' in d) || (d.waybillCode is string && d.waybillCode.size() <= 48))
+        && (!('trackingCode' in d) || (d.trackingCode is string && d.trackingCode.size() <= 64))
+        && (!('carrier' in d) || (d.carrier is string && d.carrier.size() <= 24))
+        && (!('expectedDelivery' in d) || (d.expectedDelivery is string && d.expectedDelivery.size() <= 64))
+        && (!('labelUrl' in d) || (d.labelUrl is string && d.labelUrl.size() <= 500))
+        && (!('shippingLabelUrl' in d) || (d.shippingLabelUrl is string && d.shippingLabelUrl.size() <= 500))
+        && (!('vietqrEventId' in d) || (d.vietqrEventId is string && d.vietqrEventId.size() <= 128))
+        && (!('stripeSessionId' in d) || (d.stripeSessionId is string && d.stripeSessionId.size() <= 160))
+        && (!('stripePaymentIntentId' in d) || (d.stripePaymentIntentId is string && d.stripePaymentIntentId.size() <= 160))
+        && (!('paidAt' in d) || (d.paidAt is string && d.paidAt.size() <= 40))
         && (!('giftWrap' in d) || d.giftWrap is bool)
         && (!('giftFee' in d) || (d.giftFee is number && d.giftFee >= 0 && d.giftFee <= 500000))
         && (!('giftMessage' in d) || (d.giftMessage is string && d.giftMessage.size() <= 240))
@@ -478,7 +490,8 @@ service cloud.firestore {
         ])
         && d.keys().hasOnly([
           'id', 'productId', 'productName', 'sku', 'delta', 'newStock',
-          'type', 'reason', 'actorName', 'createdAt'
+          'type', 'reason', 'actorName', 'createdAt',
+          'size', 'afterStock', 'previousStock', 'actor', 'adminUid', 'adminEmail', 'timestamp'
         ])
         && isValidId(d.id)
         && isValidId(d.productId)
@@ -489,7 +502,39 @@ service cloud.firestore {
         && d.type in ['restock', 'sale', 'adjust', 'return']
         && d.reason is string && d.reason.size() <= 240
         && d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 80
+        && (!('size' in d) || (d.size is string && d.size.size() <= 40))
+        && (!('afterStock' in d) || (d.afterStock is number && d.afterStock >= 0 && d.afterStock <= 100000))
+        && (!('previousStock' in d) || (d.previousStock is number && d.previousStock >= 0 && d.previousStock <= 100000))
+        && (!('actor' in d) || (d.actor is string && d.actor.size() <= 80))
+        && (!('adminUid' in d) || (d.adminUid is string && d.adminUid.size() <= 128))
+        && (!('adminEmail' in d) || (d.adminEmail is string && d.adminEmail.size() <= 160))
+        && (!('timestamp' in d) || d.timestamp is timestamp)
         && d.createdAt is timestamp;
+    }
+
+    function isValidBrandingConfig(d) {
+      return d.keys().hasAll([
+          'brandName', 'hotline', 'address', 'exchangeDays', 'logoUrl',
+          'accentColor', 'bankCode', 'bankAccountNo', 'bankAccountName', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'brandName', 'hotline', 'address', 'exchangeDays', 'logoUrl',
+          'accentColor', 'bankCode', 'bankAccountNo', 'bankAccountName',
+          'usdExchangeRate', 'demoModeEnabled', 'website', 'updatedAt'
+        ])
+        && d.brandName is string && d.brandName.size() >= 1 && d.brandName.size() <= 60
+        && d.hotline is string && d.hotline.size() <= 30
+        && d.address is string && d.address.size() <= 240
+        && d.exchangeDays is number && d.exchangeDays >= 1 && d.exchangeDays <= 90
+        && d.logoUrl is string && d.logoUrl.size() <= 600
+        && d.accentColor is string && d.accentColor.matches('^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$')
+        && d.bankCode is string && d.bankCode.size() <= 24
+        && d.bankAccountNo is string && d.bankAccountNo.size() <= 40
+        && d.bankAccountName is string && d.bankAccountName.size() <= 100
+        && (!('usdExchangeRate' in d) || (d.usdExchangeRate is number && d.usdExchangeRate >= 1000 && d.usdExchangeRate <= 100000))
+        && (!('demoModeEnabled' in d) || d.demoModeEnabled is bool)
+        && (!('website' in d) || (d.website is string && d.website.size() <= 120))
+        && d.updatedAt is timestamp;
     }
 
     function isValidAuditLog(d) {
@@ -831,6 +876,7 @@ service cloud.firestore {
       allow create: if isValidId(userId) && isOwner(userId) && isVerified()
         && isValidUserProfile(incoming())
         && incoming().uid == userId
+        && (!('bonusPoints' in incoming()) || incoming().bonusPoints == 0)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && isVerified()
@@ -909,8 +955,11 @@ service cloud.firestore {
         && incoming().id == orderId
         && incoming().userId == request.auth.uid
         && incoming().status == 'pending'
+        && incoming().paymentStatus == 'unpaid'
+        && (!('inventoryApplied' in incoming()) || incoming().inventoryApplied == false)
+        && (!('stockRestored' in incoming()) || incoming().stockRestored == false)
         && (
-          (incoming().paymentMethod == 'cod' && incoming().paymentStatus == 'unpaid') ||
+          incoming().paymentMethod == 'cod' ||
           (incoming().paymentMethod in ['vietqr', 'bank2', 'card'] && incoming().paymentRef.matches('^SOI-PAY-[A-Z0-9]+$'))
         )
         && incoming().createdAt == request.time
@@ -925,8 +974,9 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'paymentStatus', 'trackingNote', 'packingProofUrl', 'packingProofAt', 'packedBy',
-            'shippingCarrier', 'waybillCode', 'shippingFee', 'inventoryApplied', 'stockRestored',
-            'statusHistory', 'updatedBy', 'source', 'emailLogs',
+            'shippingCarrier', 'waybillCode', 'trackingCode', 'carrier', 'expectedDelivery',
+            'labelUrl', 'shippingLabelUrl', 'shippingFee', 'inventoryApplied', 'stockRestored',
+            'statusHistory', 'updatedBy', 'source', 'emailLogs', 'paidAt',
             'telegramChatId', 'telegramMessageId', 'updatedAt'
           ])) ||
           (isOwner(existing().userId)
@@ -1315,8 +1365,14 @@ service cloud.firestore {
 
     // ─── /staffAuditActions/{logId} (Server-written staff stock/paid-cancel alerts for owner/manager) ───
     match /staffAuditActions/{logId} {
-      allow get, list: if isValidId(logId) && isManagerOrOwner();
+      allow get: if isValidId(logId) && isManagerOrOwner();
+      allow list: if isManagerOrOwner();
       allow write: if false;
+    }
+
+    // ─── /processedWebhooks/{eventId} (Admin SDK atomic idempotency ledger — strictly closed to clients) ───
+    match /processedWebhooks/{eventId} {
+      allow read, write: if false;
     }
 
     // ─── /notifications/{notifId} (Real-time in-app notifications synced from Telegram/Backend to /admin & /staff) ───
@@ -1337,9 +1393,76 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /siteConfig/branding {
+      allow get: if true;
+      allow create, update: if (isBootstrapAdmin() || hasAdminSection('shop'))
+        && isValidBrandingConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
     match /siteConfig/{docId} {
       allow get: if isValidId(docId) && docId == 'homepage';
       allow list, write: if false;
+    }
+
+    function isValidShiftRoster(d) {
+      return d.keys().hasAll(['weekStart', 'assignments', 'updatedAt'])
+        && d.keys().hasOnly(['weekStart', 'assignments', 'updatedBy', 'updatedAt'])
+        && d.weekStart is string && d.weekStart.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.assignments is map && d.assignments.size() <= 120
+        && (!('updatedBy' in d) || (d.updatedBy is string && d.updatedBy.size() <= 80))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidLeaveRequest(d) {
+      return d.keys().hasAll(['id', 'employeeId', 'employeeName', 'employeeEmail', 'type', 'date', 'shift', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'employeeId', 'employeeName', 'employeeEmail', 'type', 'date', 'shift', 'swapWithEmployeeId', 'swapWithEmployeeName', 'reason', 'status', 'reviewedBy', 'reviewedAt', 'createdAt', 'updatedAt'])
+        && d.id is string && d.id.size() > 0 && d.id.size() <= 128
+        && d.employeeId is string && d.employeeId.size() <= 128
+        && d.employeeName is string && d.employeeName.size() <= 80
+        && d.employeeEmail is string && d.employeeEmail.size() <= 160
+        && d.type in ['leave', 'swap']
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.shift in ['morning', 'afternoon', 'full', 'off']
+        && (!('swapWithEmployeeId' in d) || (d.swapWithEmployeeId is string && d.swapWithEmployeeId.size() <= 128))
+        && (!('swapWithEmployeeName' in d) || (d.swapWithEmployeeName is string && d.swapWithEmployeeName.size() <= 80))
+        && d.reason is string && d.reason.size() >= 4 && d.reason.size() <= 400
+        && d.status in ['pending', 'approved', 'rejected']
+        && (!('reviewedBy' in d) || (d.reviewedBy is string && d.reviewedBy.size() <= 80))
+        && (!('reviewedAt' in d) || d.reviewedAt is timestamp)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    match /shiftRosters/{weekId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isValidId(weekId) && isManagerOrOwner()
+        && isValidShiftRoster(incoming())
+        && incoming().weekStart == weekId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(weekId) && isManagerOrOwner();
+    }
+
+    match /leaveRequests/{requestId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(requestId) && isAdmin()
+        && (
+          isManagerOrOwner() ||
+          (request.auth.token.email is string && incoming().employeeEmail.lower() == request.auth.token.email.lower())
+        )
+        && isValidLeaveRequest(incoming())
+        && incoming().id == requestId
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) && isManagerOrOwner()
+        && isValidLeaveRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isManagerOrOwner();
     }
   }
 }

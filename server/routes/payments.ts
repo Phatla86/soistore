@@ -1,9 +1,13 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import type { LoyaltyTier, RealtimeEvent, Voucher } from '../../src/types';
 import {
   calculateOrderTotals,
   evaluateVoucher,
 } from '../../src/utils/commerce';
+import {
+  DEFAULT_USD_EXCHANGE_RATE,
+  normalizeUsdExchangeRate,
+} from '../../src/utils/currency';
 import { calculateCarrierShippingQuote } from '../../src/utils/shipping';
 import {
   buildVietQrImageUrl,
@@ -12,9 +16,20 @@ import {
 } from '../../src/utils/shopInfo';
 import { env, resolvePublicOrigin } from '../config/env';
 import { getAuthoritativeShopInfo } from '../repositories/firestoreRepository';
-import { resolvePersonalVoucher } from '../services/affiliateService';
+import {
+  resolveAuthoritativeCartItems,
+  resolveAuthoritativeVoucher,
+} from '../services/authoritativePricing';
 import { getServerEmailConfig } from '../services/emailService';
-import { normalizeCarrier } from '../services/orderService';
+import { normalizeCarrier, resolveOrderByIdOrPayload } from '../services/orderService';
+import {
+  createStripeCheckoutSession,
+  parseVietQrWebhookPayload,
+  reconcileStripeWebhookEvent,
+  reconcileVietQrTransfer,
+  verifyStripeWebhookSignature,
+  verifyVietQrWebhookSecret,
+} from '../services/paymentGateways';
 import {
   createPayosPaymentRequest,
   generatePaymentRef,
@@ -35,6 +50,8 @@ import {
 } from '../services/paymentService';
 import { dispatchShopAlert } from '../services/telegramService';
 import type { ServerPaymentRecord } from '../types';
+
+type RequestWithRawBody = Request & { rawBody?: Buffer };
 
 export function createPaymentsRouter(broadcast: (event: RealtimeEvent) => void): Router {
   const router = Router();
@@ -76,7 +93,7 @@ export function createPaymentsRouter(broadcast: (event: RealtimeEvent) => void):
 
   router.post('/api/payments/create-session', async (req, res) => {
     const body = req.body as {
-      items?: Array<{ price?: unknown; quantity?: unknown }>;
+      items?: Array<{ productId?: unknown; price?: unknown; quantity?: unknown }>;
       voucher?: Voucher | null;
       paymentMethod?: unknown;
       orderCode?: unknown;
@@ -93,8 +110,9 @@ export function createPaymentsRouter(broadcast: (event: RealtimeEvent) => void):
       return;
     }
 
-    const sanitizedItems = body.items
+    const rawSanitizedItems = body.items
       .map((item) => ({
+        productId: typeof item.productId === 'string' ? item.productId.trim().slice(0, 64) : undefined,
         price: Number(item.price),
         quantity: Number(item.quantity),
       }))
@@ -107,10 +125,21 @@ export function createPaymentsRouter(broadcast: (event: RealtimeEvent) => void):
           item.quantity <= 200,
       );
 
-    if (sanitizedItems.length === 0) {
+    if (rawSanitizedItems.length === 0) {
       res.status(400).json({ success: false, data: null, error: 'Dữ liệu sản phẩm thanh toán không hợp lệ.' });
       return;
     }
+
+    const authoritativePricing = await resolveAuthoritativeCartItems(rawSanitizedItems);
+    if (!authoritativePricing.ok || authoritativePricing.items.length === 0) {
+      res.status(400).json({
+        success: false,
+        data: null,
+        error: authoritativePricing.error || 'Dữ liệu sản phẩm thanh toán không hợp lệ.',
+      });
+      return;
+    }
+    const sanitizedItems = authoritativePricing.items;
 
     const shopInfo = await getAuthoritativeShopInfo();
     const paymentMethod =
@@ -136,10 +165,11 @@ export function createPaymentsRouter(broadcast: (event: RealtimeEvent) => void):
     const rawSubtotal = sanitizedItems.reduce((s, i) => s + i.price * i.quantity, 0);
     let validVoucher: Voucher | null = null;
     if (body.voucher && typeof body.voucher === 'object' && typeof body.voucher.code === 'string') {
-      const diskPersonal = resolvePersonalVoucher(body.voucher.code);
-      const candidateVoucher = diskPersonal || body.voucher;
-      const check = evaluateVoucher(candidateVoucher, rawSubtotal, Date.now(), shopInfo.shippingFee);
-      if (check.valid) validVoucher = candidateVoucher;
+      const candidateVoucher = await resolveAuthoritativeVoucher(body.voucher);
+      if (candidateVoucher) {
+        const check = evaluateVoucher(candidateVoucher, rawSubtotal, Date.now(), shopInfo.shippingFee);
+        if (check.valid) validVoucher = candidateVoucher;
+      }
     }
 
     let shippingFeeOverride: number | undefined;
@@ -576,6 +606,283 @@ export function createPaymentsRouter(broadcast: (event: RealtimeEvent) => void):
       total: verified.total,
       paymentMethod: verified.paymentMethod,
       paidAt: new Date().toISOString(),
+    });
+  });
+
+  // ─── VietQR Auto-Reconciliation Webhook (SePay / Casso) ───
+  router.post('/api/webhooks/vietqr', async (req, res) => {
+    const webhookSecret = (process.env.VIETQR_WEBHOOK_SECRET || env.vietqrWebhookSecret || '').trim();
+    if (!webhookSecret) {
+      res.status(503).json({
+        success: false,
+        error: 'VietQR webhook reconciliation is not configured (VIETQR_WEBHOOK_SECRET unset).',
+      });
+      return;
+    }
+
+    if (!verifyVietQrWebhookSecret(req.headers, webhookSecret)) {
+      res.status(401).json({ success: false, error: 'Unauthorized VietQR webhook credentials.' });
+      return;
+    }
+
+    const transfers = parseVietQrWebhookPayload(req.body);
+    if (transfers.length === 0) {
+      res.json({ success: true, processed: 0, matched: 0, updated: 0 });
+      return;
+    }
+
+    const results = [];
+    let matchedCount = 0;
+    let updatedCount = 0;
+    for (const transfer of transfers) {
+      const outcome = await reconcileVietQrTransfer(transfer, broadcast);
+      if (outcome.matched) matchedCount += 1;
+      if (outcome.updated) updatedCount += 1;
+      results.push({
+        orderCode: outcome.orderCode,
+        matched: outcome.matched,
+        updated: outcome.updated,
+        alreadyPaid: outcome.alreadyPaid,
+        underpaid: outcome.underpaid,
+      });
+    }
+
+    res.json({
+      success: true,
+      processed: transfers.length,
+      matched: matchedCount,
+      updated: updatedCount,
+      results,
+    });
+  });
+
+  // ─── Stripe International USD Checkout Session ───
+  router.post('/api/payments/stripe/checkout', async (req, res) => {
+    const stripeKey = (process.env.STRIPE_SECRET_KEY || env.stripeSecretKey || '').trim();
+    if (!stripeKey) {
+      res.status(503).json({
+        success: false,
+        error: 'Stripe USD checkout is not configured on this server.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      orderId?: unknown;
+      orderCode?: unknown;
+      items?: Array<{ productId?: unknown; price?: unknown; quantity?: unknown }>;
+      voucher?: Voucher | null;
+      shippingCarrier?: unknown;
+      shippingProvince?: unknown;
+      giftWrap?: unknown;
+      memberTier?: unknown;
+      memberDiscountPct?: unknown;
+      memberFreeship?: unknown;
+      customerEmail?: unknown;
+    };
+
+    const shopInfo = await getAuthoritativeShopInfo();
+    const authoritativeExchangeRate = normalizeUsdExchangeRate(
+      (shopInfo as unknown as { usdExchangeRate?: number }).usdExchangeRate,
+      DEFAULT_USD_EXCHANGE_RATE,
+    );
+
+    let resolvedOrderId = typeof body.orderId === 'string' ? body.orderId.trim().slice(0, 80) : '';
+    let resolvedOrderCode =
+      typeof body.orderCode === 'string' && /^[A-Z0-9-]{4,32}$/.test(body.orderCode.trim().toUpperCase())
+        ? body.orderCode.trim().toUpperCase()
+        : '';
+    let authoritativeTotalVnd = 0;
+    let customerEmail = typeof body.customerEmail === 'string' ? body.customerEmail.trim() : '';
+
+    if (resolvedOrderId) {
+      const existingOrder = await resolveOrderByIdOrPayload(resolvedOrderId);
+      if (existingOrder) {
+        resolvedOrderId = existingOrder.id;
+        resolvedOrderCode = existingOrder.orderCode;
+        authoritativeTotalVnd = Math.max(0, Math.round(existingOrder.total));
+        if (!customerEmail && existingOrder.customerEmail) {
+          customerEmail = existingOrder.customerEmail;
+        }
+      }
+    }
+
+    if (authoritativeTotalVnd <= 0) {
+      if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 20) {
+        res.status(400).json({ success: false, error: 'Invalid cart items for Stripe checkout.' });
+        return;
+      }
+
+      const rawSanitizedItems = body.items
+        .map((item) => ({
+          productId: typeof item.productId === 'string' ? item.productId.trim().slice(0, 64) : undefined,
+          price: Number(item.price),
+          quantity: Number(item.quantity),
+        }))
+        .filter(
+          (item) =>
+            Number.isFinite(item.price) &&
+            item.price >= 1000 &&
+            Number.isFinite(item.quantity) &&
+            item.quantity >= 1 &&
+            item.quantity <= 200,
+        );
+
+      if (rawSanitizedItems.length === 0) {
+        res.status(400).json({ success: false, error: 'No valid purchasable items provided.' });
+        return;
+      }
+
+      const authoritativePricing = await resolveAuthoritativeCartItems(rawSanitizedItems);
+      if (!authoritativePricing.ok || authoritativePricing.items.length === 0) {
+        res.status(400).json({
+          success: false,
+          error: authoritativePricing.error || 'No valid purchasable items provided.',
+        });
+        return;
+      }
+      const sanitizedItems = authoritativePricing.items;
+
+      const rawSubtotal = sanitizedItems.reduce((s, i) => s + i.price * i.quantity, 0);
+      let validVoucher: Voucher | null = null;
+      if (body.voucher && typeof body.voucher === 'object' && typeof body.voucher.code === 'string') {
+        const candidateVoucher = await resolveAuthoritativeVoucher(body.voucher);
+        if (candidateVoucher) {
+          const check = evaluateVoucher(candidateVoucher, rawSubtotal, Date.now(), shopInfo.shippingFee);
+          if (check.valid) validVoucher = candidateVoucher;
+        }
+      }
+
+      let shippingFeeOverride: number | undefined;
+      if (shopInfo.enableCarrierShipping) {
+        const quote = calculateCarrierShippingQuote({
+          subtotal: rawSubtotal,
+          carrier: normalizeCarrier(body.shippingCarrier || shopInfo.defaultCarrier),
+          province: typeof body.shippingProvince === 'string' ? body.shippingProvince : 'HCM',
+          baseShippingFee: shopInfo.shippingFee,
+          freeShipThreshold: shopInfo.freeShipThreshold,
+          voucher: validVoucher,
+        });
+        shippingFeeOverride = quote.rawFee;
+      }
+
+      const memberTierRaw = typeof body.memberTier === 'string' ? body.memberTier : undefined;
+      const memberTier: LoyaltyTier | undefined =
+        memberTierRaw === 'Bạc' ||
+        memberTierRaw === 'Vàng' ||
+        memberTierRaw === 'Kim cương' ||
+        memberTierRaw === 'Thành viên'
+          ? memberTierRaw
+          : undefined;
+      const memberDiscountPct =
+        typeof body.memberDiscountPct === 'number' && Number.isFinite(body.memberDiscountPct)
+          ? Math.min(8, Math.max(0, body.memberDiscountPct))
+          : 0;
+
+      const totals = calculateOrderTotals(sanitizedItems, validVoucher, Date.now(), {
+        shippingFee: shopInfo.shippingFee,
+        ...(shippingFeeOverride !== undefined ? { shippingFeeOverride } : {}),
+        freeShipThreshold: shopInfo.freeShipThreshold,
+        combo2DiscountPct: shopInfo.combo2DiscountPct,
+        combo3DiscountPct: shopInfo.combo3DiscountPct,
+        wholesale5DiscountPct: shopInfo.wholesale5DiscountPct,
+        wholesale10DiscountPct: shopInfo.wholesale10DiscountPct,
+        wholesale20DiscountPct: shopInfo.wholesale20DiscountPct,
+        ...(memberTier ? { memberTier } : {}),
+        memberDiscountPct,
+        memberFreeship: body.memberFreeship === true,
+        giftWrap: body.giftWrap === true,
+      });
+
+      authoritativeTotalVnd = Math.max(1000, Math.round(totals.total));
+    }
+
+    const orderCode = resolvedOrderCode || generatePaymentRef();
+    const origin = resolvePublicOrigin(
+      env.appUrl,
+      req.headers.host,
+      req.headers['x-forwarded-proto'],
+    );
+
+    const stripeResult = await createStripeCheckoutSession({
+      orderCode,
+      orderId: resolvedOrderId || undefined,
+      totalVnd: authoritativeTotalVnd,
+      usdExchangeRate: authoritativeExchangeRate,
+      customerEmail: customerEmail || undefined,
+      origin,
+      description: `${shopInfo.brandName || 'SỢI STORE'} · Order ${orderCode}`,
+    });
+
+    if (!stripeResult.ok || !stripeResult.sessionId || !stripeResult.url) {
+      res.status(502).json({
+        success: false,
+        error: stripeResult.error || 'Failed to create Stripe Checkout session.',
+      });
+      return;
+    }
+
+    const paymentRef = generatePaymentRef();
+    pruneExpiredPayments();
+    paymentRecords.set(paymentRef, {
+      paymentRef,
+      orderCode,
+      stripeSessionId: stripeResult.sessionId,
+      paymentMethod: 'card',
+      provider: 'stripe',
+      expectedAmount: authoritativeTotalVnd,
+      expectedUsdCents: stripeResult.amountUsdCents,
+      status: 'pending',
+      checkoutUrl: stripeResult.url,
+      createdAtMs: Date.now(),
+      expiresAtMs: Date.now() + 30 * 60 * 1000,
+    });
+
+    res.json({
+      success: true,
+      sessionId: stripeResult.sessionId,
+      url: stripeResult.url,
+      orderCode,
+      totalVnd: authoritativeTotalVnd,
+      amountUsdCents: stripeResult.amountUsdCents,
+      currency: 'USD',
+    });
+  });
+
+  // ─── Stripe Webhook (HMAC-SHA256 Signature Verification) ───
+  router.post('/api/webhooks/stripe', async (req: RequestWithRawBody, res) => {
+    const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || env.stripeWebhookSecret || '').trim();
+    if (!webhookSecret) {
+      res.status(503).json({
+        success: false,
+        error: 'Stripe webhook is not configured (STRIPE_WEBHOOK_SECRET unset).',
+      });
+      return;
+    }
+
+    const sigHeader =
+      typeof req.headers['stripe-signature'] === 'string'
+        ? req.headers['stripe-signature']
+        : undefined;
+    const rawBody = req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8');
+    const verification = verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret);
+    if (!verification.valid) {
+      res.status(400).json({
+        success: false,
+        error: verification.reason || 'Invalid Stripe webhook signature.',
+      });
+      return;
+    }
+
+    const outcome = await reconcileStripeWebhookEvent(req.body, broadcast);
+    res.json({
+      received: true,
+      handled: outcome.handled,
+      eventType: outcome.eventType,
+      updated: outcome.updated,
+      alreadyPaid: outcome.alreadyPaid,
+      underpaid: outcome.underpaid,
+      orderCode: outcome.orderCode,
     });
   });
 

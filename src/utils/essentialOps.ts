@@ -1,5 +1,6 @@
 import type { Product } from '../types';
-import { computeComboDiscount } from './commerce';
+import { computeComboDiscount, localizeComboLabel } from './commerce';
+import type { AppLanguage } from './localeDetection';
 
 export function extractWishlistCodeFromSearch(search: string): string {
   try {
@@ -43,6 +44,7 @@ export interface ProductOrderOptimizerInput {
   wholesale5DiscountPct?: number;
   wholesale10DiscountPct?: number;
   wholesale20DiscountPct?: number;
+  lang?: AppLanguage;
 }
 
 export interface ProductOrderOptimizerResult {
@@ -61,6 +63,7 @@ export interface ProductOrderOptimizerResult {
 export function computeProductOrderOptimizer(
   input: ProductOrderOptimizerInput,
 ): ProductOrderOptimizerResult {
+  const lang: AppLanguage = input.lang === 'en' ? 'en' : 'vi';
   const unitPrice = Math.max(0, Math.round(Number(input.unitPrice) || 0));
   const qty = Math.max(1, Math.floor(Number(input.qty) || 1));
   const maxQty = Math.max(1, Math.floor(Number(input.maxQty) || 1));
@@ -92,8 +95,8 @@ export function computeProductOrderOptimizer(
     if (futureCombo.discount > combo.discount || futureWillFreeShip) {
       nextTargetQty = m;
       const parts: string[] = [];
-      if (futureCombo.label) parts.push(futureCombo.label);
-      if (futureWillFreeShip) parts.push('Freeship');
+      if (futureCombo.label) parts.push(localizeComboLabel(futureCombo.label, lang));
+      if (futureWillFreeShip) parts.push(lang === 'en' ? 'Free Shipping' : 'Freeship');
       nextTargetLabel = parts.join(' + ');
       nextTargetSavings =
         futureCombo.discount + (futureWillFreeShip ? Math.max(0, Math.round(input.shippingFee || 0)) : 0);
@@ -108,7 +111,7 @@ export function computeProductOrderOptimizer(
   return {
     rawSubtotal,
     comboDiscount: combo.discount,
-    comboLabel: combo.label,
+    comboLabel: localizeComboLabel(combo.label, lang),
     subtotalAfterCombo,
     qualifiesFreeShip,
     freeshipGap,

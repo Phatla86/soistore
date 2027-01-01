@@ -1,37 +1,43 @@
 import { X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useI18n } from '../contexts/LanguageContext';
 import { BodyPortal } from './BodyPortal';
 
 export function ToastStack() {
+  const { tr } = useI18n();
   const { toasts, dismissToast } = useApp();
   if (toasts.length === 0) return null;
 
   return (
     <BodyPortal>
       <div
-        className="pointer-events-none fixed bottom-[calc(88px+env(safe-area-inset-bottom,0px))] left-3 right-3 z-[70] flex flex-col gap-2 sm:left-5 sm:right-auto sm:w-[360px] lg:bottom-6"
+        className="pointer-events-none fixed top-[calc(68px+env(safe-area-inset-top,0px))] left-3 right-3 z-[60] flex flex-col gap-2 md:top-auto md:bottom-24 md:left-5 md:right-auto md:w-[360px]"
         aria-live="polite"
       >
         {toasts.map((t) => {
-          const toneClass =
+          const dotClass =
             t.tone === 'error'
-              ? 'border-red-200 bg-red-50/95 text-red-900 dark:border-red-900/60 dark:bg-red-950/95 dark:text-red-100'
+              ? 'bg-rose-600'
               : t.tone === 'success'
-                ? 'border-emerald-200 bg-emerald-50/95 text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/95 dark:text-emerald-100'
-                : 'border-[#E3DDD2] bg-[#FAF8F4]/95 text-[#141413] dark:border-zinc-700 dark:bg-[#18181B]/95 dark:text-zinc-100';
+                ? 'bg-emerald-600'
+                : 'bg-[#141414] dark:bg-white';
           return (
             <div
               key={t.id}
-              className={`soi-toast-in pointer-events-auto flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm shadow-lg backdrop-blur-xs ${toneClass}`}
+              role="status"
+              className="soi-toast-in pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-white/95 px-3.5 py-2.5 text-[13px] font-medium text-[#141414] shadow-[0_8px_24px_rgba(0,0,0,0.08)] backdrop-blur-md dark:border-zinc-700 dark:bg-[#18181B]/95 dark:text-zinc-100"
             >
-              <span className="leading-snug">{t.message}</span>
+              <span className="flex min-w-0 items-center gap-2.5 leading-snug">
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
+                <span className="min-w-0 break-words">{t.message}</span>
+              </span>
               <button
                 type="button"
                 onClick={() => dismissToast(t.id)}
-                aria-label="Đóng thông báo"
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md opacity-70 transition-opacity hover:opacity-100"
+                aria-label={tr('Đóng thông báo', 'Dismiss notification')}
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#66625C] transition-colors hover:bg-black/5 hover:text-[#141414] dark:hover:bg-white/10"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3.5 w-3.5" strokeWidth={1.5} />
               </button>
             </div>
           );

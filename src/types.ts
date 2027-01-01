@@ -248,9 +248,13 @@ export interface Order {
   packedBy?: string;
   isGuest?: boolean;
   shippingCarrier?: ShippingCarrier;
+  carrier?: ShippingCarrier;
   shippingProvince?: string;
   shippingDistrict?: string;
   waybillCode?: string;
+  trackingCode?: string;
+  expectedDelivery?: string;
+  shippingLabelUrl?: string;
   giftWrap?: boolean;
   giftMessage?: string;
   attribution?: OrderAttribution;
@@ -344,11 +348,15 @@ export interface InventoryLog {
   productId: string;
   productName: string;
   sku: string;
+  size?: string;
   delta: number;
   newStock: number;
+  afterStock?: number;
   type: 'restock' | 'sale' | 'adjust' | 'return';
   reason: string;
+  actor?: string;
   actorName: string;
+  timestamp?: unknown;
   createdAt?: unknown;
 }
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Mail, QrCode, RefreshCw, Send, XCircle } from 'lucide-react';
+import { useI18n } from '../../contexts/LanguageContext';
 import type { Order, OrderEmailLog, OrderEmailType } from '../../types';
 import { fetchOrderEmailLogsApi, sendOrderLifecycleEmailApi } from '../../services/api';
 
@@ -21,12 +22,26 @@ const EMAIL_TYPE_LABELS: Record<OrderEmailType, string> = {
   restock_alert: 'Báo có hàng',
 };
 
+const EMAIL_TYPE_LABELS_EN: Record<OrderEmailType, string> = {
+  order_confirmed: 'Order Confirmation',
+  shipping_waybill: 'Shipping / Waybill Notice',
+  order_completed: 'Thank You + 10% Voucher & Care',
+  payment_qr_reminder: 'QR Payment Reminder',
+  return_approved: 'Return / Exchange Approved',
+  return_rejected: 'Return / Exchange Rejected',
+  order_cancelled: 'Order Cancelled Notice',
+  restock_alert: 'Restock Alert',
+};
+
 export const OrderEmailPanel: React.FC<OrderEmailPanelProps> = ({
   order,
   getAuthHeaders,
   onLogsUpdated,
   onNotify,
 }) => {
+  const { tr, language } = useI18n();
+  const dateLocale = language === 'vi' ? 'vi-VN' : 'en-US';
+  const emailLabels = language === 'en' ? EMAIL_TYPE_LABELS_EN : EMAIL_TYPE_LABELS;
   const [logs, setLogs] = useState<OrderEmailLog[]>(order.emailLogs || []);
   const [sendingType, setSendingType] = useState<OrderEmailType | null>(null);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -69,14 +84,26 @@ export const OrderEmailPanel: React.FC<OrderEmailPanelProps> = ({
         onLogsUpdated?.(order.id, resp.emailLogs);
       }
       if (resp.sent) {
-        onNotify?.(`Đã gửi email "${EMAIL_TYPE_LABELS[type]}" tới ${order.customerEmail}`, 'success');
+        onNotify?.(
+          tr(
+            `Đã gửi email "${emailLabels[type]}" tới ${order.customerEmail}`,
+            `Sent "${emailLabels[type]}" email to ${order.customerEmail}`,
+          ),
+          'success',
+        );
       } else if (resp.skippedDuplicate) {
-        onNotify?.(`Email "${EMAIL_TYPE_LABELS[type]}" đã được gửi trước đó.`, 'info');
+        onNotify?.(
+          tr(
+            `Email "${emailLabels[type]}" đã được gửi trước đó.`,
+            `"${emailLabels[type]}" email was already sent earlier.`,
+          ),
+          'info',
+        );
       } else {
-        onNotify?.(resp.error || 'Chưa thể gửi email lúc này.', 'error');
+        onNotify?.(resp.error || tr('Chưa thể gửi email lúc này.', 'Unable to send email right now.'), 'error');
       }
     } catch {
-      onNotify?.('Lỗi kết nối khi gửi email đơn hàng.', 'error');
+      onNotify?.(tr('Lỗi kết nối khi gửi email đơn hàng.', 'Connection error while sending order email.'), 'error');
     } finally {
       setSendingType(null);
     }
@@ -88,9 +115,9 @@ export const OrderEmailPanel: React.FC<OrderEmailPanelProps> = ({
     order.status !== 'cancelled';
 
   const quickActions: Array<{ type: OrderEmailType; label: string }> = [
-    { type: 'order_confirmed', label: 'Mail xác nhận' },
-    { type: 'shipping_waybill', label: 'Mail vận đơn' },
-    { type: 'order_completed', label: 'Mail cảm ơn 10%' },
+    { type: 'order_confirmed', label: tr('Mail xác nhận', 'Confirmation') },
+    { type: 'shipping_waybill', label: tr('Mail vận đơn', 'Waybill') },
+    { type: 'order_completed', label: tr('Mail cảm ơn 10%', 'Thank You 10%') },
   ];
 
   return (
@@ -98,13 +125,13 @@ export const OrderEmailPanel: React.FC<OrderEmailPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Mail className="h-4 w-4 text-stone-700" />
-          <span className="text-xs font-bold uppercase tracking-wider text-stone-900">
-            Lịch sử Email Resend ({logs.length})
+          <span className="text-xs font-bold uppercase tracking-wider text-stone-900 tabular-nums">
+            {tr(`Lịch sử Email Resend (${logs.length})`, `Resend Email Log (${logs.length})`)}
           </span>
           {loadingLogs ? <RefreshCw className="h-3 w-3 animate-spin text-stone-400" /> : null}
         </div>
         <span className="text-[11px] text-stone-500 font-mono">
-          {order.customerEmail || 'Chưa có email khách'}
+          {order.customerEmail || tr('Chưa có email khách', 'No customer email')}
         </span>
       </div>
 
@@ -117,7 +144,9 @@ export const OrderEmailPanel: React.FC<OrderEmailPanelProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
           >
             <QrCode className="h-3.5 w-3.5" />
-            {sendingType === 'payment_qr_reminder' ? 'Đang gửi...' : 'Gửi mail nhắc thanh toán QR'}
+            {sendingType === 'payment_qr_reminder'
+              ? tr('Đang gửi...', 'Sending...')
+              : tr('Gửi mail nhắc thanh toán QR', 'Send QR Payment Reminder')}
           </button>
         ) : null}
 
@@ -130,14 +159,17 @@ export const OrderEmailPanel: React.FC<OrderEmailPanelProps> = ({
             className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-100 disabled:opacity-50 cursor-pointer"
           >
             <Send className="h-3 w-3" />
-            {sendingType === act.type ? 'Đang gửi...' : act.label}
+            {sendingType === act.type ? tr('Đang gửi...', 'Sending...') : act.label}
           </button>
         ))}
       </div>
 
       {logs.length === 0 ? (
         <p className="text-xs text-stone-500">
-          Chưa có email nào được gửi cho đơn này. Hệ thống sẽ tự gửi khi bạn chuyển trạng thái Xác nhận / Bàn giao ĐVVC / Hoàn thành / Hủy.
+          {tr(
+            'Chưa có email nào được gửi cho đơn này. Hệ thống sẽ tự gửi khi bạn chuyển trạng thái Xác nhận / Bàn giao ĐVVC / Hoàn thành / Hủy.',
+            'No emails sent for this order yet. Automated emails fire on Confirm / Ship / Complete / Cancel.',
+          )}
         </p>
       ) : (
         <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
@@ -154,16 +186,16 @@ export const OrderEmailPanel: React.FC<OrderEmailPanelProps> = ({
                     <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
                   )}
                   <span className="font-semibold text-stone-900 truncate">
-                    {EMAIL_TYPE_LABELS[entry.type] || entry.type}
+                    {emailLabels[entry.type] || entry.type}
                   </span>
-                  <span className="text-[10px] text-stone-400">
-                    {new Date(entry.sentAt).toLocaleString('vi-VN')}
+                  <span className="text-[10px] text-stone-400 tabular-nums">
+                    {new Date(entry.sentAt).toLocaleString(dateLocale)}
                   </span>
                 </div>
                 <div className="mt-0.5 text-[11px] text-stone-500 truncate">
-                  Tới: {entry.to}
+                  {tr('Tới:', 'To:')} {entry.to}
                   {entry.resendId ? ` · ID: ${entry.resendId.slice(0, 14)}` : ''}
-                  {entry.error ? ` · Lỗi: ${entry.error}` : ''}
+                  {entry.error ? ` · ${tr('Lỗi:', 'Error:')} ${entry.error}` : ''}
                 </div>
               </div>
               <button
@@ -172,7 +204,7 @@ export const OrderEmailPanel: React.FC<OrderEmailPanelProps> = ({
                 onClick={() => void handleSendEmail(entry.type, true)}
                 className="shrink-0 rounded-md border border-stone-200 px-2 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-50 cursor-pointer"
               >
-                Gửi lại
+                {tr('Gửi lại', 'Resend')}
               </button>
             </div>
           ))}

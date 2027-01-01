@@ -17,6 +17,7 @@ import {
   Warehouse,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useI18n } from '../contexts/LanguageContext';
 import type {
   AdminExpenseCategory,
   Product,
@@ -47,9 +48,29 @@ const UNIFORM_STATUS_LABELS: Record<UniformRequestStatus, string> = {
   cancelled: 'Đã hủy',
 };
 
+const UNIFORM_STATUS_LABELS_EN: Record<UniformRequestStatus, string> = {
+  pending: 'Awaiting Quote',
+  quoted: 'Quoted',
+  approved: 'Approved',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
+
+const EXPENSE_CATEGORY_LABELS_EN: Record<AdminExpenseCategory, string> = {
+  ads_facebook: 'Facebook Ads',
+  ads_tiktok: 'TikTok Ads',
+  ads_google: 'Google Ads',
+  packaging: 'Packaging',
+  shipping_subsidy: 'Shipping Subsidy',
+  other: 'Other Expense',
+};
+
 const ALL_SIZES: SizeOption[] = ['S', 'M', 'L', 'XL', 'XXL'];
 
 export function StaffAnalyticsPanel({ onJumpToProducts }: { onJumpToProducts?: () => void }) {
+  const { language, tr } = useI18n();
+  const expLabel = (k: AdminExpenseCategory) =>
+    language === 'en' ? (EXPENSE_CATEGORY_LABELS_EN[k] ?? EXPENSE_CATEGORY_LABELS[k]) : EXPENSE_CATEGORY_LABELS[k];
   const {
     adminOrders,
     adminProducts,
@@ -98,43 +119,59 @@ export function StaffAnalyticsPanel({ onJumpToProducts }: { onJumpToProducts?: (
 
   return (
     <section className="space-y-4">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4">
-        <h1 className="font-display text-lg font-extrabold text-slate-900">
-          Doanh thu &amp; Lợi nhuận
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+        <h1 className="font-display text-lg font-extrabold text-slate-900 dark:text-zinc-100">
+          {tr('Doanh thu & Lợi nhuận', 'Revenue & Profit')}
         </h1>
-        <p className="text-xs text-slate-500">
-          Số liệu doanh thu, giá vốn, chi phí vận hành và lợi nhuận ròng theo thời gian thực.
+        <p className="text-xs text-slate-500 dark:text-zinc-400">
+          {tr(
+            'Số liệu doanh thu, giá vốn, chi phí vận hành và lợi nhuận ròng theo thời gian thực.',
+            'Real-time revenue, COGS, operating expenses, and net profit.',
+          )}
         </p>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Doanh thu hợp lệ</p>
-          <p className="mt-1 font-mono text-xl font-extrabold text-slate-900 tabular-nums">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+            {tr('Doanh thu hợp lệ', 'Valid Revenue')}
+          </p>
+          <p className="mt-1 font-mono text-xl font-extrabold text-slate-900 tabular-nums dark:text-zinc-100">
             {formatVND(summary.revenue)}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            {summary.orderCount} đơn ({summary.paidOrders} đã thanh toán)
+          <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
+            {tr(
+              `${summary.orderCount} đơn (${summary.paidOrders} đã thanh toán)`,
+              `${summary.orderCount} orders (${summary.paidOrders} paid)`,
+            )}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Giá vốn hàng bán</p>
-          <p className="mt-1 font-mono text-xl font-extrabold text-slate-700 tabular-nums">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+            {tr('Giá vốn hàng bán', 'Cost of Goods')}
+          </p>
+          <p className="mt-1 font-mono text-xl font-extrabold text-slate-700 tabular-nums dark:text-zinc-200">
             {formatVND(summary.cogs)}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Chi phí vận hành</p>
-          <p className="mt-1 font-mono text-xl font-extrabold text-amber-700 tabular-nums">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+            {tr('Chi phí vận hành', 'Operating Expenses')}
+          </p>
+          <p className="mt-1 font-mono text-xl font-extrabold text-amber-700 tabular-nums dark:text-amber-400">
             {formatVND(summary.totalExpenses)}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">{adminExpenses.length} khoản ghi nhận</p>
+          <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
+            {tr(`${adminExpenses.length} khoản ghi nhận`, `${adminExpenses.length} entries`)}
+          </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Lợi nhuận ròng ước tính</p>
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+            {tr('Lợi nhuận ròng ước tính', 'Est. Net Profit')}
+          </p>
           <p
             className={`mt-1 font-mono text-xl font-extrabold tabular-nums ${
-              summary.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+              summary.netProfit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'
             }`}
           >
             {formatVND(summary.netProfit)}
@@ -145,10 +182,10 @@ export function StaffAnalyticsPanel({ onJumpToProducts }: { onJumpToProducts?: (
       <AdminNetProfitAndDeadStockPanel onJumpToProducts={onJumpToProducts} />
 
       {/* Expense Entry */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4">
-        <h2 className="flex items-center gap-2 font-display text-sm font-bold text-slate-900">
-          <TrendingUp className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-          Ghi nhận chi phí vận hành
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+        <h2 className="flex items-center gap-2 font-display text-sm font-bold text-slate-900 dark:text-zinc-100">
+          <TrendingUp className="h-4 w-4 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
+          {tr('Ghi nhận chi phí vận hành', 'Log Operating Expense')}
         </h2>
         <form onSubmit={handleAddExpense} className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
           <input
@@ -156,16 +193,16 @@ export function StaffAnalyticsPanel({ onJumpToProducts }: { onJumpToProducts?: (
             value={expDate}
             onChange={(e) => setExpDate(e.target.value)}
             required
-            className="h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 px-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
+            className="h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
           />
           <select
             value={expCat}
             onChange={(e) => setExpCat(e.target.value as AdminExpenseCategory)}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs focus:border-[#1D4ED8] focus:outline-none"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100"
           >
             {(Object.keys(EXPENSE_CATEGORY_LABELS) as AdminExpenseCategory[]).map((k) => (
               <option key={k} value={k}>
-                {EXPENSE_CATEGORY_LABELS[k]}
+                {expLabel(k)}
               </option>
             ))}
           </select>
@@ -175,44 +212,44 @@ export function StaffAnalyticsPanel({ onJumpToProducts }: { onJumpToProducts?: (
             step="1000"
             value={expAmount}
             onChange={(e) => setExpAmount(e.target.value)}
-            placeholder="Số tiền (₫)"
+            placeholder={tr('Số tiền (₫)', 'Amount (VND)')}
             required
-            className="h-9 rounded-lg border border-slate-200 px-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
           <input
             type="text"
             value={expNote}
             onChange={(e) => setExpNote(e.target.value)}
-            placeholder="Ghi chú ngắn..."
-            className="h-9 rounded-lg border border-slate-200 px-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
+            placeholder={tr('Ghi chú ngắn...', 'Short note...')}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
           <button
             type="submit"
             disabled={savingExp}
-            className="h-9 rounded-lg bg-[#141413] px-3 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+            className="h-9 rounded-lg bg-[#141413] px-3 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-[#1D4ED8] dark:hover:text-white"
           >
-            {savingExp ? 'Đang lưu...' : '+ Lưu chi phí'}
+            {savingExp ? tr('Đang lưu...', 'Saving...') : tr('+ Lưu chi phí', '+ Save Expense')}
           </button>
         </form>
 
         {adminExpenses.length > 0 && (
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[560px] text-left text-xs">
-              <thead className="border-b border-slate-200 text-slate-500">
+              <thead className="border-b border-slate-200 text-slate-500 dark:border-zinc-800 dark:text-zinc-400">
                 <tr>
-                  <th className="py-2 pr-3">Ngày</th>
-                  <th className="py-2 pr-3">Danh mục</th>
-                  <th className="py-2 pr-3">Ghi chú</th>
-                  <th className="py-2 pr-3 text-right">Số tiền</th>
-                  <th className="py-2 text-right">Thao tác</th>
+                  <th className="py-2 pr-3">{tr('Ngày', 'Date')}</th>
+                  <th className="py-2 pr-3">{tr('Danh mục', 'Category')}</th>
+                  <th className="py-2 pr-3">{tr('Ghi chú', 'Note')}</th>
+                  <th className="py-2 pr-3 text-right">{tr('Số tiền', 'Amount')}</th>
+                  <th className="py-2 text-right">{tr('Thao tác', 'Action')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
                 {adminExpenses.slice(0, 20).map((ex) => (
                   <tr key={ex.id}>
                     <td className="py-2 pr-3 font-mono text-[11px]">{ex.date}</td>
-                    <td className="py-2 pr-3 font-medium">{EXPENSE_CATEGORY_LABELS[ex.category]}</td>
-                    <td className="py-2 pr-3 text-slate-600">{ex.note || '—'}</td>
+                    <td className="py-2 pr-3 font-medium">{expLabel(ex.category)}</td>
+                    <td className="py-2 pr-3 text-slate-600 dark:text-zinc-400">{ex.note || '—'}</td>
                     <td className="py-2 pr-3 text-right font-mono font-bold tabular-nums">
                       {formatVND(ex.amount)}
                     </td>
@@ -220,8 +257,8 @@ export function StaffAnalyticsPanel({ onJumpToProducts }: { onJumpToProducts?: (
                       <button
                         type="button"
                         onClick={() => void deleteAdminExpense(ex.id)}
-                        aria-label="Xóa chi phí"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        aria-label={tr('Xóa chi phí', 'Delete expense')}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:text-zinc-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -238,6 +275,7 @@ export function StaffAnalyticsPanel({ onJumpToProducts }: { onJumpToProducts?: (
 }
 
 export function StaffProductsPanel() {
+  const { tr } = useI18n();
   const {
     adminProducts,
     adminOrders,
@@ -325,7 +363,7 @@ export function StaffProductsPanel() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim().length < 2 || sku.trim().length < 2) {
-      notify('Vui lòng nhập đầy đủ mã SKU và tên sản phẩm.', 'error');
+      notify(tr('Vui lòng nhập đầy đủ mã SKU và tên sản phẩm.', 'Please enter both SKU and product name.'), 'error');
       return;
     }
     setSaving(true);
@@ -361,7 +399,7 @@ export function StaffProductsPanel() {
   const handleAdjustStock = async (p: Product) => {
     const delta = Math.trunc(Number(adjDelta));
     if (!Number.isFinite(delta) || delta === 0) {
-      notify('Vui lòng nhập số lượng điều chỉnh khác 0.', 'error');
+      notify(tr('Vui lòng nhập số lượng điều chỉnh khác 0.', 'Please enter a non-zero quantity adjustment.'), 'error');
       return;
     }
     await recordInventoryAdjustment({
@@ -377,43 +415,46 @@ export function StaffProductsPanel() {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
         <div className="w-full min-w-0 flex-1">
-          <h1 className="font-display text-lg font-extrabold text-slate-900 break-words">
-            Sản phẩm &amp; Quản lý kho
+          <h1 className="font-display text-lg font-extrabold text-slate-900 break-words dark:text-zinc-100">
+            {tr('Sản phẩm & Quản lý kho', 'Products & Inventory')}
           </h1>
-          <p className="text-xs text-slate-500 break-words">
-            Bạn đã được phân quyền đầy đủ để thêm/sửa sản phẩm, điều chỉnh tồn kho theo màu/size và xem lịch sử xuất nhập.
+          <p className="text-xs text-slate-500 break-words dark:text-zinc-400">
+            {tr(
+              'Bạn đã được phân quyền đầy đủ để thêm/sửa sản phẩm, điều chỉnh tồn kho theo màu/size và xem lịch sử xuất nhập.',
+              'You can add/edit products, adjust stock by color/size, and view inventory logs.',
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs dark:border-zinc-800 dark:bg-zinc-800/70 dark:text-zinc-100">
             <button
               type="button"
               onClick={() => setSubTab('catalog')}
               className={`rounded-md px-3 py-1 font-semibold ${
-                subTab === 'catalog' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                subTab === 'catalog' ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100' : 'text-slate-600 dark:text-zinc-400'
               }`}
             >
-              Sản phẩm ({adminProducts.length})
+              {tr('Sản phẩm', 'Products')} ({adminProducts.length})
             </button>
             <button
               type="button"
               onClick={() => setSubTab('stocktake')}
               className={`rounded-md px-3 py-1 font-semibold whitespace-nowrap ${
-                subTab === 'stocktake' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                subTab === 'stocktake' ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100' : 'text-slate-600 dark:text-zinc-400'
               }`}
             >
-              Kiểm kho QR &amp; Gợi ý
+              {tr('Kiểm kho QR & Gợi ý', 'Stocktake & Reorder')}
             </button>
             <button
               type="button"
               onClick={() => setSubTab('logs')}
               className={`rounded-md px-3 py-1 font-semibold ${
-                subTab === 'logs' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                subTab === 'logs' ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100' : 'text-slate-600 dark:text-zinc-400'
               }`}
             >
-              Lịch sử kho ({inventoryLogs.length})
+              {tr('Lịch sử kho', 'Audit Log')} ({inventoryLogs.length})
             </button>
           </div>
           {subTab === 'catalog' && (
@@ -423,7 +464,7 @@ export function StaffProductsPanel() {
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 text-xs font-bold text-white hover:bg-[#1E40AF]"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Thêm sản phẩm
+              {tr('Thêm sản phẩm', 'Add Product')}
             </button>
           )}
         </div>
@@ -432,145 +473,145 @@ export function StaffProductsPanel() {
       {subTab === 'catalog' && (
         <>
           {formOpen && (
-            <form onSubmit={handleSave} className="rounded-2xl border border-[#1D4ED8]/30 bg-white p-4 shadow-xs space-y-3">
+            <form onSubmit={handleSave} className="rounded-2xl border border-[#1D4ED8]/30 bg-white p-4 shadow-xs space-y-3 dark:bg-zinc-900 dark:border-blue-500/40 dark:text-zinc-100">
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-sm font-bold text-slate-900">
-                  {editing ? `Chỉnh sửa: ${editing.name}` : 'Thêm sản phẩm mới'}
+                <h2 className="font-display text-sm font-bold text-slate-900 dark:text-zinc-100">
+                  {editing ? `${tr('Chỉnh sửa:', 'Edit:')} ${editing.name}` : tr('Thêm sản phẩm mới', 'Add New Product')}
                 </h2>
                 <button
                   type="button"
                   onClick={() => { setFormOpen(false); setEditing(null); }}
-                  className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                 >
-                  Đóng
+                  {tr('Đóng', 'Close')}
                 </button>
               </div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
                 <label className="space-y-1">
-                  <span className="font-semibold text-slate-600">SKU</span>
-                  <input value={sku} onChange={(e) => setSku(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 px-3" />
+                  <span className="font-semibold text-slate-600 dark:text-zinc-300">SKU</span>
+                  <input value={sku} onChange={(e) => setSku(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold text-slate-600">Tên sản phẩm</span>
-                  <input value={name} onChange={(e) => setName(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 px-3" />
+                  <span className="font-semibold text-slate-600 dark:text-zinc-300">{tr('Tên sản phẩm', 'Product Name')}</span>
+                  <input value={name} onChange={(e) => setName(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold text-slate-600">Danh mục</span>
-                  <select value={category} onChange={(e) => setCategory(e.target.value as Product['category'])} className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5">
+                  <span className="font-semibold text-slate-600 dark:text-zinc-300">{tr('Danh mục', 'Category')}</span>
+                  <select value={category} onChange={(e) => setCategory(e.target.value as Product['category'])} className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-slate-900 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100">
                     <option value="unisex">Unisex</option>
-                    <option value="men">Nam</option>
-                    <option value="women">Nữ</option>
+                    <option value="men">{tr('Nam', 'Men')}</option>
+                    <option value="women">{tr('Nữ', 'Women')}</option>
                   </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold text-slate-600">Giá bán (₫)</span>
-                  <input type="number" min="1000" value={price} onChange={(e) => setPrice(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 px-3" />
+                  <span className="font-semibold text-slate-600 dark:text-zinc-300">{tr('Giá bán (₫)', 'Sale Price (VND)')}</span>
+                  <input type="number" min="1000" value={price} onChange={(e) => setPrice(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold text-slate-600">Giá vốn (₫)</span>
-                  <input type="number" min="0" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} className="h-9 w-full rounded-lg border border-slate-200 px-3" />
+                  <span className="font-semibold text-slate-600 dark:text-zinc-300">{tr('Giá vốn (₫)', 'Cost Price (VND)')}</span>
+                  <input type="number" min="0" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold text-slate-600">Tổng tồn kho</span>
-                  <input type="number" min="0" value={stock} onChange={(e) => setStock(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 px-3" />
+                  <span className="font-semibold text-slate-600 dark:text-zinc-300">{tr('Tổng tồn kho', 'Total Stock')}</span>
+                  <input type="number" min="0" value={stock} onChange={(e) => setStock(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold text-slate-600">Chất liệu</span>
-                  <input value={material} onChange={(e) => setMaterial(e.target.value)} className="h-9 w-full rounded-lg border border-slate-200 px-3" />
+                  <span className="font-semibold text-slate-600 dark:text-zinc-300">{tr('Chất liệu', 'Material')}</span>
+                  <input value={material} onChange={(e) => setMaterial(e.target.value)} className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold text-slate-600">Form dáng</span>
-                  <input value={fit} onChange={(e) => setFit(e.target.value)} className="h-9 w-full rounded-lg border border-slate-200 px-3" />
+                  <span className="font-semibold text-slate-600 dark:text-zinc-300">{tr('Form dáng', 'Fit')}</span>
+                  <input value={fit} onChange={(e) => setFit(e.target.value)} className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-semibold text-slate-600">Link ảnh chính</span>
-                  <input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 px-3" />
+                  <span className="font-semibold text-slate-600 dark:text-zinc-300">{tr('Link ảnh chính', 'Primary Image URL')}</span>
+                  <input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} required className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
                 </label>
               </div>
               <label className="block space-y-1 text-xs">
-                <span className="font-semibold text-slate-600">Mô tả</span>
-                <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full rounded-lg border border-slate-200 p-2.5" />
+                <span className="font-semibold text-slate-600 dark:text-zinc-300">{tr('Mô tả', 'Description')}</span>
+                <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white p-2.5 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
               </label>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-4 text-xs">
                   <label className="inline-flex items-center gap-1.5 font-medium">
                     <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="accent-[#1D4ED8]" />
-                    Đang mở bán
+                    {tr('Đang mở bán', 'Active')}
                   </label>
                   <label className="inline-flex items-center gap-1.5 font-medium">
                     <input type="checkbox" checked={featured} onChange={(e) => setFeatured(e.target.checked)} className="accent-[#1D4ED8]" />
-                    Nổi bật
+                    {tr('Nổi bật', 'Featured')}
                   </label>
                 </div>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                  className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-[#1D4ED8] dark:hover:text-white"
                 >
-                  {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Tạo sản phẩm'}
+                  {saving ? tr('Đang lưu...', 'Saving...') : editing ? tr('Lưu thay đổi', 'Save Changes') : tr('Tạo sản phẩm', 'Create Product')}
                 </button>
               </div>
             </form>
           )}
 
           <div className="relative w-full sm:w-72">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Tìm tên áo, SKU, màu..."
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
+              placeholder={tr('Tìm tên áo, SKU, màu...', 'Search product, SKU, color...')}
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder:text-zinc-500"
             />
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
             {filtered.map((p) => (
-              <article key={p.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs">
+              <article key={p.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-mono text-[10px] font-bold text-slate-500">
-                      {p.sku} · {p.active ? 'Đang bán' : 'Đang ẩn'}
+                    <p className="font-mono text-[10px] font-bold text-slate-500 dark:text-zinc-400">
+                      {p.sku} · {p.active ? tr('Đang bán', 'Active') : tr('Đang ẩn', 'Hidden')}
                     </p>
-                    <p className="truncate font-display text-sm font-bold text-slate-900">{p.name}</p>
-                    <p className="text-[11px] text-slate-500">
-                      {formatVND(p.price)} {p.costPrice ? `· Vốn ${formatVND(p.costPrice)}` : ''}
+                    <p className="truncate font-display text-sm font-bold text-slate-900 dark:text-zinc-100">{p.name}</p>
+                    <p className="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
+                      {formatVND(p.price)} {p.costPrice ? `· ${tr('Vốn', 'Cost')} ${formatVND(p.costPrice)}` : ''}
                     </p>
                   </div>
                   <span
-                    className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-[11px] font-bold ${
+                    className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
                       p.stock === 0
-                        ? 'bg-red-100 text-red-700'
+                        ? 'bg-red-100 text-red-700 dark:bg-rose-950/60 dark:text-rose-300'
                         : p.stock <= 10
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-emerald-100 text-emerald-800'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                     }`}
                   >
-                    Tồn {p.stock}
+                    {tr('Tồn', 'Stock')} {p.stock}
                   </span>
                 </div>
 
                 <div className="mt-3 overflow-x-auto">
                   <table className="w-full text-left text-[11px]">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="py-1 pr-2">Màu</th>
+                      <tr className="border-b border-slate-200 text-slate-500 dark:border-zinc-800 dark:text-zinc-400">
+                        <th className="py-1 pr-2">{tr('Màu', 'Color')}</th>
                         {p.sizes.map((s) => (
                           <th key={s} className="px-1.5 py-1 text-center font-mono">{s}</th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
                       {p.colors.map((c) => (
                         <tr key={c.name}>
-                          <td className="py-1 pr-2 font-medium text-slate-800">{c.name}</td>
+                          <td className="py-1 pr-2 font-medium text-slate-800 dark:text-zinc-200">{c.name}</td>
                           {p.sizes.map((s) => {
                             const st = getVariantStock(p, c.name, s);
                             return (
                               <td
                                 key={s}
-                                className={`px-1.5 py-1 text-center font-mono font-bold ${
-                                  st === 0 ? 'text-red-500' : st <= 3 ? 'text-amber-700' : 'text-slate-900'
+                                className={`px-1.5 py-1 text-center font-mono font-bold tabular-nums ${
+                                  st === 0 ? 'text-red-500 dark:text-rose-400' : st <= 3 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-900 dark:text-zinc-100'
                                 }`}
                               >
                                 {st}
@@ -584,23 +625,23 @@ export function StaffProductsPanel() {
                 </div>
 
                 {adjProdId === p.id && (
-                  <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                  <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-100">
                     <div className="grid gap-2 sm:grid-cols-3">
                       <select
                         value={adjType}
                         onChange={(e) => setAdjType(e.target.value as 'restock' | 'adjust' | 'return')}
-                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-[11px]"
+                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-[11px] dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-100"
                       >
-                        <option value="restock">Nhập kho (+)</option>
-                        <option value="return">Hàng hoàn về (+)</option>
-                        <option value="adjust">Kiểm kê (+/-)</option>
+                        <option value="restock">{tr('Nhập kho (+)', 'Restock (+)')}</option>
+                        <option value="return">{tr('Hàng hoàn về (+)', 'Return (+)')}</option>
+                        <option value="adjust">{tr('Kiểm kê (+/-)', 'Count (+/-)')}</option>
                       </select>
                       <select
                         value={adjVariant}
                         onChange={(e) => setAdjVariant(e.target.value)}
-                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-[11px]"
+                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-[11px] dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-100"
                       >
-                        <option value="">Tổng tồn kho</option>
+                        <option value="">{tr('Tổng tồn kho', 'Total Stock')}</option>
                         {p.colors.flatMap((c) =>
                           p.sizes.map((s) => {
                             const key = variantStockKey(c.name, s);
@@ -616,31 +657,31 @@ export function StaffProductsPanel() {
                         type="number"
                         value={adjDelta}
                         onChange={(e) => setAdjDelta(e.target.value)}
-                        placeholder="+/- SL"
-                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-[11px]"
+                        placeholder={tr('+/- SL', '+/- Qty')}
+                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-[11px] dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-100"
                       />
                     </div>
                     <input
                       type="text"
                       value={adjReason}
                       onChange={(e) => setAdjReason(e.target.value)}
-                      placeholder="Lý do điều chỉnh..."
-                      className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[11px]"
+                      placeholder={tr('Lý do điều chỉnh...', 'Adjustment reason...')}
+                      className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-100"
                     />
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => setAdjProdId(null)}
-                        className="h-7 rounded border border-slate-200 bg-white px-2.5 text-[11px]"
+                        className="h-7 rounded border border-slate-200 bg-white px-2.5 text-[11px] dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200"
                       >
-                        Hủy
+                        {tr('Hủy', 'Cancel')}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleAdjustStock(p)}
                         className="h-7 rounded bg-[#1D4ED8] px-3 text-[11px] font-bold text-white"
                       >
-                        Áp dụng
+                        {tr('Áp dụng', 'Apply')}
                       </button>
                     </div>
                   </div>
@@ -650,17 +691,17 @@ export function StaffProductsPanel() {
                   <button
                     type="button"
                     onClick={() => startEdit(p)}
-                    className="h-8 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-semibold text-slate-800 hover:border-slate-900"
+                    className="h-8 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-semibold text-slate-800 hover:border-slate-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:border-zinc-500"
                   >
-                    Sửa sản phẩm
+                    {tr('Sửa sản phẩm', 'Edit')}
                   </button>
                   <button
                     type="button"
                     onClick={() => { setAdjProdId(adjProdId === p.id ? null : p.id); setAdjVariant(''); }}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-50 px-3 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-50 px-3 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
                   >
                     <Warehouse className="h-3.5 w-3.5" aria-hidden="true" />
-                    Nhập / Điều chỉnh kho
+                    {tr('Nhập / Điều chỉnh kho', 'Adjust Stock')}
                   </button>
                   {confirmDeleteId === p.id ? (
                     <span className="ml-auto inline-flex items-center gap-1">
@@ -669,23 +710,23 @@ export function StaffProductsPanel() {
                         onClick={() => { void deleteProduct(p.id); setConfirmDeleteId(null); }}
                         className="h-7 rounded bg-rose-600 px-2.5 text-[11px] font-bold text-white"
                       >
-                        Xác nhận xóa
+                        {tr('Xác nhận xóa', 'Confirm Delete')}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
-                        className="h-7 rounded border border-slate-200 px-2 text-[11px]"
+                        className="h-7 rounded border border-slate-200 px-2 text-[11px] dark:border-zinc-700 dark:text-zinc-300"
                       >
-                        Hủy
+                        {tr('Hủy', 'Cancel')}
                       </button>
                     </span>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(p.id)}
-                      className="ml-auto text-[11px] font-semibold text-rose-600 hover:underline"
+                      className="ml-auto text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline"
                     >
-                      Xóa
+                      {tr('Xóa', 'Delete')}
                     </button>
                   )}
                 </div>
@@ -705,37 +746,37 @@ export function StaffProductsPanel() {
       )}
 
       {subTab === 'logs' && (
-        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
           <table className="w-full min-w-[640px] text-left text-xs">
-            <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+            <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600 dark:bg-zinc-800/70 dark:border-zinc-800 dark:text-zinc-300">
               <tr>
                 <th className="px-4 py-3">SKU</th>
-                <th className="px-4 py-3">Sản phẩm</th>
-                <th className="px-4 py-3">Loại</th>
-                <th className="px-4 py-3 text-right">Biến động</th>
-                <th className="px-4 py-3 text-right">Tồn sau</th>
-                <th className="px-4 py-3">Lý do</th>
-                <th className="px-4 py-3">Người thực hiện</th>
+                <th className="px-4 py-3">{tr('Sản phẩm', 'Product')}</th>
+                <th className="px-4 py-3">{tr('Loại', 'Type')}</th>
+                <th className="px-4 py-3 text-right">{tr('Biến động', 'Delta')}</th>
+                <th className="px-4 py-3 text-right">{tr('Tồn sau', 'New Stock')}</th>
+                <th className="px-4 py-3">{tr('Lý do', 'Reason')}</th>
+                <th className="px-4 py-3">{tr('Người thực hiện', 'Actor')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
               {inventoryLogs.slice(0, 80).map((log) => (
                 <tr key={log.id}>
-                  <td className="px-4 py-2.5 font-mono text-[11px] text-slate-500">{log.sku}</td>
-                  <td className="px-4 py-2.5 font-medium text-slate-900">{log.productName}</td>
-                  <td className="px-4 py-2.5 uppercase text-[10px] font-bold text-slate-600">{log.type}</td>
-                  <td className={`px-4 py-2.5 text-right font-mono font-bold ${log.delta >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  <td className="px-4 py-2.5 font-mono text-[11px] text-slate-500 dark:text-zinc-400">{log.sku}</td>
+                  <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-zinc-100">{log.productName}</td>
+                  <td className="px-4 py-2.5 uppercase text-[10px] font-bold text-slate-600 dark:text-zinc-400">{log.type}</td>
+                  <td className={`px-4 py-2.5 text-right font-mono font-bold tabular-nums ${log.delta >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
                     {log.delta >= 0 ? `+${log.delta}` : log.delta}
                   </td>
-                  <td className="px-4 py-2.5 text-right font-mono">{log.newStock}</td>
-                  <td className="px-4 py-2.5 text-slate-600">{log.reason}</td>
-                  <td className="px-4 py-2.5 text-slate-500">{log.actorName}</td>
+                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{log.newStock}</td>
+                  <td className="px-4 py-2.5 text-slate-600 dark:text-zinc-300">{log.reason}</td>
+                  <td className="px-4 py-2.5 text-slate-500 dark:text-zinc-400">{log.actorName}</td>
                 </tr>
               ))}
               {inventoryLogs.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                    Chưa có lịch sử xuất nhập kho nào.
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-zinc-400">
+                    {tr('Chưa có lịch sử xuất nhập kho nào.', 'No inventory log entries yet.')}
                   </td>
                 </tr>
               )}
@@ -748,6 +789,7 @@ export function StaffProductsPanel() {
 }
 
 export function StaffVouchersPanel() {
+  const { tr } = useI18n();
   const { adminVouchers, flashSale, saveVoucher, deleteVoucher, saveFlashSale } = useApp();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -792,12 +834,17 @@ export function StaffVouchersPanel() {
 
   return (
     <section className="space-y-4">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4">
-        <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900">
-          <Tag className="h-5 w-5 text-[#1D4ED8]" aria-hidden="true" />
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+        <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900 dark:text-zinc-100">
+          <Tag className="h-5 w-5 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
           Voucher &amp; Flash Sale
         </h1>
-        <p className="text-xs text-slate-500">Quản lý mã giảm giá, bật/tắt hiệu lực và cấu hình banner Flash Sale.</p>
+        <p className="text-xs text-slate-500 dark:text-zinc-400">
+          {tr(
+            'Quản lý mã giảm giá, bật/tắt hiệu lực và cấu hình banner Flash Sale.',
+            'Manage discount codes, toggle status, and configure the Flash Sale banner.',
+          )}
+        </p>
       </div>
 
       {/* Flash Sale config */}
@@ -812,52 +859,54 @@ export function StaffVouchersPanel() {
             endsAt: fsEndsAt,
           });
         }}
-        className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
+        className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100"
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <h2 className="min-w-0 flex-1 font-display text-sm font-bold text-slate-900 break-words">Flash Sale toàn cửa hàng</h2>
+          <h2 className="min-w-0 flex-1 font-display text-sm font-bold text-slate-900 break-words dark:text-zinc-100">
+            {tr('Flash Sale toàn cửa hàng', 'Storewide Flash Sale')}
+          </h2>
           <label className="inline-flex self-start items-center gap-1.5 font-semibold sm:shrink-0">
             <input type="checkbox" checked={fsEnabled} onChange={(e) => setFsEnabled(e.target.checked)} className="accent-[#1D4ED8]" />
-            Đang bật
+            {tr('Đang bật', 'Enabled')}
           </label>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          <input value={fsTitle} onChange={(e) => setFsTitle(e.target.value)} placeholder="Tiêu đề Flash Sale" className="h-9 rounded-lg border border-slate-200 px-3" />
-          <input value={fsCode} onChange={(e) => setFsCode(e.target.value)} placeholder="Mã voucher kèm" className="h-9 rounded-lg border border-slate-200 px-3 font-mono uppercase" />
-          <input value={fsLabel} onChange={(e) => setFsLabel(e.target.value)} placeholder="Nhãn giảm (VD: -30%)" className="h-9 rounded-lg border border-slate-200 px-3" />
-          <input value={fsEndsAt} onChange={(e) => setFsEndsAt(e.target.value)} placeholder="Kết thúc (YYYY-MM-DDTHH:mm)" className="h-9 rounded-lg border border-slate-200 px-3" />
+          <input value={fsTitle} onChange={(e) => setFsTitle(e.target.value)} placeholder={tr('Tiêu đề Flash Sale', 'Flash Sale title')} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <input value={fsCode} onChange={(e) => setFsCode(e.target.value)} placeholder={tr('Mã voucher kèm', 'Linked voucher code')} className="h-9 rounded-lg border border-slate-200 bg-white px-3 font-mono uppercase text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <input value={fsLabel} onChange={(e) => setFsLabel(e.target.value)} placeholder={tr('Nhãn giảm (VD: -30%)', 'Discount badge (e.g. -30%)')} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <input value={fsEndsAt} onChange={(e) => setFsEndsAt(e.target.value)} placeholder={tr('Kết thúc (YYYY-MM-DDTHH:mm)', 'Ends at (YYYY-MM-DDTHH:mm)')} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
         </div>
-        <button type="submit" className="h-8 rounded-lg bg-[#141413] px-4 font-bold text-white hover:bg-[#1D4ED8]">
-          Lưu Flash Sale
+        <button type="submit" className="h-8 rounded-lg bg-[#141413] px-4 font-bold text-white hover:bg-[#1D4ED8] dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-[#1D4ED8] dark:hover:text-white">
+          {tr('Lưu Flash Sale', 'Save Flash Sale')}
         </button>
       </form>
 
       {/* Voucher CRUD */}
-      <form onSubmit={handleSaveVoucher} className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 text-xs">
-        <h2 className="font-display text-sm font-bold text-slate-900">
-          {editingId ? 'Chỉnh sửa voucher' : 'Tạo voucher mới'}
+      <form onSubmit={handleSaveVoucher} className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+        <h2 className="font-display text-sm font-bold text-slate-900 dark:text-zinc-100">
+          {editingId ? tr('Chỉnh sửa voucher', 'Edit Voucher') : tr('Tạo voucher mới', 'Create New Voucher')}
         </h2>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="MÃ GIẢM (VD: SOI10)" required className="h-9 rounded-lg border border-slate-200 px-3 font-mono uppercase" />
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tiêu đề khuyến mãi" required className="h-9 rounded-lg border border-slate-200 px-3" />
-          <select value={discountType} onChange={(e) => setDiscountType(e.target.value as Voucher['discountType'])} className="h-9 rounded-lg border border-slate-200 bg-white px-2.5">
-            <option value="percent">Giảm %</option>
-            <option value="fixed">Giảm tiền cố định</option>
-            <option value="freeship">Miễn phí vận chuyển</option>
+          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={tr('MÃ GIẢM (VD: SOI10)', 'CODE (e.g. SOI10)')} required className="h-9 rounded-lg border border-slate-200 bg-white px-3 font-mono uppercase text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={tr('Tiêu đề khuyến mãi', 'Promotion title')} required className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <select value={discountType} onChange={(e) => setDiscountType(e.target.value as Voucher['discountType'])} className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-slate-900 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100">
+            <option value="percent">{tr('Giảm %', 'Percent %')}</option>
+            <option value="fixed">{tr('Giảm tiền cố định', 'Fixed amount')}</option>
+            <option value="freeship">{tr('Miễn phí vận chuyển', 'Free shipping')}</option>
           </select>
-          <input type="number" min="0" value={discountValue} onChange={(e) => setDiscountValue(e.target.value)} placeholder="Giá trị giảm" className="h-9 rounded-lg border border-slate-200 px-3" />
-          <input type="number" min="0" value={minOrder} onChange={(e) => setMinOrder(e.target.value)} placeholder="Đơn tối thiểu" className="h-9 rounded-lg border border-slate-200 px-3" />
-          <input type="number" min="0" value={maxDiscount} onChange={(e) => setMaxDiscount(e.target.value)} placeholder="Giảm tối đa" className="h-9 rounded-lg border border-slate-200 px-3" />
-          <input type="number" min="1" value={usageLimit} onChange={(e) => setUsageLimit(e.target.value)} placeholder="Lượt dùng tối đa" className="h-9 rounded-lg border border-slate-200 px-3" />
-          <input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} className="h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 px-3" />
+          <input type="number" min="0" value={discountValue} onChange={(e) => setDiscountValue(e.target.value)} placeholder={tr('Giá trị giảm', 'Discount value')} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <input type="number" min="0" value={minOrder} onChange={(e) => setMinOrder(e.target.value)} placeholder={tr('Đơn tối thiểu', 'Min order')} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <input type="number" min="0" value={maxDiscount} onChange={(e) => setMaxDiscount(e.target.value)} placeholder={tr('Giảm tối đa', 'Max discount')} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <input type="number" min="1" value={usageLimit} onChange={(e) => setUsageLimit(e.target.value)} placeholder={tr('Lượt dùng tối đa', 'Usage limit')} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500" />
+          <input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} className="h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 bg-white px-3 text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
         </div>
         <div className="flex gap-2">
           <button type="submit" className="h-9 rounded-lg bg-[#1D4ED8] px-4 font-bold text-white">
-            {editingId ? 'Cập nhật voucher' : '+ Tạo voucher'}
+            {editingId ? tr('Cập nhật voucher', 'Update Voucher') : tr('+ Tạo voucher', '+ Create Voucher')}
           </button>
           {editingId && (
-            <button type="button" onClick={() => { setEditingId(null); setCode(''); setTitle(''); }} className="h-9 rounded-lg border border-slate-200 px-3">
-              Hủy
+            <button type="button" onClick={() => { setEditingId(null); setCode(''); setTitle(''); }} className="h-9 rounded-lg border border-slate-200 px-3 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+              {tr('Hủy', 'Cancel')}
             </button>
           )}
         </div>
@@ -865,31 +914,31 @@ export function StaffVouchersPanel() {
 
       <div className="grid gap-3 md:grid-cols-2">
         {adminVouchers.map((v) => (
-          <div key={v.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs">
+          <div key={v.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="font-mono text-sm font-extrabold text-[#1D4ED8]">{v.code}</p>
-                <p className="font-semibold text-slate-900">{v.title}</p>
-                <p className="mt-0.5 text-[11px] text-slate-500">
+                <p className="font-mono text-sm font-extrabold text-[#1D4ED8] dark:text-blue-400">{v.code}</p>
+                <p className="font-semibold text-slate-900 dark:text-zinc-100">{v.title}</p>
+                <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
                   {v.discountType === 'percent'
-                    ? `Giảm ${v.discountValue}%`
+                    ? `${tr('Giảm', 'Off')} ${v.discountValue}%`
                     : v.discountType === 'freeship'
                       ? 'Freeship'
-                      : `Giảm ${formatVND(v.discountValue)}`}{' '}
-                  · Đơn từ {formatVND(v.minOrderAmount)} · Đã dùng {v.usedCount}/{v.usageLimit}
+                      : `${tr('Giảm', 'Off')} ${formatVND(v.discountValue)}`}{' '}
+                  · {tr('Đơn từ', 'Min')} {formatVND(v.minOrderAmount)} · {tr('Đã dùng', 'Used')} {v.usedCount}/{v.usageLimit}
                 </p>
               </div>
-              <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${v.active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
-                {v.active ? 'Đang bật' : 'Đã tắt'}
+              <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${v.active ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300'}`}>
+                {v.active ? tr('Đang bật', 'Active') : tr('Đã tắt', 'Inactive')}
               </span>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => void saveVoucher({ ...v, active: !v.active })}
-                className="h-8 rounded-lg border border-slate-300 px-2.5 text-[11px] font-semibold"
+                className="h-8 rounded-lg border border-slate-300 px-2.5 text-[11px] font-semibold dark:border-zinc-700 dark:text-zinc-200 dark:hover:border-zinc-500"
               >
-                {v.active ? 'Tạm tắt' : 'Kích hoạt'}
+                {v.active ? tr('Tạm tắt', 'Pause') : tr('Kích hoạt', 'Activate')}
               </button>
               <button
                 type="button"
@@ -904,16 +953,16 @@ export function StaffVouchersPanel() {
                   setUsageLimit(String(v.usageLimit));
                   setExpiresAt(typeof v.expiresAt === 'string' && v.expiresAt.length >= 10 ? v.expiresAt.slice(0, 10) : '2028-12-31');
                 }}
-                className="h-8 rounded-lg border border-slate-300 px-2.5 text-[11px] font-semibold"
+                className="h-8 rounded-lg border border-slate-300 px-2.5 text-[11px] font-semibold dark:border-zinc-700 dark:text-zinc-200 dark:hover:border-zinc-500"
               >
-                Sửa
+                {tr('Sửa', 'Edit')}
               </button>
               <button
                 type="button"
                 onClick={() => void deleteVoucher(v.id)}
-                className="ml-auto h-8 rounded-lg border border-rose-200 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                className="ml-auto h-8 rounded-lg border border-rose-200 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60"
               >
-                Xóa
+                {tr('Xóa', 'Delete')}
               </button>
             </div>
           </div>
@@ -924,6 +973,7 @@ export function StaffVouchersPanel() {
 }
 
 export function StaffCrmPanel() {
+  const { tr } = useI18n();
   const { adminOrders, customerInternalNotesMap, saveCustomerInternalNote } = useApp();
   const [query, setQuery] = useState('');
   const [selectedPhone, setSelectedPhone] = useState<string | null>(null);
@@ -997,22 +1047,27 @@ export function StaffCrmPanel() {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
         <div className="w-full min-w-0 flex-1">
-          <h1 className="flex items-start gap-2 font-display text-lg font-extrabold text-slate-900 break-words">
-            <Users className="mt-0.5 h-5 w-5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-            <span className="min-w-0 flex-1">Khách hàng (CRM)</span>
+          <h1 className="flex items-start gap-2 font-display text-lg font-extrabold text-slate-900 break-words dark:text-zinc-100">
+            <Users className="mt-0.5 h-5 w-5 shrink-0 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
+            <span className="min-w-0 flex-1">{tr('Khách hàng (CRM)', 'Customers (CRM)')}</span>
           </h1>
-          <p className="text-xs text-slate-500 break-words">Tra cứu lịch sử mua, ghi chú nội bộ, size hay mặc và gắn nhãn khách hàng.</p>
+          <p className="text-xs text-slate-500 break-words dark:text-zinc-400">
+            {tr(
+              'Tra cứu lịch sử mua, ghi chú nội bộ, size hay mặc và gắn nhãn khách hàng.',
+              'Look up purchase history, internal notes, usual size, and customer tags.',
+            )}
+          </p>
         </div>
         <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm tên, SĐT, email..."
-            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs"
+            placeholder={tr('Tìm tên, SĐT, email...', 'Search name, phone, email...')}
+            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
         </div>
       </div>
@@ -1022,40 +1077,46 @@ export function StaffCrmPanel() {
           const meta = customerInternalNotesMap[c.phoneKey];
           const isEditing = selectedPhone === c.phoneKey;
           return (
-            <div key={c.phoneKey} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs">
+            <div key={c.phoneKey} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="font-display text-sm font-bold text-slate-900">{c.name}</p>
-                  <p className="font-mono text-[11px] text-[#1D4ED8]">{c.phone}</p>
-                  {meta?.usualSize && <p className="mt-0.5 text-[11px] text-slate-600">Size hay mặc: <strong>{meta.usualSize}</strong></p>}
+                  <p className="font-display text-sm font-bold text-slate-900 dark:text-zinc-100">{c.name}</p>
+                  <p className="font-mono text-[11px] text-[#1D4ED8] dark:text-blue-400">{c.phone}</p>
+                  {meta?.usualSize && (
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-zinc-400">
+                      {tr('Size hay mặc:', 'Usual size:')} <strong>{meta.usualSize}</strong>
+                    </p>
+                  )}
                 </div>
                 <div className="text-right">
-                  <p className="font-mono font-extrabold text-slate-900">{formatVND(c.totalSpent)}</p>
-                  <p className="text-[11px] text-slate-500">{c.orderCount} đơn hàng</p>
+                  <p className="font-mono font-extrabold text-slate-900 tabular-nums dark:text-zinc-100">{formatVND(c.totalSpent)}</p>
+                  <p className="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
+                    {c.orderCount} {tr('đơn hàng', 'orders')}
+                  </p>
                 </div>
               </div>
               {meta?.tags && meta.tags.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1">
                   {meta.tags.map((t) => (
-                    <span key={t} className="rounded bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
+                    <span key={t} className="rounded bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8] dark:bg-blue-950/60 dark:text-blue-300">
                       {t}
                     </span>
                   ))}
                 </div>
               )}
-              {meta?.note && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-[11px] text-slate-700">{meta.note}</p>}
+              {meta?.note && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-[11px] text-slate-700 dark:bg-zinc-800/70 dark:text-zinc-200">{meta.note}</p>}
 
               {isEditing ? (
-                <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-100">
                   <textarea
                     rows={2}
                     value={noteText}
                     onChange={(e) => setNoteText(e.target.value)}
-                    placeholder="Ghi chú nội bộ về khách..."
-                    className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"
+                    placeholder={tr('Ghi chú nội bộ về khách...', 'Internal note about customer...')}
+                    className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-900 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100"
                   />
-                  <select value={usualSize} onChange={(e) => setUsualSize(e.target.value)} className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2">
-                    <option value="">Chưa lưu size hay mặc</option>
+                  <select value={usualSize} onChange={(e) => setUsualSize(e.target.value)} className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-slate-900 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100">
+                    <option value="">{tr('Chưa lưu size hay mặc', 'No usual size saved')}</option>
                     {ALL_SIZES.map((s) => (
                       <option key={s} value={s}>Size {s}</option>
                     ))}
@@ -1069,7 +1130,7 @@ export function StaffCrmPanel() {
                           type="button"
                           onClick={() => setTags((prev) => (active ? prev.filter((x) => x !== preset) : [...prev, preset]))}
                           className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
-                            active ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white' : 'border-slate-200 bg-white text-slate-600'
+                            active ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white' : 'border-slate-200 bg-white text-slate-600 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-300'
                           }`}
                         >
                           {preset}
@@ -1078,17 +1139,21 @@ export function StaffCrmPanel() {
                     })}
                   </div>
                   <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setSelectedPhone(null)} className="h-7 rounded border border-slate-200 bg-white px-2.5 text-[11px]">Hủy</button>
-                    <button type="button" onClick={() => void handleSaveNote()} className="h-7 rounded bg-[#1D4ED8] px-3 text-[11px] font-bold text-white">Lưu ghi chú</button>
+                    <button type="button" onClick={() => setSelectedPhone(null)} className="h-7 rounded border border-slate-200 bg-white px-2.5 text-[11px] dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200">
+                      {tr('Hủy', 'Cancel')}
+                    </button>
+                    <button type="button" onClick={() => void handleSaveNote()} className="h-7 rounded bg-[#1D4ED8] px-3 text-[11px] font-bold text-white">
+                      {tr('Lưu ghi chú', 'Save Note')}
+                    </button>
                   </div>
                 </div>
               ) : (
                 <button
                   type="button"
                   onClick={() => openNote(c.phoneKey)}
-                  className="mt-3 h-8 rounded-lg border border-slate-300 px-3 text-[11px] font-semibold text-slate-700 hover:border-slate-900"
+                  className="mt-3 h-8 rounded-lg border border-slate-300 px-3 text-[11px] font-semibold text-slate-700 hover:border-slate-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:border-zinc-500"
                 >
-                  {meta ? 'Sửa ghi chú / nhãn' : '+ Thêm ghi chú nội bộ'}
+                  {meta ? tr('Sửa ghi chú / nhãn', 'Edit Note / Tags') : tr('+ Thêm ghi chú nội bộ', '+ Add Internal Note')}
                 </button>
               )}
             </div>
@@ -1102,6 +1167,7 @@ export function StaffCrmPanel() {
 }
 
 export function StaffUniformsPanel() {
+  const { language, tr } = useI18n();
   const { uniformRequests, updateUniformRequestStatus } = useApp();
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -1116,58 +1182,63 @@ export function StaffUniformsPanel() {
 
   return (
     <section className="space-y-3">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4">
-        <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900">
-          <Layers className="h-5 w-5 text-[#1D4ED8]" aria-hidden="true" />
-          Đặt đồng phục &amp; Đơn sỉ
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+        <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900 dark:text-zinc-100">
+          <Layers className="h-5 w-5 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
+          {tr('Đặt đồng phục & Đơn sỉ', 'Uniform & Wholesale Orders')}
         </h1>
-        <p className="text-xs text-slate-500">Xử lý yêu cầu báo giá và tiến độ đơn đặt đồng phục số lượng lớn.</p>
+        <p className="text-xs text-slate-500 dark:text-zinc-400">
+          {tr(
+            'Xử lý yêu cầu báo giá và tiến độ đơn đặt đồng phục số lượng lớn.',
+            'Handle bulk quote requests and track uniform production status.',
+          )}
+        </p>
       </div>
       {uniformRequests.map((req) => (
-        <div key={req.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs">
+        <div key={req.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <p className="font-mono text-sm font-bold text-[#1D4ED8]">{req.requestCode}</p>
-              <p className="font-semibold text-slate-900">
-                {req.customerName} ({req.organizationName || 'Khách lẻ'}) · {req.customerPhone}
+              <p className="font-mono text-sm font-bold text-[#1D4ED8] dark:text-blue-400">{req.requestCode}</p>
+              <p className="font-semibold text-slate-900 dark:text-zinc-100">
+                {req.customerName} ({req.organizationName || tr('Khách lẻ', 'Individual')}) · {req.customerPhone}
               </p>
-              <p className="mt-1 text-slate-600">
-                {req.productName} · Màu {req.color} · SL: <strong>{req.totalQty}</strong> · Dự kiến{' '}
-                <strong className="font-mono">{formatVND(req.estimatedTotal)}</strong>
+              <p className="mt-1 text-slate-600 dark:text-zinc-300">
+                {req.productName} · {tr('Màu', 'Color')} {req.color} · {tr('SL', 'Qty')}: <strong>{req.totalQty}</strong> · {tr('Dự kiến', 'Est.')}{' '}
+                <strong className="font-mono tabular-nums">{formatVND(req.estimatedTotal)}</strong>
               </p>
-              {req.note && <p className="mt-0.5 text-slate-500">Ghi chú: {req.note}</p>}
+              {req.note && <p className="mt-0.5 text-slate-500 dark:text-zinc-400">{tr('Ghi chú:', 'Note:')} {req.note}</p>}
             </div>
-            <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-700">
-              {UNIFORM_STATUS_LABELS[req.status]}
+            <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-700 dark:bg-zinc-800 dark:text-zinc-200">
+              {language === 'en' ? UNIFORM_STATUS_LABELS_EN[req.status] : UNIFORM_STATUS_LABELS[req.status]}
             </span>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             {req.status === 'pending' && (
               <button type="button" disabled={busyId === req.id} onClick={() => void transition(req.id, 'quoted')} className="h-8 rounded-lg bg-[#1D4ED8] px-3 font-bold text-white">
-                Đánh dấu đã báo giá
+                {tr('Đánh dấu đã báo giá', 'Mark Quoted')}
               </button>
             )}
             {req.status === 'quoted' && (
               <button type="button" disabled={busyId === req.id} onClick={() => void transition(req.id, 'approved')} className="h-8 rounded-lg bg-indigo-600 px-3 font-bold text-white">
-                Đã chốt đơn
+                {tr('Đã chốt đơn', 'Approve Order')}
               </button>
             )}
             {req.status === 'approved' && (
               <button type="button" disabled={busyId === req.id} onClick={() => void transition(req.id, 'completed')} className="h-8 rounded-lg bg-emerald-600 px-3 font-bold text-white">
-                Hoàn tất
+                {tr('Hoàn tất', 'Complete')}
               </button>
             )}
             {req.status !== 'cancelled' && req.status !== 'completed' && (
-              <button type="button" disabled={busyId === req.id} onClick={() => void transition(req.id, 'cancelled')} className="h-8 rounded-lg border border-rose-200 px-3 font-semibold text-rose-700">
-                Hủy
+              <button type="button" disabled={busyId === req.id} onClick={() => void transition(req.id, 'cancelled')} className="h-8 rounded-lg border border-rose-200 px-3 font-semibold text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60">
+                {tr('Hủy', 'Cancel')}
               </button>
             )}
           </div>
         </div>
       ))}
       {uniformRequests.length === 0 && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          Chưa có yêu cầu đặt đồng phục hoặc sỉ nào.
+        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-400">
+          {tr('Chưa có yêu cầu đặt đồng phục hoặc sỉ nào.', 'No uniform or wholesale requests yet.')}
         </div>
       )}
     </section>
@@ -1175,6 +1246,7 @@ export function StaffUniformsPanel() {
 }
 
 export function StaffNotificationsPanel() {
+  const { tr } = useI18n();
   const {
     adminOrders,
     shopInfo,
@@ -1187,12 +1259,17 @@ export function StaffNotificationsPanel() {
 
   return (
     <section className="space-y-4">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4">
-        <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900">
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+        <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900 dark:text-zinc-50">
           <BellRing className="h-5 w-5 text-[#1D4ED8]" aria-hidden="true" />
-          Nhắc có hàng &amp; Nhật ký ZNS/Email
+          {tr('Nhắc có hàng & Nhật ký ZNS/Email', 'Restock Alerts & Message Log')}
         </h1>
-        <p className="text-xs text-slate-500">Gửi thông báo nhắc hàng lại cho khách đang chờ và theo dõi lịch sử gửi tin.</p>
+        <p className="text-xs text-slate-500 dark:text-zinc-400">
+          {tr(
+            'Gửi thông báo nhắc hàng lại cho khách đang chờ và theo dõi lịch sử gửi tin.',
+            'Notify waiting customers when items restock and review message logs.',
+          )}
+        </p>
       </div>
 
       <CustomerAutomationComposer
@@ -1203,10 +1280,10 @@ export function StaffNotificationsPanel() {
 
       <div className="space-y-2.5">
         {restockAlerts.map((a) => (
-          <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-xs">
+          <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div>
-              <p className="font-bold text-slate-900">{a.productName} · {a.color} · Size {a.size}</p>
-              <p className="text-slate-600">{a.customerPhone || a.customerEmail} · Kênh: {a.channel}</p>
+              <p className="font-bold text-slate-900 dark:text-zinc-100">{a.productName} · {a.color} · Size {a.size}</p>
+              <p className="text-slate-600 dark:text-zinc-400">{a.customerPhone || a.customerEmail} · {tr('Kênh:', 'Channel:')} {a.channel}</p>
             </div>
             <div className="flex items-center gap-2">
               {a.status === 'waiting' ? (
@@ -1216,40 +1293,42 @@ export function StaffNotificationsPanel() {
                   className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1D4ED8] px-3 font-bold text-white"
                 >
                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                  Báo có hàng
+                  {tr('Báo có hàng', 'Notify')}
                 </button>
               ) : (
-                <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-800">
-                  <CheckCircle2 className="h-3 w-3" /> Đã báo
+                <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" /> {tr('Đã báo', 'Notified')}
                 </span>
               )}
               <button
                 type="button"
                 onClick={() => void deleteRestockAlert(a.id)}
-                className="h-8 rounded-lg border border-rose-200 px-2.5 font-semibold text-rose-700"
+                className="h-8 rounded-lg border border-rose-200 px-2.5 font-semibold text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60"
               >
-                Xóa
+                {tr('Xóa', 'Delete')}
               </button>
             </div>
           </div>
         ))}
         {restockAlerts.length === 0 && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
-            Chưa có khách nào đăng ký chờ hàng.
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-400">
+            {tr('Chưa có khách nào đăng ký chờ hàng.', 'No customers waiting for restock.')}
           </div>
         )}
       </div>
 
       {customerNotifications.length > 0 && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <h2 className="font-display text-sm font-bold text-slate-900">Lịch sử gửi gần đây ({customerNotifications.length})</h2>
-          <ul className="mt-2 divide-y divide-slate-100 text-xs">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+          <h2 className="font-display text-sm font-bold text-slate-900 dark:text-zinc-100">
+            {tr('Lịch sử gửi gần đây', 'Recent Sent History')} ({customerNotifications.length})
+          </h2>
+          <ul className="mt-2 divide-y divide-slate-100 text-xs dark:divide-zinc-800">
             {customerNotifications.slice(0, 20).map((n) => (
               <li key={n.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span>
                   <strong>{n.recipientName || n.recipientPhone || n.recipientEmail}</strong> · {n.subject}
                 </span>
-                <span className="font-mono text-[10px] text-slate-500">{n.status}</span>
+                <span className="font-mono text-[10px] text-slate-500 dark:text-zinc-400">{n.status}</span>
               </li>
             ))}
           </ul>
@@ -1260,55 +1339,58 @@ export function StaffNotificationsPanel() {
 }
 
 export function StaffReviewsPanel() {
+  const { tr } = useI18n();
   const { adminReviews, adminProducts, toggleReviewVisibility, deleteReview } = useApp();
   return (
     <section className="space-y-3">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4">
-        <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900">
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+        <h1 className="flex items-center gap-2 font-display text-lg font-extrabold text-slate-900 dark:text-zinc-50">
           <Star className="h-5 w-5 text-[#1D4ED8]" aria-hidden="true" />
-          Đánh giá sản phẩm
+          {tr('Đánh giá sản phẩm', 'Product Reviews')}
         </h1>
-        <p className="text-xs text-slate-500">Ẩn/hiện hoặc xóa đánh giá vi phạm quy định cửa hàng.</p>
+        <p className="text-xs text-slate-500 dark:text-zinc-400">
+          {tr('Ẩn/hiện hoặc xóa đánh giá vi phạm quy định cửa hàng.', 'Hide, show, or delete product reviews.')}
+        </p>
       </div>
       {adminReviews.map((r) => {
         const prod = adminProducts.find((p) => p.id === r.productId);
         return (
-          <div key={r.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs">
+          <div key={r.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <p className="font-bold text-slate-900">
+                <p className="font-bold text-slate-900 dark:text-zinc-100">
                   {r.userName} · {'★'.repeat(Math.max(1, Math.min(5, r.rating)))}
                 </p>
-                <p className="text-[11px] text-slate-500">{prod?.name || r.productId} · Size {r.sizePurchased}</p>
-                <p className="mt-1.5 text-slate-700">{r.comment}</p>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">{prod?.name || r.productId} · Size {r.sizePurchased}</p>
+                <p className="mt-1.5 text-slate-700 dark:text-zinc-300">{r.comment}</p>
               </div>
-              <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${r.visible ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
-                {r.visible ? 'Đang hiện' : 'Đã ẩn'}
+              <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${r.visible ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300'}`}>
+                {r.visible ? tr('Đang hiện', 'Visible') : tr('Đã ẩn', 'Hidden')}
               </span>
             </div>
             <div className="mt-3 flex gap-2">
               <button
                 type="button"
                 onClick={() => void toggleReviewVisibility(r.id, !r.visible)}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-[11px] font-semibold"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-[11px] font-semibold dark:border-zinc-700 dark:text-zinc-200 dark:hover:border-zinc-500"
               >
                 {r.visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                {r.visible ? 'Ẩn đánh giá' : 'Hiện đánh giá'}
+                {r.visible ? tr('Ẩn đánh giá', 'Hide') : tr('Hiện đánh giá', 'Show')}
               </button>
               <button
                 type="button"
                 onClick={() => void deleteReview(r.id)}
-                className="ml-auto h-8 rounded-lg border border-rose-200 px-3 text-[11px] font-semibold text-rose-700"
+                className="ml-auto h-8 rounded-lg border border-rose-200 px-3 text-[11px] font-semibold text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60"
               >
-                Xóa
+                {tr('Xóa', 'Delete')}
               </button>
             </div>
           </div>
         );
       })}
       {adminReviews.length === 0 && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          Chưa có đánh giá sản phẩm nào.
+        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-400">
+          {tr('Chưa có đánh giá sản phẩm nào.', 'No product reviews yet.')}
         </div>
       )}
     </section>
@@ -1316,35 +1398,40 @@ export function StaffReviewsPanel() {
 }
 
 export function StaffAuditPanel() {
+  const { tr } = useI18n();
   const { auditLogs } = useApp();
   return (
     <section className="space-y-3">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4">
-        <h1 className="font-display text-lg font-extrabold text-slate-900">Nhật ký quản trị</h1>
-        <p className="text-xs text-slate-500">Lịch sử thao tác hệ thống được chủ sở hữu cấp quyền xem.</p>
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+        <h1 className="font-display text-lg font-extrabold text-slate-900 dark:text-zinc-100">{tr('Nhật ký quản trị', 'Admin Audit Log')}</h1>
+        <p className="text-xs text-slate-500 dark:text-zinc-400">
+          {tr('Lịch sử thao tác hệ thống được chủ sở hữu cấp quyền xem.', 'System activity log granted by the owner.')}
+        </p>
       </div>
-      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
         <table className="w-full min-w-[640px] text-left text-xs">
-          <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+          <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600 dark:bg-zinc-800/70 dark:border-zinc-800 dark:text-zinc-300">
             <tr>
-              <th className="px-4 py-3">Người thao tác</th>
-              <th className="px-4 py-3">Hành động</th>
-              <th className="px-4 py-3">Đối tượng</th>
-              <th className="px-4 py-3">Chi tiết</th>
+              <th className="px-4 py-3">{tr('Người thao tác', 'Actor')}</th>
+              <th className="px-4 py-3">{tr('Hành động', 'Action')}</th>
+              <th className="px-4 py-3">{tr('Đối tượng', 'Target')}</th>
+              <th className="px-4 py-3">{tr('Chi tiết', 'Details')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
             {auditLogs.map((log) => (
               <tr key={log.id}>
                 <td className="px-4 py-2.5 font-medium">{log.actorName || log.actorEmail}</td>
-                <td className="px-4 py-2.5 font-mono text-[11px] text-[#1D4ED8]">{log.action}</td>
-                <td className="px-4 py-2.5 text-slate-600">{log.targetType}</td>
-                <td className="px-4 py-2.5 text-slate-700">{log.summary}</td>
+                <td className="px-4 py-2.5 font-mono text-[11px] text-[#1D4ED8] dark:text-blue-400">{log.action}</td>
+                <td className="px-4 py-2.5 text-slate-600 dark:text-zinc-400">{log.targetType}</td>
+                <td className="px-4 py-2.5 text-slate-700 dark:text-zinc-300">{log.summary}</td>
               </tr>
             ))}
             {auditLogs.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-slate-500">Chưa có bản ghi nhật ký nào.</td>
+                <td colSpan={4} className="px-4 py-8 text-center text-slate-500 dark:text-zinc-400">
+                  {tr('Chưa có bản ghi nhật ký nào.', 'No audit entries yet.')}
+                </td>
               </tr>
             )}
           </tbody>
@@ -1355,6 +1442,7 @@ export function StaffAuditPanel() {
 }
 
 export function StaffSupportPanel() {
+  const { tr } = useI18n();
   const {
     storedChatRooms,
     chatThreads,
@@ -1378,32 +1466,34 @@ export function StaffSupportPanel() {
     return Array.from(map.values()).sort((a, b) => b.lastTimestamp - a.lastTimestamp);
   }, [storedChatRooms, chatThreads]);
 
-  const adminName = profile?.displayName || user?.displayName || user?.email || 'CSKH';
+  const adminName = profile?.displayName || user?.displayName || user?.email || tr('CSKH', 'Support');
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
         <div className="w-full min-w-0 flex-1">
-          <h1 className="flex items-start gap-2 font-display text-lg font-extrabold text-slate-900 break-words">
-            <Headphones className="mt-0.5 h-5 w-5 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-            <span className="min-w-0 flex-1">Hỗ trợ khách hàng &amp; Tin nhắn nhanh</span>
+          <h1 className="flex items-start gap-2 font-display text-lg font-extrabold text-slate-900 break-words dark:text-zinc-50">
+            <Headphones className="mt-0.5 h-5 w-5 shrink-0 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
+            <span className="min-w-0 flex-1">{tr('Hỗ trợ khách hàng & Tin nhắn nhanh', 'Customer Support & Quick Replies')}</span>
           </h1>
-          <p className="text-xs text-slate-500 break-words">Phản hồi chat trực tiếp với khách và quản lý mẫu tin nhắn trả lời nhanh.</p>
+          <p className="text-xs text-slate-500 break-words dark:text-zinc-400">
+            {tr('Phản hồi chat trực tiếp với khách và quản lý mẫu tin nhắn trả lời nhanh.', 'Reply to live chats and manage quick reply templates.')}
+          </p>
         </div>
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs">
+        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs dark:border-zinc-800 dark:bg-zinc-800/70 dark:text-zinc-100">
           <button
             type="button"
             onClick={() => setSubTab('chat')}
-            className={`rounded-md px-3 py-1 font-semibold ${subTab === 'chat' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`}
+            className={`rounded-md px-3 py-1 font-semibold ${subTab === 'chat' ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100' : 'text-slate-600 dark:text-zinc-400'}`}
           >
-            Chat trực tiếp ({threads.length})
+            {tr('Chat trực tiếp', 'Live Chat')} ({threads.length})
           </button>
           <button
             type="button"
             onClick={() => setSubTab('quick')}
-            className={`rounded-md px-3 py-1 font-semibold ${subTab === 'quick' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`}
+            className={`rounded-md px-3 py-1 font-semibold ${subTab === 'quick' ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100' : 'text-slate-600 dark:text-zinc-400'}`}
           >
-            Mẫu tin nhanh
+            {tr('Mẫu tin nhanh', 'Quick Replies')}
           </button>
         </div>
       </div>
@@ -1412,26 +1502,30 @@ export function StaffSupportPanel() {
         <AdminQuickRepliesTab />
       ) : (
         <div className="grid gap-3 md:grid-cols-[260px_minmax(0,1fr)]">
-          <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-1.5 max-h-[520px] overflow-y-auto">
+          <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-1.5 max-h-[520px] overflow-y-auto dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             {threads.map((t) => (
               <button
                 key={t.roomId}
                 type="button"
                 onClick={() => joinChatRoom(t.roomId, 'admin', adminName)}
                 className={`w-full rounded-xl p-2.5 text-left text-xs transition-colors ${
-                  activeChatRoom === t.roomId ? 'bg-[#1D4ED8] text-white' : 'hover:bg-slate-100 text-slate-800'
+                  activeChatRoom === t.roomId ? 'bg-[#1D4ED8] text-white' : 'hover:bg-slate-100 text-slate-800 dark:text-zinc-200 dark:hover:bg-zinc-800'
                 }`}
               >
                 <p className="font-bold truncate">{t.customerName}</p>
-                <p className={`truncate text-[11px] ${activeChatRoom === t.roomId ? 'text-blue-100' : 'text-slate-500'}`}>
+                <p className={`truncate text-[11px] ${activeChatRoom === t.roomId ? 'text-blue-100' : 'text-slate-500 dark:text-zinc-400'}`}>
                   {t.lastMessage}
                 </p>
               </button>
             ))}
-            {threads.length === 0 && <p className="p-4 text-center text-xs text-slate-500">Chưa có cuộc trò chuyện nào.</p>}
+            {threads.length === 0 && (
+              <p className="p-4 text-center text-xs text-slate-500 dark:text-zinc-400">
+                {tr('Chưa có cuộc trò chuyện nào.', 'No conversations yet.')}
+              </p>
+            )}
           </div>
 
-          <div className="flex flex-col rounded-2xl border border-slate-200 bg-white p-4 min-h-[360px] max-h-[520px]">
+          <div className="flex flex-col rounded-2xl border border-slate-200 bg-white p-4 min-h-[360px] max-h-[520px] dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
             {activeChatRoom ? (
               <>
                 <div className="flex-1 space-y-2 overflow-y-auto pr-1">
@@ -1439,7 +1533,7 @@ export function StaffSupportPanel() {
                     <div key={m.id} className={`flex ${m.senderRole === 'admin' ? 'justify-end' : 'justify-start'}`}>
                       <div
                         className={`max-w-[80%] rounded-xl px-3 py-2 text-xs ${
-                          m.senderRole === 'admin' ? 'bg-[#1D4ED8] text-white' : 'bg-slate-100 text-slate-900'
+                          m.senderRole === 'admin' ? 'bg-[#1D4ED8] text-white' : 'bg-slate-100 text-slate-900 dark:bg-zinc-800 dark:text-zinc-100'
                         }`}
                       >
                         <p className="text-[10px] opacity-75">{m.senderName}</p>
@@ -1460,17 +1554,20 @@ export function StaffSupportPanel() {
                   <input
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
-                    placeholder="Nhập tin nhắn phản hồi..."
-                    className="h-9 flex-1 rounded-lg border border-slate-200 px-3 text-xs"
+                    placeholder={tr('Nhập tin nhắn phản hồi...', 'Type a reply...')}
+                    className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
-                  <button type="submit" className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-bold text-white hover:bg-[#1D4ED8]">
-                    Gửi
+                  <button type="submit" className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-bold text-white hover:bg-[#1D4ED8] dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-[#1D4ED8] dark:hover:text-white">
+                    {tr('Gửi', 'Send')}
                   </button>
                 </form>
               </>
             ) : (
-              <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
-                Chọn một cuộc trò chuyện bên trái để bắt đầu hỗ trợ khách hàng.
+              <div className="flex flex-1 items-center justify-center text-xs text-slate-500 dark:text-zinc-400">
+                {tr(
+                  'Chọn một cuộc trò chuyện bên trái để bắt đầu hỗ trợ khách hàng.',
+                  'Select a conversation on the left to start chatting.',
+                )}
               </div>
             )}
           </div>

@@ -28,6 +28,7 @@ import type {
   Product,
   SizeOption,
 } from '../types';
+import { useI18n } from '../contexts/LanguageContext';
 import {
   buildDailyDigestText,
   computeExpenseTotals,
@@ -35,6 +36,7 @@ import {
   computeTrueNetProfit,
   CUSTOMER_TAG_PRESETS,
   EXPENSE_CATEGORY_LABELS,
+  getExpenseCategoryLabel,
   type LowStockVariantItem,
   sanitizeCustomerTags,
 } from '../utils/adminOps';
@@ -42,18 +44,38 @@ import { formatVND } from '../utils/commerce';
 import { computeUnifiedSlowStock } from '../utils/slowStock';
 import { MobileSheet } from './MobileSheet';
 
-/* ── 1. Daily Revenue Digest & Instant Telegram/Zalo Alerts ── */
+/* ── 1. Daily / Weekly / Monthly Revenue Reports (Telegram & Email) ── */
+type ReportScope = 'daily' | 'weekly' | 'monthly';
+
 interface DailySummaryStatusPayload {
   enabled: boolean;
   dailyReportEnabled?: boolean;
   dailyReportTime?: string;
+  weeklyEnabled?: boolean;
+  monthlyEnabled?: boolean;
+  reportEmail?: string;
   lastDailyReportDate: string;
-  lastSentAt?: string;
+  lastSentDate?: string | null;
+  lastSentAt?: string | null;
+  lastStatus?: 'sent' | 'error' | 'idle';
+  lastError?: string | null;
+  lastWeeklySentKey?: string | null;
+  lastWeeklySentAt?: string | null;
+  lastWeeklyStatus?: 'sent' | 'error' | 'idle';
+  lastWeeklyError?: string | null;
+  lastMonthlySentKey?: string | null;
+  lastMonthlySentAt?: string | null;
+  lastMonthlyStatus?: 'sent' | 'error' | 'idle';
+  lastMonthlyError?: string | null;
   lastTrigger?: 'auto_22h' | 'cron' | 'manual';
   alreadySentToday?: boolean;
   telegramConfigured?: boolean;
+  emailConfigured?: boolean;
+  emailProvider?: string;
   currentVietnamDate?: string;
   currentVietnamTime?: string;
+  currentWeekKey?: string;
+  currentMonthKey?: string;
   metrics?: {
     onlineOrdersCount: number;
     onlineRevenue: number;
@@ -69,6 +91,96 @@ interface DailySummaryStatusPayload {
     approvedOtHours: number;
     lowStockCount: number;
   };
+}
+
+const DEFAULT_REPORT_EMAIL_ADDRESS = 'soistore39@gmail.com';
+
+function formatReportTimestampVN(
+  iso?: string | null,
+  fallbackKey?: string | null,
+  language: 'vi' | 'en' = 'vi',
+): string {
+  const locale = language === 'en' ? 'en-US' : 'vi-VN';
+  if (iso && iso.trim()) {
+    const dt = new Date(iso);
+    if (Number.isFinite(dt.getTime())) {
+      const timeStr = dt.toLocaleTimeString(locale, {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+      const dateStr = dt.toLocaleDateString(locale, {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      });
+      return fallbackKey ? `${timeStr} ${dateStr} (${fallbackKey})` : `${timeStr} ${dateStr}`;
+    }
+  }
+  return fallbackKey && fallbackKey.trim()
+    ? fallbackKey.trim()
+    : language === 'en'
+      ? 'Not sent yet'
+      : 'Chưa gửi';
+}
+
+interface ReportToggleSwitchProps {
+  id: string;
+  checked: boolean;
+  disabled?: boolean;
+  label: string;
+  meta: string;
+  hasError?: boolean;
+  onChange: (nextChecked: boolean) => void;
+}
+
+function ReportToggleSwitch({
+  id,
+  checked,
+  disabled,
+  label,
+  meta,
+  hasError,
+  onChange,
+}: ReportToggleSwitchProps) {
+  return (
+    <div className="flex items-start justify-between gap-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <label htmlFor={id} className="block cursor-pointer text-xs font-semibold text-slate-900 dark:text-zinc-100">
+          {label}
+        </label>
+        <p
+          className={`mt-0.5 break-words text-[11px] tabular-nums ${
+            hasError ? 'text-rose-700 dark:text-rose-400' : 'text-slate-500 dark:text-zinc-400'
+          }`}
+        >
+          {meta}
+        </p>
+      </div>
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-zinc-900 ${
+          checked
+            ? 'border-[#1D4ED8] bg-[#1D4ED8] dark:border-blue-500 dark:bg-blue-600'
+            : 'border-slate-300 bg-slate-200 dark:border-zinc-600 dark:bg-zinc-700'
+        }`}
+      >
+        <span
+          className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-white dark:bg-white transition-transform ${
+            checked ? 'translate-x-4' : 'translate-x-0.5'
+          }`}
+        />
+      </button>
+    </div>
+  );
 }
 
 interface DailyDigestCardProps {
@@ -106,17 +218,93 @@ export function DailyDigestCard({
   initialLastReportDate = '',
   onNotify,
 }: DailyDigestCardProps) {
-  const [sendingKind, setSendingKind] = useState<'daily_digest' | 'cod_risk' | 'low_stock' | 'eod_server' | null>(null);
-  const [togglingAuto, setTogglingAuto] = useState(false);
+  const { language, tr } = useI18n();
+  const [sendingKind, setSendingKind] = useState<
+    'daily_digest' | 'cod_risk' | 'low_stock' | ReportScope | null
+  >(null);
+  const [savingKey, setSavingKey] = useState<'daily' | 'weekly' | 'monthly' | 'email' | null>(null);
   const [summaryStatus, setSummaryStatus] = useState<DailySummaryStatusPayload | null>(null);
+  const [reportEmailDraft, setReportEmailDraft] = useState(DEFAULT_REPORT_EMAIL_ADDRESS);
   const [statusFeedback, setStatusFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const autoEnabled = summaryStatus
+  const dailyEnabled = summaryStatus
     ? (typeof summaryStatus.dailyReportEnabled === 'boolean'
         ? summaryStatus.dailyReportEnabled
         : summaryStatus.enabled)
     : initialAutoEnabled;
-  const lastReportDate = summaryStatus ? summaryStatus.lastDailyReportDate : initialLastReportDate;
+  const weeklyEnabled = summaryStatus?.weeklyEnabled ?? true;
+  const monthlyEnabled = summaryStatus?.monthlyEnabled ?? true;
+  const savedReportEmail = summaryStatus?.reportEmail || DEFAULT_REPORT_EMAIL_ADDRESS;
+  const lastReportDate = summaryStatus
+    ? (summaryStatus.lastSentDate ?? summaryStatus.lastDailyReportDate ?? '')
+    : (initialLastReportDate || '');
+
+  const applyStatusPayload = (json: Partial<DailySummaryStatusPayload>, syncEmailDraft = false) => {
+    const resolvedEnabled =
+      typeof json.dailyReportEnabled === 'boolean'
+        ? json.dailyReportEnabled
+        : typeof json.enabled === 'boolean'
+          ? json.enabled
+          : null;
+    setSummaryStatus((prev) => {
+      const nextDaily = resolvedEnabled ?? prev?.enabled ?? initialAutoEnabled;
+      const resolvedDate =
+        typeof json.lastSentDate === 'string'
+          ? json.lastSentDate
+          : typeof json.lastDailyReportDate === 'string'
+            ? json.lastDailyReportDate
+            : prev?.lastDailyReportDate ?? initialLastReportDate ?? '';
+      return {
+        ...(prev ?? { enabled: nextDaily, lastDailyReportDate: resolvedDate }),
+        ...json,
+        enabled: nextDaily,
+        dailyReportEnabled: nextDaily,
+        weeklyEnabled:
+          typeof json.weeklyEnabled === 'boolean'
+            ? json.weeklyEnabled
+            : (prev?.weeklyEnabled ?? true),
+        monthlyEnabled:
+          typeof json.monthlyEnabled === 'boolean'
+            ? json.monthlyEnabled
+            : (prev?.monthlyEnabled ?? true),
+        reportEmail:
+          typeof json.reportEmail === 'string' && json.reportEmail.trim()
+            ? json.reportEmail.trim()
+            : (prev?.reportEmail ?? DEFAULT_REPORT_EMAIL_ADDRESS),
+        lastDailyReportDate: resolvedDate,
+        lastSentDate: resolvedDate || null,
+        lastSentAt: typeof json.lastSentAt === 'string' ? json.lastSentAt : (prev?.lastSentAt ?? null),
+        lastStatus:
+          json.lastStatus === 'sent' || json.lastStatus === 'error' || json.lastStatus === 'idle'
+            ? json.lastStatus
+            : (prev?.lastStatus ?? (resolvedDate ? 'sent' : 'idle')),
+        lastError: json.lastError !== undefined ? json.lastError : (prev?.lastError ?? null),
+        lastWeeklySentKey:
+          json.lastWeeklySentKey !== undefined ? json.lastWeeklySentKey : (prev?.lastWeeklySentKey ?? null),
+        lastWeeklySentAt:
+          json.lastWeeklySentAt !== undefined ? json.lastWeeklySentAt : (prev?.lastWeeklySentAt ?? null),
+        lastWeeklyStatus:
+          json.lastWeeklyStatus === 'sent' || json.lastWeeklyStatus === 'error' || json.lastWeeklyStatus === 'idle'
+            ? json.lastWeeklyStatus
+            : (prev?.lastWeeklyStatus ?? 'idle'),
+        lastWeeklyError:
+          json.lastWeeklyError !== undefined ? json.lastWeeklyError : (prev?.lastWeeklyError ?? null),
+        lastMonthlySentKey:
+          json.lastMonthlySentKey !== undefined ? json.lastMonthlySentKey : (prev?.lastMonthlySentKey ?? null),
+        lastMonthlySentAt:
+          json.lastMonthlySentAt !== undefined ? json.lastMonthlySentAt : (prev?.lastMonthlySentAt ?? null),
+        lastMonthlyStatus:
+          json.lastMonthlyStatus === 'sent' || json.lastMonthlyStatus === 'error' || json.lastMonthlyStatus === 'idle'
+            ? json.lastMonthlyStatus
+            : (prev?.lastMonthlyStatus ?? 'idle'),
+        lastMonthlyError:
+          json.lastMonthlyError !== undefined ? json.lastMonthlyError : (prev?.lastMonthlyError ?? null),
+      };
+    });
+    if (syncEmailDraft && typeof json.reportEmail === 'string' && json.reportEmail.trim()) {
+      setReportEmailDraft(json.reportEmail.trim());
+    }
+  };
 
   useEffect(() => {
     if (!getAuthHeaders) return;
@@ -131,20 +319,7 @@ export function DailyDigestCard({
         if (!resp.ok || !active) return;
         const json = (await resp.json().catch(() => null)) as DailySummaryStatusPayload | null;
         if (!active || !json) return;
-        const resolvedEnabled =
-          typeof json.dailyReportEnabled === 'boolean'
-            ? json.dailyReportEnabled
-            : typeof json.enabled === 'boolean'
-              ? json.enabled
-              : null;
-        if (resolvedEnabled !== null) {
-          setSummaryStatus({
-            ...json,
-            enabled: resolvedEnabled,
-            dailyReportEnabled: resolvedEnabled,
-            lastDailyReportDate: typeof json.lastDailyReportDate === 'string' ? json.lastDailyReportDate : '',
-          });
-        }
+        applyStatusPayload(json, true);
       } catch {
         return;
       }
@@ -155,21 +330,26 @@ export function DailyDigestCard({
     };
   }, [getAuthHeaders]);
 
-  const dateLabel = new Date().toLocaleDateString('vi-VN');
+  const dateLabel = new Date().toLocaleDateString(language === 'en' ? 'en-US' : 'vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
   const digestText = useMemo(
     () =>
-      buildDailyDigestText({
-        brandName,
-        dateLabel,
-        todayOrdersCount,
-        todayRevenue,
-        totalExpenses,
-        trueNetProfit,
-        pendingOrdersCount,
-        highRiskCodCount,
-        pendingUniformsCount,
-        lowStockVariantCount,
-      }),
+      buildDailyDigestText(
+        {
+          brandName,
+          dateLabel,
+          todayOrdersCount,
+          todayRevenue,
+          totalExpenses,
+          trueNetProfit,
+          pendingOrdersCount,
+          highRiskCodCount,
+          pendingUniformsCount,
+          lowStockVariantCount,
+        },
+        language,
+      ),
     [
       brandName,
       dateLabel,
@@ -181,6 +361,7 @@ export function DailyDigestCard({
       highRiskCodCount,
       pendingUniformsCount,
       lowStockVariantCount,
+      language,
     ],
   );
 
@@ -190,20 +371,29 @@ export function DailyDigestCard({
       const lines = digestText.split('\n').slice(1);
       const title =
         kind === 'cod_risk'
-          ? `Cảnh báo ${highRiskCodCount} đơn COD rủi ro cao`
+          ? tr(`Cảnh báo ${highRiskCodCount} đơn COD rủi ro cao`, `Alert: ${highRiskCodCount} high-risk COD orders`)
           : kind === 'low_stock'
-            ? `Cảnh báo ${lowStockVariantCount} biến thể màu/size sắp hết`
-            : `Báo cáo nhanh cuối ngày ${dateLabel}`;
+            ? tr(`Cảnh báo ${lowStockVariantCount} biến thể màu/size sắp hết`, `Alert: ${lowStockVariantCount} low-stock color/size variants`)
+            : tr(`Báo cáo nhanh cuối ngày ${dateLabel}`, `End-of-day quick digest ${dateLabel}`);
       await onSendDigest(kind, title, lines);
     } finally {
       setSendingKind(null);
     }
   };
 
-  const handleToggleAuto22h = async (nextEnabled: boolean) => {
+  const saveSettingsPatch = async (
+    key: 'daily' | 'weekly' | 'monthly' | 'email',
+    patch: {
+      dailyReportEnabled?: boolean;
+      weeklyEnabled?: boolean;
+      monthlyEnabled?: boolean;
+      reportEmail?: string;
+    },
+    successMessage: string,
+  ) => {
     if (!getAuthHeaders) return;
     const previousState = summaryStatus;
-    setTogglingAuto(true);
+    setSavingKey(key);
     setStatusFeedback(null);
     try {
       const headers = await getAuthHeaders();
@@ -211,130 +401,124 @@ export function DailyDigestCard({
         method: 'POST',
         credentials: 'same-origin',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          enabled: nextEnabled,
-          dailyReportEnabled: nextEnabled,
-          dailyReportTime: '22:00',
-        }),
+        body: JSON.stringify(patch),
       });
-      const json = (await resp.json().catch(() => ({}))) as {
+      const json = (await resp.json().catch(() => ({}))) as Partial<DailySummaryStatusPayload> & {
         ok?: boolean;
         error?: string;
-        dailyReportEnabled?: boolean;
-        enabled?: boolean;
-        dailyReportTime?: string;
-        lastDailyReportDate?: string;
-        lastSentAt?: string;
-        lastTrigger?: 'auto_22h' | 'cron' | 'manual';
-        alreadySentToday?: boolean;
-        telegramConfigured?: boolean;
-        currentVietnamDate?: string;
-        currentVietnamTime?: string;
-        metrics?: DailySummaryStatusPayload['metrics'];
-        state?: {
-          enabled?: boolean;
-          dailyReportEnabled?: boolean;
-          lastDailyReportDate?: string;
-          lastSentAt?: string;
-          lastTrigger?: 'auto_22h' | 'cron' | 'manual';
-        };
+        state?: Partial<DailySummaryStatusPayload>;
       };
-      const resolvedEnabled =
-        typeof json.dailyReportEnabled === 'boolean'
-          ? json.dailyReportEnabled
-          : typeof json.enabled === 'boolean'
-            ? json.enabled
-            : typeof json.state?.dailyReportEnabled === 'boolean'
-              ? json.state.dailyReportEnabled
-              : typeof json.state?.enabled === 'boolean'
-                ? json.state.enabled
-                : null;
-      if (!resp.ok || !json.ok || resolvedEnabled === null) {
+      if (!resp.ok || !json.ok) {
         setSummaryStatus(previousState);
-        const msg = json.error || 'Không thể lưu cấu hình báo cáo tự động 22:00.';
+        const msg = json.error || tr('Không thể lưu cấu hình báo cáo tự động.', 'Could not save automated report settings.');
         setStatusFeedback({ ok: false, text: msg });
         onNotify?.(msg, 'error');
         return;
       }
-      const resolvedDate =
-        typeof json.lastDailyReportDate === 'string'
-          ? json.lastDailyReportDate
-          : typeof json.state?.lastDailyReportDate === 'string'
-            ? json.state.lastDailyReportDate
-            : previousState?.lastDailyReportDate || initialLastReportDate;
-      setSummaryStatus((prev) => ({
-        ...(prev || { enabled: resolvedEnabled, lastDailyReportDate: resolvedDate }),
-        enabled: resolvedEnabled,
-        dailyReportEnabled: resolvedEnabled,
-        dailyReportTime: json.dailyReportTime || '22:00',
-        lastDailyReportDate: resolvedDate,
-        lastSentAt: json.lastSentAt ?? json.state?.lastSentAt ?? prev?.lastSentAt,
-        lastTrigger: json.lastTrigger ?? json.state?.lastTrigger ?? prev?.lastTrigger,
-        ...(typeof json.alreadySentToday === 'boolean' ? { alreadySentToday: json.alreadySentToday } : {}),
-        ...(typeof json.telegramConfigured === 'boolean' ? { telegramConfigured: json.telegramConfigured } : {}),
-        ...(json.currentVietnamDate ? { currentVietnamDate: json.currentVietnamDate } : {}),
-        ...(json.currentVietnamTime ? { currentVietnamTime: json.currentVietnamTime } : {}),
-        ...(json.metrics ? { metrics: json.metrics } : {}),
-      }));
-      const okMsg = resolvedEnabled
-        ? 'Đã bật tự động gửi báo cáo tổng kết lúc 22:00 (giờ VN).'
-        : 'Đã tạm tắt tự động gửi báo cáo lúc 22:00.';
-      setStatusFeedback({ ok: true, text: okMsg });
-      onNotify?.(okMsg, 'success');
+      applyStatusPayload({ ...(json.state ?? {}), ...json }, key === 'email');
+      setStatusFeedback({ ok: true, text: successMessage });
+      onNotify?.(successMessage, 'success');
     } catch (err) {
       setSummaryStatus(previousState);
-      const msg = err instanceof Error ? err.message : 'Lỗi kết nối khi cập nhật cài đặt.';
+      const msg = err instanceof Error ? err.message : tr('Lỗi kết nối khi cập nhật cài đặt.', 'Connection error while updating settings.');
       setStatusFeedback({ ok: false, text: msg });
       onNotify?.(msg, 'error');
     } finally {
-      setTogglingAuto(false);
+      setSavingKey(null);
     }
   };
 
-  const handleSendEndOfDayNow = async () => {
-    if (!getAuthHeaders) {
-      await triggerSend('daily_digest');
+  const handleSaveEmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = reportEmailDraft.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) {
+      const msg = tr('Địa chỉ email nhận báo cáo không hợp lệ.', 'Invalid report recipient email address.');
+      setStatusFeedback({ ok: false, text: msg });
+      onNotify?.(msg, 'error');
       return;
     }
-    setSendingKind('eod_server');
+    void saveSettingsPatch(
+      'email',
+      { reportEmail: cleaned },
+      tr(`Đã lưu email nhận báo cáo: ${cleaned}`, `Saved report recipient email: ${cleaned}`),
+    );
+  };
+
+  const handleManualSendScope = async (scope: ReportScope) => {
+    if (!getAuthHeaders) {
+      if (scope === 'daily') await triggerSend('daily_digest');
+      return;
+    }
+    setSendingKind(scope);
     setStatusFeedback(null);
     try {
       const headers = await getAuthHeaders();
-      const resp = await fetch('/api/cron/daily-summary', {
+      const resp = await fetch('/api/admin/reports/send', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ force: true }),
+        body: JSON.stringify({ scope, force: true }),
       });
       const json = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
         sent?: boolean;
         warning?: string;
         error?: string;
+        periodKey?: string;
+        delivery?: {
+          telegram?: { ok?: boolean; error?: string };
+          email?: { ok?: boolean; error?: string; recipient?: string };
+          partial?: boolean;
+        };
         metrics?: DailySummaryStatusPayload['metrics'];
-        state?: { enabled: boolean; lastDailyReportDate: string; lastSentAt?: string; lastTrigger?: 'auto_22h' | 'cron' | 'manual' };
+        state?: Partial<DailySummaryStatusPayload>;
       };
       if (json.state) {
-        setSummaryStatus((prev) => ({
-          ...(prev || { enabled: json.state!.enabled, lastDailyReportDate: json.state!.lastDailyReportDate }),
-          enabled: json.state!.enabled,
-          lastDailyReportDate: json.state!.lastDailyReportDate,
-          lastSentAt: json.state!.lastSentAt,
-          lastTrigger: json.state!.lastTrigger,
-          alreadySentToday: json.state!.lastDailyReportDate === prev?.currentVietnamDate || Boolean(json.sent),
-          ...(json.metrics ? { metrics: json.metrics } : {}),
-        }));
+        applyStatusPayload({
+          ...json.state,
+          ...(scope === 'daily' && json.metrics ? { metrics: json.metrics } : {}),
+        });
       }
+      const scopeLabel =
+        scope === 'daily'
+          ? tr('ngày', 'daily')
+          : scope === 'weekly'
+            ? tr('tuần', 'weekly')
+            : tr('tháng', 'monthly');
       if (!resp.ok || !json.sent) {
-        const msg = json.warning || json.error || 'Chưa gửi được báo cáo về Telegram. Kiểm tra TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID.';
+        const msg =
+          json.warning ||
+          json.error ||
+          tr(
+            `Chưa gửi được báo cáo ${scopeLabel}. Kiểm tra cấu hình Telegram và Resend API.`,
+            `Failed to send ${scopeLabel} report. Check Telegram and Resend API configuration.`,
+          );
         setStatusFeedback({ ok: false, text: msg });
         onNotify?.(msg, 'error');
         return;
       }
-      const okMsg = 'Đã gửi báo cáo tổng kết cuối ngày (Online + POS + Nhân sự + Tồn kho) về Telegram!';
-      setStatusFeedback({ ok: true, text: okMsg });
-      onNotify?.(okMsg, 'success');
+      if (scope === 'daily') {
+        const okMsg = tr('Đã gửi báo cáo tổng kết ngày về Telegram.', 'Daily summary report sent to Telegram.');
+        setStatusFeedback({ ok: true, text: okMsg });
+        onNotify?.(okMsg, 'success');
+        return;
+      }
+      const tgOk = Boolean(json.delivery?.telegram?.ok);
+      const emailOk = Boolean(json.delivery?.email?.ok);
+      const periodSuffix = json.periodKey ? ` (${json.periodKey})` : '';
+      const okMsg = json.delivery?.partial
+        ? tr(
+            `Đã gửi báo cáo ${scopeLabel}${periodSuffix} (${tgOk ? 'Telegram thành công' : 'Telegram lỗi'} · ${emailOk ? 'Email thành công' : 'Email lỗi'}).${json.warning ? ` ${json.warning}` : ''}`,
+            `Sent ${scopeLabel} report${periodSuffix} (${tgOk ? 'Telegram OK' : 'Telegram failed'} · ${emailOk ? 'Email OK' : 'Email failed'}).${json.warning ? ` ${json.warning}` : ''}`,
+          )
+        : tr(
+            `Đã gửi báo cáo ${scopeLabel}${periodSuffix} qua Telegram và Email.`,
+            `Sent ${scopeLabel} report${periodSuffix} via Telegram and Email.`,
+          );
+      setStatusFeedback({ ok: !json.delivery?.partial, text: okMsg });
+      onNotify?.(okMsg, json.delivery?.partial ? 'info' : 'success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Lỗi kết nối khi gửi báo cáo cuối ngày.';
+      const msg = err instanceof Error ? err.message : tr('Lỗi kết nối khi gửi báo cáo.', 'Connection error while sending report.');
       setStatusFeedback({ ok: false, text: msg });
       onNotify?.(msg, 'error');
     } finally {
@@ -343,70 +527,197 @@ export function DailyDigestCard({
   };
 
   const serverMetrics = summaryStatus?.metrics;
+  const dailyMeta = [
+    summaryStatus?.alreadySentToday && lastReportDate
+      ? tr(
+          `Đã gửi hôm nay (${formatReportTimestampVN(summaryStatus?.lastSentAt, lastReportDate, language)})`,
+          `Sent today (${formatReportTimestampVN(summaryStatus?.lastSentAt, lastReportDate, language)})`,
+        )
+      : tr(
+          `Lần gửi gần nhất: ${formatReportTimestampVN(summaryStatus?.lastSentAt, lastReportDate || null, language)}`,
+          `Last sent: ${formatReportTimestampVN(summaryStatus?.lastSentAt, lastReportDate || null, language)}`,
+        ),
+    summaryStatus?.lastStatus === 'error' ? tr('Lỗi gần nhất', 'Latest error') : '',
+    summaryStatus?.telegramConfigured === false ? tr('Chưa cấu hình Telegram', 'Telegram not configured') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const weeklyMeta = [
+    tr(
+      `Lần gửi gần nhất: ${formatReportTimestampVN(summaryStatus?.lastWeeklySentAt, summaryStatus?.lastWeeklySentKey, language)}`,
+      `Last sent: ${formatReportTimestampVN(summaryStatus?.lastWeeklySentAt, summaryStatus?.lastWeeklySentKey, language)}`,
+    ),
+    summaryStatus?.lastWeeklyStatus === 'error' && summaryStatus?.lastWeeklyError
+      ? `${tr('Lỗi', 'Error')}: ${summaryStatus.lastWeeklyError}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const monthlyMeta = [
+    tr(
+      `Lần gửi gần nhất: ${formatReportTimestampVN(summaryStatus?.lastMonthlySentAt, summaryStatus?.lastMonthlySentKey, language)}`,
+      `Last sent: ${formatReportTimestampVN(summaryStatus?.lastMonthlySentAt, summaryStatus?.lastMonthlySentKey, language)}`,
+    ),
+    summaryStatus?.lastMonthlyStatus === 'error' && summaryStatus?.lastMonthlyError
+      ? `${tr('Lỗi', 'Error')}: ${summaryStatus.lastMonthlyError}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
-    <section className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 sm:p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="w-full min-w-0 flex-1">
-          <h2 className="font-display text-base font-bold text-slate-900 break-words">
-            Báo cáo tổng kết cuối ngày (22:00 VN) &amp; Cảnh báo Telegram
+    <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-zinc-800 dark:bg-[#111113] sm:p-5 overflow-hidden">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 flex-1">
+          <h2 className="font-display text-base font-bold text-slate-900 break-words dark:text-zinc-100">
+            {tr('Báo cáo doanh thu tự động (Telegram & Email)', 'Automated Revenue Reports (Telegram & Email)')}
           </h2>
-          <p className="mt-0.5 text-xs text-slate-600 break-words">
-            Tự động tách Online / POS, lãi ròng ước tính, đơn &amp; đổi trả chờ duyệt, nhân sự đi làm / OT và size sắp hết (≤ 5).
+          <p className="mt-0.5 text-xs text-slate-600 break-words dark:text-zinc-400">
+            {tr(
+              'Lịch tự động theo giờ Việt Nam (GMT+7): Ngày lúc 22:00, Tuần vào Chủ nhật 22:00, Tháng vào ngày cuối tháng 22:00.',
+              'Auto schedule (Vietnam GMT+7): Daily at 22:00, Weekly on Sunday 22:00, Monthly on month-end 22:00.',
+            )}
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => onCopyText(digestText)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:border-slate-500"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500 dark:hover:bg-zinc-800"
           >
             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-            Sao chép Zalo
+            {tr('Sao chép Zalo', 'Copy summary')}
           </button>
-          <button
-            type="button"
-            disabled={sendingKind !== null}
-            onClick={() => void handleSendEndOfDayNow()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
-          >
-            <Send className="h-3.5 w-3.5" aria-hidden="true" />
-            {sendingKind === 'eod_server' || sendingKind === 'daily_digest'
-              ? 'Đang gửi...'
-              : 'Gửi báo cáo cuối ngày ngay'}
-          </button>
+
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-zinc-800 dark:bg-zinc-900">
+            <span className="px-1.5 text-[11px] font-semibold text-slate-600 whitespace-nowrap dark:text-zinc-400">
+              {tr('Gửi ngay:', 'Send now:')}
+            </span>
+            {([
+              { scope: 'daily', label: tr('Ngày', 'Daily') },
+              { scope: 'weekly', label: tr('Tuần', 'Weekly') },
+              { scope: 'monthly', label: tr('Tháng', 'Monthly') },
+            ] as const).map(({ scope, label }) => (
+              <button
+                key={scope}
+                type="button"
+                disabled={sendingKind !== null}
+                onClick={() => void handleManualSendScope(scope)}
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#1E40AF] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
+              >
+                <Send className="h-3 w-3" aria-hidden="true" />
+                {sendingKind === scope ? tr('Đang gửi...', 'Sending...') : label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {getAuthHeaders && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200/80 bg-white/90 px-3 py-2 text-xs">
-          <label className="flex cursor-pointer items-center gap-2 font-semibold text-slate-800">
-            <input
-              type="checkbox"
-              checked={autoEnabled}
-              disabled={togglingAuto}
-              onChange={(e) => void handleToggleAuto22h(e.target.checked)}
-              className="h-4 w-4 accent-[#1D4ED8]"
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 lg:col-span-7">
+            <ReportToggleSwitch
+              id="report-toggle-daily"
+              checked={dailyEnabled}
+              disabled={savingKey !== null}
+              label={tr('Báo cáo Ngày (22:00)', 'Daily Report (22:00)')}
+              meta={dailyMeta}
+              hasError={summaryStatus?.lastStatus === 'error'}
+              onChange={(next) =>
+                void saveSettingsPatch(
+                  'daily',
+                  { dailyReportEnabled: next },
+                  next
+                    ? tr('Đã bật báo cáo tự động hằng ngày lúc 22:00 (giờ VN).', 'Enabled automated daily report at 22:00 (VN time).')
+                    : tr('Đã tắt báo cáo tự động hằng ngày.', 'Disabled automated daily report.'),
+                )
+              }
             />
-            <span>Tự động gửi lúc 22:00 mỗi ngày (giờ VN)</span>
-          </label>
-          <span className="text-[11px] font-medium text-slate-600">
-            {summaryStatus?.alreadySentToday
-              ? `Đã gửi hôm nay (${lastReportDate})`
-              : lastReportDate
-                ? `Lần gửi gần nhất: ${lastReportDate}`
-                : 'Chưa gửi báo cáo nào'}
-            {summaryStatus?.telegramConfigured === false ? ' · Chưa cấu hình Telegram' : ''}
-          </span>
+            <ReportToggleSwitch
+              id="report-toggle-weekly"
+              checked={weeklyEnabled}
+              disabled={savingKey !== null}
+              label={tr('Báo cáo Tuần (Chủ nhật 22:00)', 'Weekly Report (Sunday 22:00)')}
+              meta={weeklyMeta}
+              hasError={summaryStatus?.lastWeeklyStatus === 'error'}
+              onChange={(next) =>
+                void saveSettingsPatch(
+                  'weekly',
+                  { weeklyEnabled: next },
+                  next
+                    ? tr('Đã bật báo cáo doanh thu Tuần (Telegram & Email).', 'Enabled automated Weekly revenue report (Telegram & Email).')
+                    : tr('Đã tắt báo cáo doanh thu Tuần tự động.', 'Disabled automated Weekly revenue report.'),
+                )
+              }
+            />
+            <ReportToggleSwitch
+              id="report-toggle-monthly"
+              checked={monthlyEnabled}
+              disabled={savingKey !== null}
+              label={tr('Báo cáo Tháng (Cuối tháng 22:00)', 'Monthly Report (Month-end 22:00)')}
+              meta={monthlyMeta}
+              hasError={summaryStatus?.lastMonthlyStatus === 'error'}
+              onChange={(next) =>
+                void saveSettingsPatch(
+                  'monthly',
+                  { monthlyEnabled: next },
+                  next
+                    ? tr('Đã bật báo cáo doanh thu Tháng (Telegram & Email).', 'Enabled automated Monthly revenue report (Telegram & Email).')
+                    : tr('Đã tắt báo cáo doanh thu Tháng tự động.', 'Disabled automated Monthly revenue report.'),
+                )
+              }
+            />
+          </div>
+
+          <form
+            onSubmit={handleSaveEmail}
+            className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 dark:border-zinc-800 dark:bg-zinc-900 lg:col-span-5"
+          >
+            <div>
+              <label htmlFor="report-recipient-email" className="block text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                {tr('Email nhận báo cáo Tuần / Tháng', 'Weekly / Monthly Report Recipient Email')}
+              </label>
+              <p className="mt-0.5 text-[11px] text-slate-500 break-words dark:text-zinc-400">
+                {tr('Gửi qua Resend (hr@soistore.id.vn)', 'Sent via Resend (hr@soistore.id.vn)')}
+                {summaryStatus?.emailConfigured === false ? tr(' · Chưa cấu hình RESEND_API_KEY', ' · RESEND_API_KEY not configured') : ''}
+              </p>
+              <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="report-recipient-email"
+                  type="email"
+                  required
+                  value={reportEmailDraft}
+                  onChange={(e) => setReportEmailDraft(e.target.value)}
+                  placeholder="soistore39@gmail.com"
+                  className="h-9 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 sm:flex-1"
+                />
+                <button
+                  type="submit"
+                  disabled={savingKey !== null || reportEmailDraft.trim().toLowerCase() === savedReportEmail.toLowerCase()}
+                  className="h-9 shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 transition-colors hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:border-zinc-500 dark:hover:bg-zinc-700"
+                >
+                  {savingKey === 'email' ? tr('Đang lưu...', 'Saving...') : tr('Lưu email', 'Save email')}
+                </button>
+              </div>
+            </div>
+
+            <div className="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
+              {tr('Email hiện tại:', 'Current email:')}{' '}
+              <span className="font-semibold text-slate-700 break-all dark:text-zinc-200">{savedReportEmail}</span>
+            </div>
+          </form>
         </div>
       )}
 
       {statusFeedback && (
         <div
-          className={`mt-2.5 rounded-lg border px-3 py-2 text-xs font-medium ${
+          className={`mt-3 rounded-lg border px-3 py-2 text-xs font-medium break-words ${
             statusFeedback.ok
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-rose-200 bg-rose-50 text-rose-800'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
+              : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300'
           }`}
         >
           {statusFeedback.text}
@@ -414,35 +725,47 @@ export function DailyDigestCard({
       )}
 
       <div className="mt-3 flex flex-wrap gap-2 text-xs">
-        <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700">
-          Hôm nay: <strong className="font-mono text-slate-900">{serverMetrics ? serverMetrics.totalOrdersCount : todayOrdersCount}</strong> đơn ·{' '}
-          <strong className="font-mono text-[#1D4ED8]">{formatVND(serverMetrics ? serverMetrics.totalRevenue : todayRevenue)}</strong>
+        <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 tabular-nums dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+          {tr('Hôm nay:', 'Today:')}{' '}
+          <strong className="font-mono text-slate-900 dark:text-zinc-100">{serverMetrics ? serverMetrics.totalOrdersCount : todayOrdersCount}</strong>{' '}
+          {tr('đơn', 'orders')} ·{' '}
+          <strong className="font-mono text-[#1D4ED8] dark:text-blue-400">{formatVND(serverMetrics ? serverMetrics.totalRevenue : todayRevenue)}</strong>
         </span>
         {serverMetrics && (
           <>
-            <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700">
-              Online: <strong className="font-mono text-slate-900">{serverMetrics.onlineOrdersCount}</strong> ({formatVND(serverMetrics.onlineRevenue)}) · POS:{' '}
-              <strong className="font-mono text-slate-900">{serverMetrics.posOrdersCount}</strong> ({formatVND(serverMetrics.posRevenue)})
+            <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 tabular-nums dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+              Online: <strong className="font-mono text-slate-900 dark:text-zinc-100">{serverMetrics.onlineOrdersCount}</strong> ({formatVND(serverMetrics.onlineRevenue)}) · POS:{' '}
+              <strong className="font-mono text-slate-900 dark:text-zinc-100">{serverMetrics.posOrdersCount}</strong> ({formatVND(serverMetrics.posRevenue)})
             </span>
-            <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700">
-              Đổi trả chờ: <strong className="font-mono text-slate-900">{serverMetrics.pendingReturnsCount}</strong> · NV đi làm:{' '}
-              <strong className="font-mono text-slate-900">{serverMetrics.staffCheckedInCount}</strong> · OT:{' '}
-              <strong className="font-mono text-slate-900">{serverMetrics.approvedOtHours}h</strong>
+            <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 tabular-nums dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+              {tr('Đổi trả chờ:', 'Pending returns:')}{' '}
+              <strong className="font-mono text-slate-900 dark:text-zinc-100">{serverMetrics.pendingReturnsCount}</strong> · {tr('NV đi làm:', 'Staff on duty:')}{' '}
+              <strong className="font-mono text-slate-900 dark:text-zinc-100">{serverMetrics.staffCheckedInCount}</strong> · OT:{' '}
+              <strong className="font-mono text-slate-900 dark:text-zinc-100">{serverMetrics.approvedOtHours}h</strong>
             </span>
           </>
         )}
-        <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700">
-          Lãi thực: <strong className={`font-mono ${(serverMetrics ? serverMetrics.estimatedNetProfit : trueNetProfit) >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{formatVND(serverMetrics ? serverMetrics.estimatedNetProfit : trueNetProfit)}</strong>
+        <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 tabular-nums dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+          {tr('Lãi thực:', 'Net profit:')}{' '}
+          <strong
+            className={`font-mono ${
+              (serverMetrics ? serverMetrics.estimatedNetProfit : trueNetProfit) >= 0
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : 'text-red-700 dark:text-rose-400'
+            }`}
+          >
+            {formatVND(serverMetrics ? serverMetrics.estimatedNetProfit : trueNetProfit)}
+          </strong>
         </span>
         {highRiskCodCount > 0 && (
           <button
             type="button"
             disabled={sendingKind !== null}
             onClick={() => void triggerSend('cod_risk')}
-            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
           >
             <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-            Báo {highRiskCodCount} đơn COD rủi ro
+            {tr(`Báo ${highRiskCodCount} đơn COD rủi ro`, `Alert ${highRiskCodCount} risky COD orders`)}
           </button>
         )}
         {lowStockVariantCount > 0 && (
@@ -450,10 +773,10 @@ export function DailyDigestCard({
             type="button"
             disabled={sendingKind !== null}
             onClick={() => void triggerSend('low_stock')}
-            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
           >
             <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-            Báo {lowStockVariantCount} size sắp hết
+            {tr(`Báo ${lowStockVariantCount} size sắp hết`, `Alert ${lowStockVariantCount} low-stock sizes`)}
           </button>
         )}
       </div>
@@ -474,6 +797,7 @@ interface PerSizeLowStockPanelProps {
 }
 
 export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockPanelProps) {
+  const { tr } = useI18n();
   const [target, setTarget] = useState<LowStockVariantItem | null>(null);
   const [qty, setQty] = useState('20');
   const [reason, setReason] = useState('');
@@ -482,8 +806,8 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
   useEffect(() => {
     if (!target) return;
     setQty('20');
-    setReason(`Nhập nhanh ${target.color} / Size ${target.size}`);
-  }, [target]);
+    setReason(tr(`Nhập nhanh ${target.color} / Size ${target.size}`, `Quick restock ${target.color} / Size ${target.size}`));
+  }, [target, tr]);
 
   if (items.length === 0) return null;
 
@@ -498,7 +822,7 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
         productId: target.productId,
         delta,
         type: 'restock',
-        reason: (reason.trim() || `Nhập nhanh ${target.color} / Size ${target.size}`).slice(0, 160),
+        reason: (reason.trim() || tr(`Nhập nhanh ${target.color} / Size ${target.size}`, `Quick restock ${target.color} / Size ${target.size}`)).slice(0, 160),
         variantKey: target.variantKey,
       });
       setTarget(null);
@@ -509,16 +833,16 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
 
   return (
     <>
-      <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 sm:p-5 overflow-hidden">
+      <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 sm:p-5 overflow-hidden dark:border-amber-500/30 dark:bg-amber-500/10">
         <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
           <div className="flex min-w-0 items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-            <h3 className="min-w-0 flex-1 break-words font-display text-sm font-bold leading-snug text-amber-950">
-              Cảnh báo tồn kho theo từng size ({items.length} biến thể ≤ 5)
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <h3 className="min-w-0 flex-1 break-words font-display text-sm font-bold leading-snug text-amber-950 dark:text-amber-200">
+              {tr(`Cảnh báo tồn kho theo từng size (${items.length} biến thể ≤ 5)`, `Low-stock alert by size (${items.length} variants ≤ 5)`)}
             </h3>
           </div>
-          <span className="break-words text-[11px] font-medium text-amber-800">
-            Chạm &ldquo;+ Nhập nhanh&rdquo; để cộng kho tức thì
+          <span className="break-words text-[11px] font-medium text-amber-800 dark:text-amber-300">
+            {tr('Bấm "+ Nhập nhanh" để cộng kho', 'Click "+ Restock" to add stock')}
           </span>
         </div>
 
@@ -526,13 +850,13 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
           {items.slice(0, 18).map((item) => (
             <div
               key={`${item.productId}-${item.variantKey}`}
-              className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-3 py-2.5 overflow-hidden"
+              className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-3 py-2.5 overflow-hidden dark:border-amber-500/30 dark:bg-zinc-900 dark:text-zinc-100"
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-slate-900">{item.productName}</p>
-                <p className="truncate text-[11px] text-slate-600">
-                  {item.color} · Size <strong className="font-mono text-slate-900">{item.size}</strong> · Còn{' '}
-                  <strong className={`font-mono ${item.stock <= 0 ? 'text-red-600' : 'text-amber-700'}`}>
+                <p className="truncate text-xs font-semibold text-slate-900 dark:text-zinc-100">{item.productName}</p>
+                <p className="truncate text-[11px] text-slate-600 dark:text-zinc-400">
+                  {item.color} · Size <strong className="font-mono text-slate-900 dark:text-zinc-100">{item.size}</strong> · {tr('Còn', 'Left')}{' '}
+                  <strong className={`font-mono ${item.stock <= 0 ? 'text-red-600 dark:text-rose-400' : 'text-amber-700 dark:text-amber-400'}`}>
                     {item.stock}
                   </strong>
                 </p>
@@ -540,17 +864,17 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
               <button
                 type="button"
                 onClick={() => setTarget(item)}
-                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#141413] px-3 text-[11px] font-semibold text-white whitespace-nowrap hover:bg-[#1D4ED8]"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#141413] px-3 text-[11px] font-semibold text-white whitespace-nowrap hover:bg-[#1D4ED8] dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-blue-500 dark:hover:text-white"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                Nhập nhanh
+                {tr('Nhập nhanh', 'Restock')}
               </button>
             </div>
           ))}
         </div>
         {items.length > 18 && (
-          <p className="mt-2 text-[11px] text-amber-800">
-            Đang hiển thị 18/{items.length} biến thể tồn thấp nhất.
+          <p className="mt-2 text-[11px] text-amber-800 dark:text-amber-300">
+            {tr(`Đang hiển thị 18/${items.length} biến thể tồn thấp nhất.`, `Showing 18/${items.length} lowest-stock variants.`)}
           </p>
         )}
       </section>
@@ -558,8 +882,15 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
       <MobileSheet
         open={Boolean(target)}
         onClose={() => setTarget(null)}
-        title={target ? `Nhập nhanh: ${target.productName}` : 'Nhập nhanh tồn kho'}
-        subtitle={target ? `${target.color} · Size ${target.size} (hiện còn ${target.stock} áo)` : undefined}
+        title={target ? `${tr('Nhập nhanh:', 'Quick restock:')} ${target.productName}` : tr('Nhập nhanh tồn kho', 'Quick restock inventory')}
+        subtitle={
+          target
+            ? tr(
+                `${target.color} · Size ${target.size} (hiện còn ${target.stock} áo)`,
+                `${target.color} · Size ${target.size} (${target.stock} pcs in stock)`,
+              )
+            : undefined
+        }
       >
         <form onSubmit={(e) => void submitRestock(e)} className="space-y-4">
           <div className="flex flex-wrap gap-1.5">
@@ -571,7 +902,7 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
                 className={`h-8 rounded-lg border px-3 font-mono text-xs font-semibold ${
                   qty === String(preset)
                     ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:border-zinc-500'
                 }`}
               >
                 +{preset}
@@ -579,8 +910,8 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
             ))}
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Số lượng nhập thêm
+            <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+              {tr('Số lượng nhập thêm', 'Quantity to add')}
             </label>
             <input
               type="number"
@@ -589,36 +920,36 @@ export function PerSizeLowStockPanel({ items, onQuickRestock }: PerSizeLowStockP
               required
               value={qty}
               onChange={(e) => setQty(e.target.value)}
-              className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm focus:border-[#1D4ED8] focus:outline-none"
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Ghi chú nhập kho
+            <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+              {tr('Ghi chú nhập kho', 'Restock note')}
             </label>
             <input
               type="text"
               maxLength={160}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="VD: Nhập lô xưởng Q12..."
-              className="h-10 w-full rounded-lg border border-slate-200 px-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
+              placeholder={tr('VD: Nhập lô xưởng Q12...', 'e.g. Batch received from District 12 factory...')}
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
             />
           </div>
           <div className="grid grid-cols-2 gap-2.5 pt-2">
             <button
               type="button"
               onClick={() => setTarget(null)}
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700"
             >
-              Hủy
+              {tr('Hủy', 'Cancel')}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#1D4ED8] px-3 text-center text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
             >
-              {saving ? 'Đang lưu...' : 'Xác nhận nhập kho'}
+              {saving ? tr('Đang lưu...', 'Saving...') : tr('Xác nhận nhập kho', 'Confirm restock')}
             </button>
           </div>
         </form>
@@ -654,6 +985,7 @@ export function ExpensesAndStaffPanel({
   onAddExpense,
   onDeleteExpense,
 }: ExpensesAndStaffPanelProps) {
+  const { language, tr } = useI18n();
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [category, setCategory] = useState<AdminExpenseCategory>('ads_facebook');
   const [amount, setAmount] = useState('');
@@ -692,60 +1024,60 @@ export function ExpensesAndStaffPanel({
   return (
     <div className="space-y-6">
       {/* True Net Profit & Operating Expenses */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div className="w-full min-w-0 flex-1">
-            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
-              <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-              <span className="min-w-0 flex-1">Chi phí quảng cáo, vận hành &amp; Lãi ròng thực tế</span>
+            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words dark:text-zinc-100">
+              <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
+              <span className="min-w-0 flex-1">{tr('Chi phí quảng cáo, vận hành & Lãi ròng thực tế', 'Ad Spend, Operating Expenses & True Net Profit')}</span>
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500 break-words">
-              Công thức: Doanh thu thuần − Giá vốn hàng bán (COGS) − Tổng chi phí vận hành.
+            <p className="mt-0.5 text-xs text-slate-500 break-words dark:text-zinc-400">
+              {tr('Công thức: Doanh thu thuần − Giá vốn hàng bán (COGS) − Tổng chi phí vận hành.', 'Formula: Net Revenue − Cost of Goods Sold (COGS) − Total Operating Expenses.')}
             </p>
           </div>
           {!canManageExpenses && (
-            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600">
-              Chỉ Chủ shop / Quản lý xem &amp; nhập chi phí
+            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600 dark:bg-zinc-950/60 dark:border-zinc-800 dark:text-zinc-300">
+              {tr('Chỉ Chủ shop / Quản lý xem & nhập chi phí', 'Owner / Manager only for expense entry')}
             </span>
           )}
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <p className="text-[11px] font-medium text-slate-500">Lãi gộp (DT − COGS)</p>
-            <p className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:bg-zinc-950/60 dark:border-zinc-800 dark:text-zinc-100">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">{tr('Lãi gộp (DT − COGS)', 'Gross profit (Rev − COGS)')}</p>
+            <p className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-zinc-100">
               {formatVND(trueProfit.grossProfit)}
             </p>
           </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <p className="text-[11px] font-medium text-slate-500">Chi phí Ads</p>
-            <p className="mt-1 font-mono text-base font-bold text-amber-700 tabular-nums">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:bg-zinc-950/60 dark:border-zinc-800 dark:text-zinc-100">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">{tr('Chi phí Ads', 'Ad spend')}</p>
+            <p className="mt-1 font-mono text-base font-bold text-amber-700 tabular-nums dark:text-amber-400">
               {formatVND(expenseTotals.adsTotal)}
             </p>
           </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <p className="text-[11px] font-medium text-slate-500">Tổng chi phí vận hành</p>
-            <p className="mt-1 font-mono text-base font-bold text-red-700 tabular-nums">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:bg-zinc-950/60 dark:border-zinc-800 dark:text-zinc-100">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">{tr('Tổng chi phí vận hành', 'Total operating expenses')}</p>
+            <p className="mt-1 font-mono text-base font-bold text-red-700 tabular-nums dark:text-rose-400">
               {formatVND(expenseTotals.grandTotal)}
             </p>
           </div>
           <div
             className={`rounded-lg border p-3 ${
               trueProfit.trueNetProfit >= 0
-                ? 'border-emerald-200 bg-emerald-50/70'
-                : 'border-red-200 bg-red-50/70'
+                ? 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/15'
+                : 'border-red-200 bg-red-50/70 dark:border-rose-500/30 dark:bg-rose-500/15'
             }`}
           >
             <p
               className={`text-[11px] font-semibold ${
-                trueProfit.trueNetProfit >= 0 ? 'text-emerald-800' : 'text-red-800'
+                trueProfit.trueNetProfit >= 0 ? 'text-emerald-800 dark:text-emerald-300' : 'text-red-800 dark:text-rose-300'
               }`}
             >
-              Lãi ròng thực ({trueProfit.trueMarginPct}%)
+              {tr(`Lãi ròng thực (${trueProfit.trueMarginPct}%)`, `True net profit (${trueProfit.trueMarginPct}%)`)}
             </p>
             <p
               className={`mt-1 font-mono text-base font-extrabold tabular-nums ${
-                trueProfit.trueNetProfit >= 0 ? 'text-emerald-900' : 'text-red-900'
+                trueProfit.trueNetProfit >= 0 ? 'text-emerald-900 dark:text-emerald-200' : 'text-red-900 dark:text-rose-200'
               }`}
             >
               {formatVND(trueProfit.trueNetProfit)}
@@ -757,25 +1089,25 @@ export function ExpensesAndStaffPanel({
           <>
             <form
               onSubmit={(e) => void handleSubmit(e)}
-              className="mt-4 grid grid-cols-1 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2 lg:grid-cols-12"
+              className="mt-4 grid grid-cols-1 gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2 lg:grid-cols-12 dark:bg-zinc-950/60 dark:border-zinc-800 dark:text-zinc-100"
             >
               <input
                 type="date"
                 required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                aria-label="Ngày phát sinh chi phí"
-                className="h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 bg-white px-2.5 text-xs lg:col-span-2"
+                aria-label={tr('Ngày phát sinh chi phí', 'Expense date')}
+                className="h-9 w-full max-w-full min-w-0 box-border rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 lg:col-span-2 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100"
               />
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as AdminExpenseCategory)}
-                aria-label="Hạng mục chi phí"
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs lg:col-span-3"
+                aria-label={tr('Hạng mục chi phí', 'Expense category')}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 lg:col-span-3 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100"
               >
-                {(Object.keys(EXPENSE_CATEGORY_LABELS) as AdminExpenseCategory[]).map((cat) => (
-                  <option key={cat} value={cat}>
-                    {EXPENSE_CATEGORY_LABELS[cat]}
+                {(Object.keys(EXPENSE_CATEGORY_LABELS) as AdminExpenseCategory[]).map((k) => (
+                  <option key={k} value={k}>
+                    {getExpenseCategoryLabel(k, language)}
                   </option>
                 ))}
               </select>
@@ -787,16 +1119,16 @@ export function ExpensesAndStaffPanel({
                 step={1000}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder="Số tiền (VNĐ)"
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs lg:col-span-2"
+                placeholder={tr('Số tiền (VNĐ)', 'Amount (VND)')}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-900 lg:col-span-2 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder:text-zinc-500"
               />
               <input
                 type="text"
                 maxLength={240}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Ghi chú chiến dịch / lô hộp..."
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs lg:col-span-3"
+                placeholder={tr('Ghi chú chiến dịch / lô hộp...', 'Campaign / packaging batch note...')}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 lg:col-span-3 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder:text-zinc-500"
               />
               <button
                 type="submit"
@@ -804,41 +1136,41 @@ export function ExpensesAndStaffPanel({
                 className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-[#1D4ED8] px-3 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60 lg:col-span-2"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                {submitting ? 'Đang lưu...' : 'Ghi chi phí'}
+                {submitting ? tr('Đang lưu...', 'Saving...') : tr('+ Lưu chi phí', '+ Add expense')}
               </button>
             </form>
 
             {expenses.length > 0 && (
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full min-w-[540px] text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-300">
                     <tr>
-                      <th className="px-3 py-2">Ngày</th>
-                      <th className="px-3 py-2">Hạng mục</th>
-                      <th className="px-3 py-2">Ghi chú</th>
-                      <th className="px-3 py-2">Người nhập</th>
-                      <th className="px-3 py-2 text-right">Số tiền</th>
-                      <th className="px-3 py-2 text-right">Xóa</th>
+                      <th className="px-3 py-2">{tr('Ngày', 'Date')}</th>
+                      <th className="px-3 py-2">{tr('Hạng mục', 'Category')}</th>
+                      <th className="px-3 py-2">{tr('Ghi chú', 'Note')}</th>
+                      <th className="px-3 py-2">{tr('Người nhập', 'Recorded by')}</th>
+                      <th className="px-3 py-2 text-right">{tr('Số tiền', 'Amount')}</th>
+                      <th className="px-3 py-2 text-right">{tr('Xóa', 'Delete')}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
                     {expenses.slice(0, 30).map((ex) => (
-                      <tr key={ex.id} className="hover:bg-slate-50/70">
-                        <td className="px-3 py-2 font-mono text-slate-600">{ex.date}</td>
-                        <td className="px-3 py-2 font-semibold text-slate-800">
-                          {EXPENSE_CATEGORY_LABELS[ex.category] || ex.category}
+                      <tr key={ex.id} className="hover:bg-slate-50/70 dark:hover:bg-zinc-800/50">
+                        <td className="px-3 py-2 font-mono text-slate-600 dark:text-zinc-400">{ex.date}</td>
+                        <td className="px-3 py-2 font-semibold text-slate-800 dark:text-zinc-200">
+                          {getExpenseCategoryLabel(ex.category, language)}
                         </td>
-                        <td className="px-3 py-2 text-slate-600">{ex.note || '—'}</td>
-                        <td className="px-3 py-2 text-slate-500">{ex.actorName}</td>
-                        <td className="px-3 py-2 text-right font-mono font-bold text-red-700 tabular-nums">
+                        <td className="px-3 py-2 text-slate-600 dark:text-zinc-400">{ex.note || '—'}</td>
+                        <td className="px-3 py-2 text-slate-500 dark:text-zinc-400">{ex.actorName}</td>
+                        <td className="px-3 py-2 text-right font-mono font-bold text-red-700 tabular-nums dark:text-rose-400">
                           -{formatVND(ex.amount)}
                         </td>
                         <td className="px-3 py-2 text-right">
                           <button
                             type="button"
                             onClick={() => void onDeleteExpense(ex.id)}
-                            aria-label={`Xóa khoản chi ${ex.id}`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-red-200 text-red-600 hover:bg-red-50"
+                            aria-label={tr(`Xóa khoản chi ${ex.id}`, `Delete expense ${ex.id}`)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-red-200 text-red-600 hover:bg-red-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-500/15"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -854,52 +1186,52 @@ export function ExpensesAndStaffPanel({
       </section>
 
       {/* Staff Performance Table & Chart */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div className="w-full min-w-0 flex-1">
-            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words">
-              <Users className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" aria-hidden="true" />
-              <span className="min-w-0 flex-1">Hiệu quả xử lý đơn theo nhân viên</span>
+            <h2 className="flex items-start gap-2 font-display text-base font-bold text-slate-900 break-words dark:text-zinc-100">
+              <Users className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
+              <span className="min-w-0 flex-1">{tr('Hiệu quả xử lý đơn theo nhân viên', 'Order Processing Performance by Staff')}</span>
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500 break-words">
-              Tự động ghi nhận người cập nhật trạng thái đơn hàng.
+            <p className="mt-0.5 text-xs text-slate-500 break-words dark:text-zinc-400">
+              {tr('Tự động ghi nhận người cập nhật trạng thái đơn hàng.', 'Automatically tracks who updates each order status.')}
             </p>
           </div>
-          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600">
+          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600 dark:bg-zinc-800 dark:text-zinc-300">
             <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
-            {staffRows.length} nhóm / nhân sự
+            {tr(`${staffRows.length} nhóm / nhân sự`, `${staffRows.length} staff / teams`)}
           </span>
         </div>
 
         {staffRows.length === 0 ? (
-          <p className="mt-4 text-xs text-slate-500">Chưa có dữ liệu đơn hàng để thống kê.</p>
+          <p className="mt-4 text-xs text-slate-500 dark:text-zinc-400">{tr('Chưa có dữ liệu đơn hàng để thống kê.', 'No order data available yet.')}</p>
         ) : (
           <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-12">
             <div className="overflow-x-auto lg:col-span-7">
               <table className="w-full min-w-[420px] text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-300">
                   <tr>
-                    <th className="px-3 py-2">Nhân viên</th>
-                    <th className="px-2 py-2 text-right">Tổng đơn</th>
-                    <th className="px-2 py-2 text-right">Hoàn tất</th>
-                    <th className="px-2 py-2 text-right">Hủy</th>
-                    <th className="px-2 py-2 text-right">Số áo</th>
-                    <th className="px-3 py-2 text-right">Doanh thu</th>
+                    <th className="px-3 py-2">{tr('Nhân viên', 'Staff')}</th>
+                    <th className="px-2 py-2 text-right">{tr('Tổng đơn', 'Orders')}</th>
+                    <th className="px-2 py-2 text-right">{tr('Hoàn tất', 'Delivered')}</th>
+                    <th className="px-2 py-2 text-right">{tr('Hủy', 'Cancelled')}</th>
+                    <th className="px-2 py-2 text-right">{tr('Số áo', 'Items')}</th>
+                    <th className="px-3 py-2 text-right">{tr('Doanh thu', 'Revenue')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
                   {staffRows.map((row) => (
-                    <tr key={row.staffKey}>
-                      <td className="px-3 py-2 font-semibold text-slate-900">{row.staffName}</td>
+                    <tr key={row.staffKey} className="hover:bg-slate-50/70 dark:hover:bg-zinc-800/50">
+                      <td className="px-3 py-2 font-semibold text-slate-900 dark:text-zinc-100">{row.staffName}</td>
                       <td className="px-2 py-2 text-right font-mono tabular-nums">{row.ordersCount}</td>
-                      <td className="px-2 py-2 text-right font-mono font-semibold text-emerald-700 tabular-nums">
+                      <td className="px-2 py-2 text-right font-mono font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
                         {row.deliveredCount}
                       </td>
-                      <td className="px-2 py-2 text-right font-mono text-red-600 tabular-nums">
+                      <td className="px-2 py-2 text-right font-mono text-red-600 tabular-nums dark:text-rose-400">
                         {row.cancelledCount}
                       </td>
                       <td className="px-2 py-2 text-right font-mono tabular-nums">{row.itemsSold}</td>
-                      <td className="px-3 py-2 text-right font-mono font-bold text-[#1D4ED8] tabular-nums">
+                      <td className="px-3 py-2 text-right font-mono font-bold text-[#1D4ED8] tabular-nums dark:text-blue-400">
                         {formatVND(row.revenue)}
                       </td>
                     </tr>
@@ -911,22 +1243,22 @@ export function ExpensesAndStaffPanel({
             <div className="h-56 w-full lg:col-span-5">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={staffRows.slice(0, 6)} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.25)" />
                   <XAxis
                     dataKey="staffName"
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={{ fontSize: 11, fill: '#94A3B8' }}
                     interval={0}
                     tickFormatter={(v: string) => (v.length > 10 ? `${v.slice(0, 10)}…` : v)}
                   />
                   <YAxis
-                    tick={{ fontSize: 11, fill: '#64748B' }}
+                    tick={{ fontSize: 11, fill: '#94A3B8' }}
                     tickFormatter={(v: number) => `${Math.round(v / 1000)}k`}
                   />
                   <Tooltip
-                    formatter={(val) => [formatVND(Number(val ?? 0)), 'Doanh thu']}
-                    contentStyle={{ fontSize: 12, borderRadius: 8, borderColor: '#CBD5E1' }}
+                    formatter={(val) => [formatVND(Number(val ?? 0)), tr('Doanh thu', 'Revenue')]}
+                    contentStyle={{ fontSize: 12, borderRadius: 8, borderColor: '#3F3F46', backgroundColor: '#18181B', color: '#FAFAFA' }}
                   />
-                  <Bar dataKey="revenue" fill="#1D4ED8" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="revenue" fill="#3B82F6" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -951,6 +1283,7 @@ interface OrderNoteModalProps {
 }
 
 export function OrderNoteModal({ order, meta, onClose, onSave }: OrderNoteModalProps) {
+  const { tr } = useI18n();
   const [note, setNote] = useState('');
   const [pinned, setPinned] = useState(false);
   const [followUpAt, setFollowUpAt] = useState('');
@@ -984,63 +1317,63 @@ export function OrderNoteModal({ order, meta, onClose, onSave }: OrderNoteModalP
     <MobileSheet
       open={Boolean(order)}
       onClose={onClose}
-      title={order ? `Ghi chú nội bộ: ${order.orderCode}` : 'Ghi chú nội bộ'}
+      title={order ? `${tr('Ghi chú nội bộ:', 'Internal note:')} ${order.orderCode}` : tr('Ghi chú nội bộ', 'Internal note')}
       subtitle={order ? `${order.customerName} · ${order.customerPhone}` : undefined}
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
-          Ghi chú này chỉ hiển thị cho nội bộ quản trị, khách hàng không nhìn thấy.
+        <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:bg-zinc-950/60 dark:text-zinc-300">
+          {tr('Ghi chú này chỉ hiển thị cho nội bộ quản trị, khách hàng không nhìn thấy.', 'This note is visible to internal staff only and hidden from customers.')}
         </p>
         <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">
-            Nội dung ghi chú ({note.length}/500)
+          <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+            {tr('Nội dung ghi chú', 'Note content')} ({note.length}/500)
           </label>
           <textarea
             rows={4}
             maxLength={500}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="VD: Khách dặn giao giờ hành chính, gọi trước 15 phút..."
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-[#1D4ED8] focus:outline-none"
+            placeholder={tr('VD: Khách dặn giao giờ hành chính, gọi trước 15 phút...', 'e.g. Deliver during office hours, call 15 mins prior...')}
+            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">
-            Lịch hẹn gọi lại (tuỳ chọn)
+          <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+            {tr('Lịch hẹn gọi lại (tuỳ chọn)', 'Callback schedule (optional)')}
           </label>
           <input
             type="text"
             maxLength={40}
             value={followUpAt}
             onChange={(e) => setFollowUpAt(e.target.value)}
-            placeholder="VD: 14:00 25/12 hoặc Chiều mai"
-            className="h-10 w-full rounded-lg border border-slate-200 px-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
+            placeholder={tr('VD: 14:00 25/12 hoặc Chiều mai', 'e.g. 14:00 Dec 25 or Tomorrow afternoon')}
+            className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
         </div>
-        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 dark:text-zinc-200">
           <input
             type="checkbox"
             checked={pinned}
             onChange={(e) => setPinned(e.target.checked)}
             className="h-4 w-4 accent-amber-600"
           />
-          <Pin className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-          Ghim đơn này lên đầu danh sách xử lý
+          <Pin className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          {tr('Ghim đơn này lên đầu danh sách xử lý', 'Pin this order to top of processing queue')}
         </label>
         <div className="grid grid-cols-2 gap-2.5 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
+            className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700"
           >
-            Đóng
+            {tr('Đóng', 'Close')}
           </button>
           <button
             type="submit"
             disabled={saving}
             className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#1D4ED8] px-3 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
           >
-            {saving ? 'Đang lưu...' : 'Lưu ghi chú'}
+            {saving ? tr('Đang lưu...', 'Saving...') : tr('Lưu ghi chú', 'Save note')}
           </button>
         </div>
       </form>
@@ -1065,6 +1398,7 @@ interface CustomerNoteModalProps {
 const SIZE_OPTIONS: Array<'' | SizeOption> = ['', 'S', 'M', 'L', 'XL', 'XXL'];
 
 export function CustomerNoteModal({ customer, noteData, onClose, onSave }: CustomerNoteModalProps) {
+  const { tr } = useI18n();
   const [note, setNote] = useState('');
   const [pinned, setPinned] = useState(false);
   const [usualSize, setUsualSize] = useState('');
@@ -1107,13 +1441,13 @@ export function CustomerNoteModal({ customer, noteData, onClose, onSave }: Custo
     <MobileSheet
       open={Boolean(customer)}
       onClose={onClose}
-      title={customer ? `Ghi chú CRM: ${customer.name}` : 'Ghi chú CRM'}
-      subtitle={customer ? `SĐT: ${customer.phone}` : undefined}
+      title={customer ? `${tr('Ghi chú CRM:', 'CRM Note:')} ${customer.name}` : tr('Ghi chú CRM', 'CRM Note')}
+      subtitle={customer ? `${tr('SĐT:', 'Phone:')} ${customer.phone}` : undefined}
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <div>
-          <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-            Size áo khách thường mặc
+          <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+            {tr('Size áo khách thường mặc', 'Usual shirt size')}
           </label>
           <div className="flex flex-wrap gap-1.5">
             {SIZE_OPTIONS.map((sz) => (
@@ -1124,18 +1458,18 @@ export function CustomerNoteModal({ customer, noteData, onClose, onSave }: Custo
                 className={`h-8 rounded-lg border px-3 text-xs font-semibold ${
                   usualSize === sz
                     ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:border-zinc-500'
                 }`}
               >
-                {sz || 'Chưa rõ'}
+                {sz || tr('Chưa rõ', 'Unknown')}
               </button>
             ))}
           </div>
         </div>
 
         <div>
-          <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-            Nhãn phân loại nhanh
+          <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+            {tr('Nhãn phân loại nhanh', 'Quick classification tags')}
           </label>
           <div className="flex flex-wrap gap-1.5">
             {CUSTOMER_TAG_PRESETS.map((tag) => {
@@ -1147,8 +1481,8 @@ export function CustomerNoteModal({ customer, noteData, onClose, onSave }: Custo
                   onClick={() => toggleTag(tag)}
                   className={`h-8 rounded-lg border px-2.5 text-xs font-semibold ${
                     active
-                      ? 'border-amber-400 bg-amber-100 text-amber-900'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                      ? 'border-amber-400 bg-amber-100 text-amber-900 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-300'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:border-zinc-500'
                   }`}
                 >
                   {tag}
@@ -1159,44 +1493,44 @@ export function CustomerNoteModal({ customer, noteData, onClose, onSave }: Custo
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">
-            Ghi chú riêng ({note.length}/500)
+          <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+            {tr('Ghi chú riêng', 'Private note')} ({note.length}/500)
           </label>
           <textarea
             rows={4}
             maxLength={500}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="VD: Khách thích phom rộng, ưu tiên màu tối, nhận hàng buổi tối..."
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-[#1D4ED8] focus:outline-none"
+            placeholder={tr('VD: Khách thích phom rộng, ưu tiên màu tối, nhận hàng buổi tối...', 'e.g. Prefers boxy fit, dark colors, evening delivery...')}
+            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
         </div>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 dark:text-zinc-200">
           <input
             type="checkbox"
             checked={pinned}
             onChange={(e) => setPinned(e.target.checked)}
             className="h-4 w-4 accent-amber-600"
           />
-          <Pin className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-          Ghim nổi bật khách hàng này trong CRM
+          <Pin className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          {tr('Ghim nổi bật khách hàng này trong CRM', 'Pin this customer in CRM')}
         </label>
 
         <div className="grid grid-cols-2 gap-2.5 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
+            className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700"
           >
-            Đóng
+            {tr('Đóng', 'Close')}
           </button>
           <button
             type="submit"
             disabled={saving}
             className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#1D4ED8] px-3 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
           >
-            {saving ? 'Đang lưu...' : 'Lưu ghi chú'}
+            {saving ? tr('Đang lưu...', 'Saving...') : tr('Lưu ghi chú', 'Save note')}
           </button>
         </div>
       </form>
@@ -1215,6 +1549,7 @@ export function InventoryVelocityPanel({
   orders,
   onSelectProductForRestock,
 }: InventoryVelocityPanelProps) {
+  const { language, tr } = useI18n();
   const [filterTier, setFilterTier] = useState<'all' | 'slow' | 'fast'>('all');
   const report = useMemo(
     () => computeUnifiedSlowStock(products, orders, { windowDays: 30 }),
@@ -1231,14 +1566,17 @@ export function InventoryVelocityPanel({
   if (report.items.length === 0) return null;
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+    <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="w-full min-w-0 flex-1">
-          <h3 className="font-display text-base font-bold text-slate-900 break-words">
-            Phân tích Vòng quay &amp; Vốn tồn kho (30 ngày)
+          <h3 className="font-display text-base font-bold text-slate-900 break-words dark:text-zinc-100">
+            {tr('Phân tích Vòng quay & Vốn tồn kho (30 ngày)', 'Inventory Velocity & Capital Analysis (30 days)')}
           </h3>
-          <p className="mt-0.5 text-xs text-slate-500 break-words">
-            Theo dõi SKU bán chạy sắp hết hàng và nhóm hàng tồn chậm đang đọng vốn để chủ động nhập hoặc xả kho.
+          <p className="mt-0.5 text-xs text-slate-500 break-words dark:text-zinc-400">
+            {tr(
+              'Theo dõi SKU bán chạy sắp hết hàng và nhóm hàng tồn chậm đang đọng vốn để chủ động nhập hoặc xả kho.',
+              'Track fast-moving SKUs running low and slow-moving stock tying up capital for proactive restock or clearance.',
+            )}
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5 text-xs">
@@ -1247,11 +1585,11 @@ export function InventoryVelocityPanel({
             onClick={() => setFilterTier('all')}
             className={`h-8 rounded-lg border px-3 font-semibold ${
               filterTier === 'all'
-                ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-200 bg-white text-slate-700'
+                ? 'border-slate-900 bg-slate-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                : 'border-slate-200 bg-white text-slate-700 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-200'
             }`}
           >
-            Tất cả ({report.items.length})
+            {tr('Tất cả', 'All')} ({report.items.length})
           </button>
           <button
             type="button"
@@ -1259,10 +1597,10 @@ export function InventoryVelocityPanel({
             className={`h-8 rounded-lg border px-3 font-semibold ${
               filterTier === 'slow'
                 ? 'border-amber-600 bg-amber-600 text-white'
-                : 'border-amber-200 bg-amber-50 text-amber-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300'
             }`}
           >
-            Tồn chậm ({report.slowCount})
+            {tr('Tồn chậm', 'Slow stock')} ({report.slowCount})
           </button>
           <button
             type="button"
@@ -1270,87 +1608,91 @@ export function InventoryVelocityPanel({
             className={`h-8 rounded-lg border px-3 font-semibold ${
               filterTier === 'fast'
                 ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
-                : 'border-blue-200 bg-blue-50 text-[#1D4ED8]'
+                : 'border-blue-200 bg-blue-50 text-[#1D4ED8] dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300'
             }`}
           >
-            Bán chạy ({report.fastCount})
+            {tr('Bán chạy', 'Fast moving')} ({report.fastCount})
           </button>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-          <p className="text-slate-500">Tổng vốn tồn kho ước tính</p>
-          <p className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:bg-zinc-950/60 dark:border-zinc-800 dark:text-zinc-100">
+          <p className="text-slate-500 dark:text-zinc-400">{tr('Tổng vốn tồn kho ước tính', 'Estimated total stock capital')}</p>
+          <p className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-zinc-100">
             {formatVND(report.totalCapitalTied)}
           </p>
         </div>
-        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5">
-          <p className="text-amber-800">Vốn đọng hàng tồn chậm</p>
-          <p className="mt-0.5 font-mono text-base font-bold text-amber-900 tabular-nums">
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/15">
+          <p className="text-amber-800 dark:text-amber-300">{tr('Vốn đọng hàng tồn chậm', 'Slow-stock tied capital')}</p>
+          <p className="mt-0.5 font-mono text-base font-bold text-amber-900 tabular-nums dark:text-amber-200">
             {formatVND(report.slowStockCapital)}
           </p>
         </div>
-        <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3.5 py-2.5">
-          <p className="text-blue-800">Tổng số áo đang lưu kho</p>
-          <p className="mt-0.5 font-mono text-base font-bold text-[#1D4ED8] tabular-nums">
-            {report.totalStockUnits.toLocaleString('vi-VN')} áo
+        <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3.5 py-2.5 dark:border-blue-500/30 dark:bg-blue-500/15">
+          <p className="text-blue-800 dark:text-blue-300">{tr('Tổng số áo đang lưu kho', 'Total units in stock')}</p>
+          <p className="mt-0.5 font-mono text-base font-bold text-[#1D4ED8] tabular-nums dark:text-blue-300">
+            {report.totalStockUnits.toLocaleString(language === 'en' ? 'en-US' : 'vi-VN')} {tr('áo', 'pcs')}
           </p>
         </div>
       </div>
 
       <div className="overflow-x-auto">
         <table className="w-full min-w-[680px] text-left text-xs">
-          <thead className="border-b border-slate-200 text-slate-500">
+          <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-zinc-800 dark:bg-zinc-800 dark:text-zinc-300">
             <tr>
-              <th className="py-2 pr-3 font-semibold">SKU / Sản phẩm</th>
-              <th className="py-2 px-2 text-right font-semibold">Tồn hiện tại</th>
-              <th className="py-2 px-2 text-right font-semibold">Bán 30 ngày</th>
-              <th className="py-2 px-2 text-right font-semibold">Đủ bán</th>
-              <th className="py-2 px-2 text-right font-semibold">Vốn tồn kho</th>
-              <th className="py-2 px-2 text-center font-semibold">Nhóm tốc độ</th>
-              <th className="py-2 pl-2 text-right font-semibold">Thao tác</th>
+              <th className="py-2 pr-3 pl-2 font-semibold">{tr('SKU / Sản phẩm', 'SKU / Product')}</th>
+              <th className="py-2 px-2 text-right font-semibold">{tr('Tồn hiện tại', 'Current Stock')}</th>
+              <th className="py-2 px-2 text-right font-semibold">{tr('Bán 30 ngày', 'Sold (30d)')}</th>
+              <th className="py-2 px-2 text-right font-semibold">{tr('Đủ bán', 'Days Cover')}</th>
+              <th className="py-2 px-2 text-right font-semibold">{tr('Vốn tồn kho', 'Stock Capital')}</th>
+              <th className="py-2 px-2 text-center font-semibold">{tr('Nhóm tốc độ', 'Velocity')}</th>
+              <th className="py-2 pl-2 pr-2 text-right font-semibold">{tr('Thao tác', 'Action')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
             {visibleItems.slice(0, 20).map((row) => (
-              <tr key={row.productId}>
-                <td className="py-2.5 pr-3">
-                  <p className="font-semibold text-slate-900">{row.name}</p>
-                  <p className="font-mono text-[11px] text-slate-500">{row.sku}</p>
+              <tr key={row.productId} className="hover:bg-slate-50/70 dark:hover:bg-zinc-800/50">
+                <td className="py-2.5 pr-3 pl-2">
+                  <p className="font-semibold text-slate-900 dark:text-zinc-100">{row.name}</p>
+                  <p className="font-mono text-[11px] text-slate-500 dark:text-zinc-400">{row.sku}</p>
                 </td>
-                <td className="py-2.5 px-2 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                <td className="py-2.5 px-2 text-right font-mono font-semibold text-slate-900 tabular-nums dark:text-zinc-100">
                   {row.stock}
                 </td>
-                <td className="py-2.5 px-2 text-right font-mono text-slate-700 tabular-nums">
+                <td className="py-2.5 px-2 text-right font-mono text-slate-700 tabular-nums dark:text-zinc-300">
                   {row.soldInWindow}
                 </td>
-                <td className="py-2.5 px-2 text-right font-mono tabular-nums">
-                  {row.daysCover === 999 ? 'Chưa có đơn' : `~${row.daysCover} ngày`}
+                <td className="py-2.5 px-2 text-right font-mono tabular-nums dark:text-zinc-300">
+                  {row.daysCover === 999 ? tr('Chưa có đơn', 'No sales') : tr(`~${row.daysCover} ngày`, `~${row.daysCover} days`)}
                 </td>
-                <td className="py-2.5 px-2 text-right font-mono font-semibold text-slate-800 tabular-nums">
+                <td className="py-2.5 px-2 text-right font-mono font-semibold text-slate-800 tabular-nums dark:text-zinc-200">
                   {formatVND(row.capitalTied)}
                 </td>
                 <td className="py-2.5 px-2 text-center">
                   <span
                     className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${
                       row.tier === 'fast'
-                        ? 'bg-blue-50 text-[#1D4ED8]'
+                        ? 'bg-blue-50 text-[#1D4ED8] dark:bg-blue-500/15 dark:text-blue-300'
                         : row.tier === 'slow'
-                          ? 'bg-amber-50 text-amber-800'
-                          : 'bg-emerald-50 text-emerald-700'
+                          ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                          : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
                     }`}
                   >
-                    {row.tier === 'fast' ? 'Sắp hết hàng' : row.tier === 'slow' ? 'Tồn chậm' : 'Bán đều'}
+                    {row.tier === 'fast'
+                      ? tr('Sắp hết hàng', 'Low stock')
+                      : row.tier === 'slow'
+                        ? tr('Tồn chậm', 'Slow stock')
+                        : tr('Bán đều', 'Steady')}
                   </span>
                 </td>
-                <td className="py-2.5 pl-2 text-right">
+                <td className="py-2.5 pl-2 pr-2 text-right">
                   <button
                     type="button"
                     onClick={() => onSelectProductForRestock(row.productId)}
-                    className="h-7 rounded border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:border-slate-900 hover:text-slate-900"
+                    className="h-7 rounded border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:border-slate-900 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-zinc-500 dark:hover:text-white"
                   >
-                    Chọn nhập
+                    {tr('Chọn nhập', 'Restock')}
                   </button>
                 </td>
               </tr>

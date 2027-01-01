@@ -1,6 +1,5 @@
 import crypto from 'crypto';
 import dotenv from 'dotenv';
-import fs from 'fs';
 import path from 'path';
 
 dotenv.config();
@@ -74,23 +73,10 @@ function resolvePublicAppUrl(): string {
   return resolvePublicStoreUrl();
 }
 
-function buildDeterministicFallbackSecret(firebaseConfigPath: string): string {
-  let seed = `${DEFAULT_APP_URL}:${DEFAULT_BOOTSTRAP_ADMIN}:soi-store-signing-v1`;
-  try {
-    if (fs.existsSync(firebaseConfigPath)) {
-      const parsed = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
-        projectId?: string;
-        firestoreDatabaseId?: string;
-        appId?: string;
-      };
-      if (parsed.projectId || parsed.firestoreDatabaseId || parsed.appId) {
-        seed = `${parsed.projectId || ''}:${parsed.firestoreDatabaseId || ''}:${parsed.appId || ''}:soi-store-signing-v1`;
-      }
-    }
-  } catch {
-    // Use base deterministic seed if config cannot be read
-  }
-  return crypto.createHash('sha256').update(seed).digest('hex');
+const EPHEMERAL_RUNTIME_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getEphemeralFallbackSecret(): string {
+  return EPHEMERAL_RUNTIME_SECRET;
 }
 
 export interface ServerEnvConfig {
@@ -127,6 +113,9 @@ export interface ServerEnvConfig {
   cronSecret: string;
   sepayWebhookToken: string;
   cassoWebhookToken: string;
+  vietqrWebhookSecret: string;
+  stripeSecretKey: string;
+  stripeWebhookSecret: string;
   payosClientId: string;
   payosApiKey: string;
   payosChecksumKey: string;
@@ -134,17 +123,28 @@ export interface ServerEnvConfig {
   ghnShopId: string;
   ghtkApiToken: string;
   vtpApiToken: string;
+  vapidPublicKey: string;
+  vapidPrivateKey: string;
+  vapidSubject: string;
   cloudinaryCloudName: string;
   cloudinaryUploadPreset: string;
   firebaseServiceAccountJson: string;
   googleCloudProject: string;
 }
 
+export interface IntegrationsConfig {
+  vietqrWebhookEnabled: boolean;
+  stripeEnabled: boolean;
+  ghnEnabled: boolean;
+  ghtkEnabled: boolean;
+  webPushEnabled: boolean;
+}
+
 export function loadServerEnv(): ServerEnvConfig {
   const dataDir = path.resolve(process.cwd(), 'data');
   const uploadsDir = path.resolve(process.cwd(), 'uploads');
   const firebaseConfigPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  const fallbackSecret = buildDeterministicFallbackSecret(firebaseConfigPath);
+  const fallbackSecret = getEphemeralFallbackSecret();
   const paymentSecret =
     readEnv('PAYMENT_SECRET') || readEnv('SESSION_SECRET') || fallbackSecret;
 
@@ -182,6 +182,9 @@ export function loadServerEnv(): ServerEnvConfig {
     cronSecret: readEnv('CRON_SECRET'),
     sepayWebhookToken: readEnv('SEPAY_WEBHOOK_TOKEN'),
     cassoWebhookToken: readEnv('CASSO_WEBHOOK_TOKEN'),
+    vietqrWebhookSecret: readEnv('VIETQR_WEBHOOK_SECRET'),
+    stripeSecretKey: readEnv('STRIPE_SECRET_KEY'),
+    stripeWebhookSecret: readEnv('STRIPE_WEBHOOK_SECRET'),
     payosClientId: readEnv('PAYOS_CLIENT_ID'),
     payosApiKey: readEnv('PAYOS_API_KEY'),
     payosChecksumKey: readEnv('PAYOS_CHECKSUM_KEY'),
@@ -189,6 +192,9 @@ export function loadServerEnv(): ServerEnvConfig {
     ghnShopId: readEnv('GHN_SHOP_ID'),
     ghtkApiToken: readEnv('GHTK_API_TOKEN'),
     vtpApiToken: readEnv('VTP_API_TOKEN'),
+    vapidPublicKey: readEnv('VITE_VAPID_PUBLIC_KEY') || readEnv('VAPID_PUBLIC_KEY'),
+    vapidPrivateKey: readEnv('VAPID_PRIVATE_KEY'),
+    vapidSubject: readEnv('VAPID_SUBJECT', 'mailto:donhang@soistore.id.vn'),
     cloudinaryCloudName: readEnv('CLOUDINARY_CLOUD_NAME'),
     cloudinaryUploadPreset: readEnv('CLOUDINARY_UPLOAD_PRESET'),
     firebaseServiceAccountJson: readEnv('FIREBASE_SERVICE_ACCOUNT_JSON'),
@@ -197,3 +203,22 @@ export function loadServerEnv(): ServerEnvConfig {
 }
 
 export const env = loadServerEnv();
+
+export function getIntegrationsConfig(): IntegrationsConfig {
+  const vietqrSecret = readEnv('VIETQR_WEBHOOK_SECRET') || env.vietqrWebhookSecret;
+  const stripeKey = readEnv('STRIPE_SECRET_KEY') || env.stripeSecretKey;
+  const ghnToken = readEnv('GHN_API_TOKEN') || env.ghnApiToken;
+  const ghnShop = readEnv('GHN_SHOP_ID') || env.ghnShopId;
+  const ghtkToken = readEnv('GHTK_API_TOKEN') || env.ghtkApiToken;
+  const vapidPub =
+    readEnv('VITE_VAPID_PUBLIC_KEY') || readEnv('VAPID_PUBLIC_KEY') || env.vapidPublicKey;
+  const vapidPriv = readEnv('VAPID_PRIVATE_KEY') || env.vapidPrivateKey;
+
+  return {
+    vietqrWebhookEnabled: Boolean(vietqrSecret),
+    stripeEnabled: Boolean(stripeKey),
+    ghnEnabled: Boolean(ghnToken && ghnShop),
+    ghtkEnabled: Boolean(ghtkToken),
+    webPushEnabled: Boolean(vapidPub && vapidPriv),
+  };
+}

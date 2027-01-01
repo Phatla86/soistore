@@ -54,4 +54,19 @@ describe('memberTier', () => {
     assert.equal(summary.points, 110);
     assert.equal(summary.remainingToNext, 1_900_000);
   });
+
+  it('does not aggregate all store orders when identity object has empty fields', () => {
+    const orders: Order[] = [
+      makeOrder({ id: '1', customerPhone: '0909111222', total: 4_000_000, status: 'delivered' }),
+    ];
+    const emptyIdSummary = computeMemberTierFromOrders(orders, { phone: '', email: '' });
+    assert.equal(emptyIdSummary.tier, 'member');
+    assert.equal(emptyIdSummary.totalSpent, 0);
+    assert.equal(emptyIdSummary.completedOrders, 0);
+
+    // Explicit undefined identity still aggregates the passed pre-filtered user order list
+    const preFiltered = computeMemberTierFromOrders(orders);
+    assert.equal(preFiltered.tier, 'gold');
+    assert.equal(preFiltered.totalSpent, 4_000_000);
+  });
 });

@@ -13,7 +13,12 @@ import {
   notifyRateLimiter,
   orderRateLimiter,
   passcodeRateLimiter,
+  webhookRateLimiter,
 } from './server/middleware/rateLimiter';
+import {
+  prototypePollutionGuard,
+  securityHeadersMiddleware,
+} from './server/middleware/security';
 import {
   ensureHydratedFromFirestore,
   getAuthoritativeShopInfo,
@@ -27,7 +32,10 @@ import { mountHrRoutes } from './server/routes/hr';
 import { createOrdersRouter } from './server/routes/orders';
 import { createPaymentsRouter } from './server/routes/payments';
 import { mountSpaHtmlRoutes } from './server/routes/spaHtml';
-import { startDailySummaryScheduler } from './server/services/dailySummaryService';
+import {
+  maybeTriggerCatchUpDailyReport,
+  startDailySummaryScheduler,
+} from './server/services/dailySummaryService';
 import { startBirthdayScheduler } from './server/services/birthdayService';
 import { attachRealtimeServer } from './server/services/realtimeService';
 
@@ -39,6 +47,8 @@ async function startServer(): Promise<void> {
   fs.mkdirSync(env.dataDir, { recursive: true });
 
   const app = express();
+  app.disable('x-powered-by');
+  app.use(securityHeadersMiddleware);
   const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
 
   app.use(
@@ -59,14 +69,25 @@ async function startServer(): Promise<void> {
   app.use('/api/uploads', express.json({ limit: '6mb' }));
   app.use('/api/ai/visual-search', express.json({ limit: '6mb' }));
   app.use('/api/ai/try-on', express.json({ limit: '6mb' }));
-  app.use(express.json({ limit: '256kb' }));
+  app.use(
+    express.json({
+      limit: '256kb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      },
+    }),
+  );
+  app.use(prototypePollutionGuard);
   app.use(httpRequestLogger);
 
-  app.use('/api', async (_req, _res, next) => {
+  app.use('/api', async (req, _res, next) => {
     try {
       await ensureHydratedFromFirestore();
     } catch {
       // Storage fallback handled in repository layer
+    }
+    if (!req.path.startsWith('/cron/')) {
+      maybeTriggerCatchUpDailyReport();
     }
     next();
   });
@@ -74,6 +95,7 @@ async function startServer(): Promise<void> {
   app.use((req, res, next) => {
     if (
       req.path === '/sw.js' ||
+      req.path === '/manifest.webmanifest' ||
       req.path === '/manifest.json' ||
       req.path === '/manifest-admin.json' ||
       req.path === '/manifest-staff.json' ||
@@ -89,7 +111,9 @@ async function startServer(): Promise<void> {
   });
 
   app.use('/api/orders/guest', orderRateLimiter);
+  app.use('/api/orders/track', orderRateLimiter);
   app.use('/api/payments/create-session', orderRateLimiter);
+  app.use('/api/payments/stripe/checkout', orderRateLimiter);
   app.use('/api/payments/confirm', orderRateLimiter);
   app.use('/api/uniform-requests', orderRateLimiter);
   app.use('/api/return-requests', orderRateLimiter);
@@ -97,6 +121,8 @@ async function startServer(): Promise<void> {
   app.use('/api/admin/orders', notifyRateLimiter);
   app.use('/api/ai', aiRateLimiter);
   app.use('/api/admin/passcode/verify', passcodeRateLimiter);
+  app.use('/api/webhooks/vietqr', webhookRateLimiter);
+  app.use('/api/webhooks/stripe', webhookRateLimiter);
   app.use('/api', deviceRevocationMiddleware);
 
   const server = http.createServer(app);
@@ -118,6 +144,7 @@ async function startServer(): Promise<void> {
   void ensureHydratedFromFirestore().then(() => {
     void getAuthoritativeShopInfo(true);
     startDailySummaryScheduler();
+    maybeTriggerCatchUpDailyReport();
     startBirthdayScheduler();
   });
 

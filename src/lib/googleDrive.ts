@@ -331,7 +331,7 @@ export function formatDriveAuthError(error: unknown, currentEmail?: string | nul
     return 'Email này đã liên kết với phương thức đăng nhập khác. Vui lòng dùng đúng tài khoản Google.';
   }
   if (combined.includes('invalid_client') || combined.includes('client_id')) {
-    return 'Thiếu hoặc sai cấu hình VITE_GOOGLE_DRIVE_CLIENT_ID. Vui lòng kiểm tra biến môi trường OAuth Client ID trên Cloud Run / AI Studio.';
+    return 'Thiếu hoặc sai cấu hình VITE_GOOGLE_DRIVE_CLIENT_ID. Vui lòng kiểm tra biến môi trường OAuth Client ID trên máy chủ triển khai.';
   }
   return msg || 'Không thể kết nối Google Drive. Vui lòng bấm "Kết nối lại Google Drive".';
 }
@@ -349,7 +349,7 @@ export async function connectGoogleDrive(options?: { forcePrompt?: boolean }): P
   const clientId = await resolveGoogleDriveClientId();
   if (!clientId) {
     throw new Error(
-      'Chưa cấu hình VITE_GOOGLE_DRIVE_CLIENT_ID. Hãy thêm OAuth 2.0 Web Client ID vào biến môi trường Cloud Run / AI Studio để kết nối Google Drive độc lập.',
+      'Chưa cấu hình VITE_GOOGLE_DRIVE_CLIENT_ID. Hãy thêm OAuth 2.0 Web Client ID vào biến môi trường máy chủ triển khai để kết nối Google Drive độc lập.',
     );
   }
 

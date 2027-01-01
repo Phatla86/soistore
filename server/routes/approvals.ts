@@ -1,10 +1,11 @@
 import crypto from 'crypto';
 import { Router } from 'express';
 import type { OrderStatus, PaymentStatus, RealtimeEvent, StaffAuditAction } from '../../src/types';
-import { verifyAdminRequest } from '../middleware/authGuard';
+import { verifyAdminRequest, verifyCustomerFirebaseToken } from '../middleware/authGuard';
 import { notifyRateLimiter } from '../middleware/rateLimiter';
 import {
   getAuthoritativeShopInfo,
+  getCollectionDoc,
   isFirestoreConnected,
   setCollectionDoc,
 } from '../repositories/firestoreRepository';
@@ -328,6 +329,15 @@ export function createApprovalsRouter(broadcast: (event: RealtimeEvent) => void)
 
   // (8) Product Review Pending Notification -> Telegram 1-Tap Moderation
   router.post('/api/reviews/notify-pending', notifyRateLimiter, async (req, res) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    const customerCheck = adminCheck.ok
+      ? { ok: false as const }
+      : await verifyCustomerFirebaseToken(req.headers.authorization);
+    if (!adminCheck.ok && !customerCheck.ok) {
+      res.status(401).json({ ok: false, error: 'Yêu cầu đăng nhập để gửi thông báo duyệt đánh giá.' });
+      return;
+    }
+
     const b = (req.body || {}) as Record<string, unknown>;
     const reviewId = cleanStr(b.reviewId, 120);
     const productName = cleanStr(b.productName, 140) || cleanStr(b.productId, 80) || 'Sản phẩm';
@@ -341,10 +351,23 @@ export function createApprovalsRouter(broadcast: (event: RealtimeEvent) => void)
       return;
     }
 
+    let verifiedReview: { userId?: string; productName?: string } | null = null;
+    if (isFirestoreConnected()) {
+      verifiedReview = await getCollectionDoc<{ userId?: string; productName?: string }>('reviews', reviewId);
+      if (!verifiedReview && !adminCheck.ok) {
+        res.status(404).json({ ok: false, error: 'Không tìm thấy đánh giá hợp lệ.' });
+        return;
+      }
+      if (verifiedReview && !adminCheck.ok && verifiedReview.userId !== customerCheck.uid) {
+        res.status(403).json({ ok: false, error: 'Bạn không có quyền gửi thông báo cho đánh giá này.' });
+        return;
+      }
+    }
+
     const shopInfo = await getAuthoritativeShopInfo();
     const payload = buildReviewApprovalTelegramPayload({
       id: reviewId,
-      productName,
+      productName: verifiedReview?.productName || productName,
       userName,
       rating,
       sizePurchased: sizePurchased || undefined,
@@ -353,14 +376,14 @@ export function createApprovalsRouter(broadcast: (event: RealtimeEvent) => void)
     });
 
     const sent = await sendTelegramApprovalMessage(payload.text, payload.replyMarkup, shopInfo);
-    if (sent.sent && isFirestoreConnected()) {
+    if (sent.sent && isFirestoreConnected() && verifiedReview) {
       void setCollectionDoc(
         'reviews',
         reviewId,
         {
           telegramChatId: sent.chatId,
           telegramMessageId: sent.messageId,
-          productName,
+          productName: verifiedReview.productName || productName,
         },
         true,
       );

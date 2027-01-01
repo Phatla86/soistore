@@ -232,10 +232,14 @@ export function getProductSizeStock(product: Product, size: SizeOption): number 
   return matched ? total : Number(product.stock) || 0;
 }
 
-export function getLowStockAlertLabel(stock: number, threshold = 8): string | null {
+export function getLowStockAlertLabel(
+  stock: number,
+  threshold = 8,
+  lang: 'vi' | 'en' = 'vi',
+): string | null {
   const safe = Math.floor(Number(stock) || 0);
   if (safe <= 0) return null;
-  if (safe <= threshold) return `Còn ${safe} áo`;
+  if (safe <= threshold) return lang === 'en' ? `Only ${safe} left` : `Còn ${safe} áo`;
   return null;
 }
 
@@ -282,3 +286,40 @@ export const FIT_COMPARISONS: FitComparisonSpec[] = [
     bestFor: 'Phối streetwear, giấu quần hoặc mặc cặp đôi unisex.',
   },
 ];
+
+export const FIT_COMPARISONS_EN: FitComparisonSpec[] = [
+  {
+    id: 'regular',
+    filterValue: 'Regular',
+    name: 'Regular Fit',
+    vibe: 'Clean · Classic',
+    chestM: '53 cm',
+    lengthM: '69 cm',
+    shoulderFeel: 'Natural shoulder seam',
+    bestFor: 'Daily wear, tucked-in looks, or layering under shirts and jackets.',
+  },
+  {
+    id: 'boxy',
+    filterValue: 'Boxy',
+    name: 'Boxy Fit',
+    vibe: 'Cropped · Structured',
+    chestM: '57 cm',
+    lengthM: '67 cm',
+    shoulderFeel: 'Wide chest, subtle drop shoulder',
+    bestFor: 'Balanced proportions paired with wide-leg trousers or cargo pants.',
+  },
+  {
+    id: 'oversize',
+    filterValue: 'Oversize',
+    name: 'Oversize Street',
+    vibe: 'Relaxed · Spacious',
+    chestM: '60 cm',
+    lengthM: '73 cm',
+    shoulderFeel: 'Deep drop shoulder, elbow-length sleeves',
+    bestFor: 'Streetwear styling, relaxed silhouettes, and unisex matching sets.',
+  },
+];
+
+export function getFitComparisons(lang: 'vi' | 'en' = 'vi'): FitComparisonSpec[] {
+  return lang === 'en' ? FIT_COMPARISONS_EN : FIT_COMPARISONS;
+}

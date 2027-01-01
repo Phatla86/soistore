@@ -8,7 +8,7 @@ WORKDIR /app
 
 # Install all dependencies (including devDependencies needed for build)
 COPY package.json package-lock.json* ./
-RUN npm ci
+RUN if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
 
 # Copy application source and compile client + server
 COPY . .
@@ -19,7 +19,7 @@ FROM node:22-alpine AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN (if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev --no-audit --no-fund; fi) && npm cache clean --force
 
 # ─── Stage 3: Minimal Non-Root Runtime Image ──────────────────────────────────
 FROM node:22-alpine AS runner
@@ -34,7 +34,8 @@ COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/firebase-applet-config.json ./firebase-applet-config.json
 
-# Ensure runtime writable directory (if needed) belongs to non-root node user
+# Ensure runtime writable directories belong to non-root node user
+RUN mkdir -p /app/data /app/uploads && chown -R node:node /app/data /app/uploads
 USER node
 
 EXPOSE 3000

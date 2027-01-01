@@ -9,7 +9,7 @@ import {
   Layers,
   Recycle,
   ShieldCheck,
-  Sparkles,
+  Camera,
   Users,
   Video,
   Vote,
@@ -44,7 +44,7 @@ interface CustomerSuiteHubModalProps {
 const HUB_TABS: Array<{ id: HubTab; label: string; icon: typeof Gift }> = [
   { id: 'mystery', label: 'Túi mù', icon: Gift },
   { id: 'polls', label: 'Bình chọn mẫu', icon: Vote },
-  { id: 'ugc', label: 'Khách mặc thật', icon: Sparkles },
+  { id: 'ugc', label: 'Khách mặc thật', icon: Camera },
   { id: 'quiz', label: 'Tìm quà nhanh', icon: HeartHandshake },
   { id: 'group', label: 'Mua nhóm', icon: Users },
   { id: 'sub', label: 'Định kỳ', icon: Layers },
@@ -145,15 +145,15 @@ export function CustomerSuiteHubModal({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+        className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-transparent bg-white shadow-2xl dark:border-[#27272A] dark:bg-[#111113]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
+        <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4 dark:border-[#27272A]">
           <div>
-            <h2 className="font-display text-lg font-bold text-[#141413]">
+            <h2 className="font-display text-lg font-bold text-[#141413] dark:text-[#FAFAFA]">
               Khám phá & Đặc quyền SỢI STORE
             </h2>
-            <p className="text-xs text-stone-500">
+            <p className="text-xs text-stone-500 dark:text-[#A1A1AA]">
               Túi mù, bình chọn mẫu mới, tìm quà nhanh, mua nhóm, thu cũ đổi mới & xác thực chính hãng.
             </p>
           </div>
@@ -161,13 +161,13 @@ export function CustomerSuiteHubModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-stone-200 text-stone-600 hover:bg-stone-100"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-stone-200 text-stone-600 hover:bg-stone-100 dark:border-[#27272A] dark:text-[#A1A1AA] dark:hover:bg-[#18181B] dark:hover:text-[#FAFAFA]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto border-b border-stone-100 px-4 py-2.5 no-scrollbar md:flex-wrap">
+        <div className="flex gap-1.5 overflow-x-auto border-b border-stone-100 px-4 py-2.5 no-scrollbar dark:border-[#27272A] md:flex-wrap">
           {HUB_TABS.map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
@@ -177,7 +177,9 @@ export function CustomerSuiteHubModal({
                 type="button"
                 onClick={() => setTab(t.id)}
                 className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap ${
-                  active ? 'bg-[#141413] text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                  active
+                    ? 'bg-[#141413] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]'
+                    : 'bg-stone-100 text-stone-700 hover:bg-stone-200 dark:bg-[#18181B] dark:text-[#A1A1AA] dark:hover:bg-[#27272A] dark:hover:text-[#FAFAFA]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -193,7 +195,7 @@ export function CustomerSuiteHubModal({
               {!data ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {[0, 1].map((idx) => (
-                    <div key={idx} className="rounded-xl border border-stone-200 p-4 space-y-3">
+                    <div key={idx} className="space-y-3 rounded-xl border border-stone-200 p-4 dark:border-[#27272A]">
                       <div className="soi-skeleton h-5 w-2/3 rounded" />
                       <div className="soi-skeleton h-4 w-full rounded" />
                       <div className="soi-skeleton h-9 w-full rounded-lg" />
@@ -201,15 +203,15 @@ export function CustomerSuiteHubModal({
                   ))}
                 </div>
               ) : (data.mysteryBoxes || []).length === 0 ? (
-                <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-6 text-center space-y-3">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <div className="space-y-3 rounded-2xl border border-stone-200 bg-stone-50/70 p-6 text-center dark:border-[#27272A] dark:bg-[#18181B]">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
                     <Gift className="h-6 w-6" aria-hidden="true" />
                   </div>
                   <div>
-                    <h3 className="font-display text-base font-bold text-[#141413]">
+                    <h3 className="font-display text-base font-bold text-[#141413] dark:text-[#FAFAFA]">
                       Đợt Túi Mù hiện tại đang chuẩn bị mở bán
                     </h3>
-                    <p className="mt-1 text-xs text-stone-600 max-w-md mx-auto">
+                    <p className="mx-auto mt-1 max-w-md text-xs text-stone-600 dark:text-[#A1A1AA]">
                       Các suất Túi Mù Cotton 280GSM phiên bản giới hạn sẽ sớm lên kệ. Trong lúc chờ đợi, bạn có thể khám phá ngay bộ sưu tập đang bán chạy hoặc bình chọn mẫu mới!
                     </p>
                   </div>
@@ -217,14 +219,14 @@ export function CustomerSuiteHubModal({
                     <button
                       type="button"
                       onClick={onClose}
-                      className="inline-flex h-9 items-center justify-center rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                      className="inline-flex h-9 items-center justify-center rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-zinc-200"
                     >
                       Khám phá bộ sưu tập
                     </button>
                     <button
                       type="button"
                       onClick={() => setTab('polls')}
-                      className="inline-flex h-9 items-center justify-center rounded-lg border border-stone-300 bg-white px-4 text-xs font-semibold text-[#141413] hover:border-[#141413]"
+                      className="inline-flex h-9 items-center justify-center rounded-lg border border-stone-300 bg-white px-4 text-xs font-semibold text-[#141413] hover:border-[#141413] dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:border-zinc-500"
                     >
                       Bình chọn mẫu Drop mới
                     </button>
@@ -233,26 +235,26 @@ export function CustomerSuiteHubModal({
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {(data.mysteryBoxes || []).map((box) => (
-                    <div key={box.id} className="rounded-xl border border-stone-200 p-4 space-y-2">
+                    <div key={box.id} className="space-y-2 rounded-xl border border-stone-200 p-4 dark:border-[#27272A] dark:bg-[#18181B]/60">
                       <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-display font-bold text-[#141413]">{box.title}</h3>
-                        <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                        <h3 className="font-display font-bold text-[#141413] dark:text-[#FAFAFA]">{box.title}</h3>
+                        <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                           Còn {box.remaining}
                         </span>
                       </div>
-                      <p className="text-xs text-stone-600">{box.description}</p>
-                      <p className="font-mono text-sm font-bold text-[#1D4ED8]">
+                      <p className="text-xs text-stone-600 dark:text-[#A1A1AA]">{box.description}</p>
+                      <p className="font-mono text-sm font-bold text-[#1D4ED8] dark:text-blue-400">
                         {formatVND(box.price)}{' '}
-                        <span className="text-xs font-normal text-stone-400 line-through">
+                        <span className="text-xs font-normal text-stone-400 line-through dark:text-[#71717A]">
                           {formatVND(box.retailValue)}
                         </span>
                       </p>
                       <div className="grid grid-cols-2 gap-2 pt-1">
-                        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ tên" className="h-9 rounded-lg border border-stone-200 px-2.5 text-xs" />
-                        <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT nhận hàng" className="h-9 rounded-lg border border-stone-200 px-2.5 text-xs" />
+                        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ tên" className="h-9 rounded-lg border border-stone-200 px-2.5 text-xs dark:border-[#27272A] dark:bg-[#18181B] dark:text-[#FAFAFA]" />
+                        <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT nhận hàng" className="h-9 rounded-lg border border-stone-200 px-2.5 text-xs dark:border-[#27272A] dark:bg-[#18181B] dark:text-[#FAFAFA]" />
                       </div>
                       <div className="flex gap-2">
-                        <select value={size} onChange={(e) => setSize(e.target.value as SizeOption)} className="h-9 rounded-lg border border-stone-200 bg-white px-2 text-xs">
+                        <select value={size} onChange={(e) => setSize(e.target.value as SizeOption)} className="h-9 rounded-lg border border-stone-200 bg-white px-2 text-xs dark:border-[#27272A] dark:bg-[#18181B] dark:text-[#FAFAFA]">
                           {box.sizes.map((s) => <option key={s} value={s}>Size {s}</option>)}
                         </select>
                         <button
@@ -269,7 +271,7 @@ export function CustomerSuiteHubModal({
                             notify('Đã giữ suất Túi Mù thành công! Shop sẽ liên hệ xác nhận.', 'success');
                             await reload();
                           }}
-                          className="h-9 flex-1 rounded-lg bg-[#141413] text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40"
+                          className="h-9 flex-1 rounded-lg bg-[#141413] text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-40 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-zinc-200"
                         >
                           {box.remaining > 0 ? 'Giữ suất Túi Mù' : 'Đã hết suất'}
                         </button>
@@ -286,8 +288,8 @@ export function CustomerSuiteHubModal({
               {(data?.polls || []).map((poll) => {
                 const totalVotes = poll.options.reduce((s, o) => s + o.votes, 0) || 1;
                 return (
-                  <div key={poll.id} className="rounded-xl border border-stone-200 p-4 space-y-3">
-                    <h3 className="font-display font-bold text-[#141413]">{poll.question}</h3>
+                  <div key={poll.id} className="space-y-3 rounded-xl border border-stone-200 p-4 dark:border-[#27272A] dark:bg-[#18181B]/60">
+                    <h3 className="font-display font-bold text-[#141413] dark:text-[#FAFAFA]">{poll.question}</h3>
                     <div className="space-y-2">
                       {poll.options.map((opt) => {
                         const pct = Math.round((opt.votes / totalVotes) * 100);
@@ -313,12 +315,12 @@ export function CustomerSuiteHubModal({
                                 notify('Không thể kết nối máy chủ để bình chọn.', 'error');
                               }
                             }}
-                            className="relative w-full overflow-hidden rounded-lg border border-stone-200 px-3 py-2.5 text-left text-xs hover:border-[#1D4ED8]"
+                            className="relative w-full overflow-hidden rounded-lg border border-stone-200 px-3 py-2.5 text-left text-xs hover:border-[#1D4ED8] dark:border-[#27272A] dark:bg-[#111113] dark:hover:border-blue-400"
                           >
-                            <div className="absolute inset-y-0 left-0 bg-blue-50 transition-all" style={{ width: `${pct}%` }} />
-                            <div className="relative flex justify-between font-semibold text-stone-900">
+                            <div className="absolute inset-y-0 left-0 bg-blue-50 transition-all dark:bg-blue-950/50" style={{ width: `${pct}%` }} />
+                            <div className="relative flex justify-between font-semibold text-stone-900 dark:text-[#FAFAFA]">
                               <span>{opt.label}</span>
-                              <span className="font-mono text-[#1D4ED8]">{opt.votes} ({pct}%)</span>
+                              <span className="font-mono text-[#1D4ED8] dark:text-blue-400">{opt.votes} ({pct}%)</span>
                             </div>
                           </button>
                         );
@@ -334,20 +336,20 @@ export function CustomerSuiteHubModal({
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {(data?.ugcGallery || []).map((u) => (
-                  <div key={u.id} className="rounded-xl border border-stone-200 p-4 text-xs space-y-1">
-                    <p className="font-bold text-[#141413]">{u.authorName} · Size {u.sizeWorn}</p>
-                    <p className="text-stone-500">{u.productName} ({u.heightCm}cm / {u.weightKg}kg)</p>
-                    <p className="text-stone-700">{u.caption}</p>
+                  <div key={u.id} className="space-y-1 rounded-xl border border-stone-200 p-4 text-xs dark:border-[#27272A] dark:bg-[#18181B]/60">
+                    <p className="font-bold text-[#141413] dark:text-[#FAFAFA]">{u.authorName} · Size {u.sizeWorn}</p>
+                    <p className="text-stone-500 dark:text-[#A1A1AA]">{u.productName} ({u.heightCm}cm / {u.weightKg}kg)</p>
+                    <p className="text-stone-700 dark:text-zinc-300">{u.caption}</p>
                   </div>
                 ))}
               </div>
-              <div className="rounded-xl bg-stone-50 p-4 space-y-2.5">
-                <h4 className="text-xs font-bold text-[#141413]">Gửi ảnh mặc thật — Nhận mã giảm giá cảm ơn</h4>
+              <div className="space-y-2.5 rounded-xl bg-stone-50 p-4 dark:border dark:border-[#27272A] dark:bg-[#18181B]">
+                <h4 className="text-xs font-bold text-[#141413] dark:text-[#FAFAFA]">Gửi ảnh mặc thật — Nhận mã giảm giá cảm ơn</h4>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Tên của bạn" className="h-9 rounded-lg border border-stone-200 bg-white px-2.5 text-xs" />
-                  <input value={ugcProduct} onChange={(e) => setUgcProduct(e.target.value)} placeholder="Tên mẫu áo" className="h-9 rounded-lg border border-stone-200 bg-white px-2.5 text-xs" />
-                  <input value={ugcHeight} onChange={(e) => setUgcHeight(e.target.value)} placeholder="Cao (cm)" className="h-9 rounded-lg border border-stone-200 bg-white px-2.5 font-mono text-xs" />
-                  <input value={ugcWeight} onChange={(e) => setUgcWeight(e.target.value)} placeholder="Nặng (kg)" className="h-9 rounded-lg border border-stone-200 bg-white px-2.5 font-mono text-xs" />
+                  <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Tên của bạn" className="h-9 rounded-lg border border-stone-200 bg-white px-2.5 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
+                  <input value={ugcProduct} onChange={(e) => setUgcProduct(e.target.value)} placeholder="Tên mẫu áo" className="h-9 rounded-lg border border-stone-200 bg-white px-2.5 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
+                  <input value={ugcHeight} onChange={(e) => setUgcHeight(e.target.value)} placeholder="Cao (cm)" className="h-9 rounded-lg border border-stone-200 bg-white px-2.5 font-mono text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
+                  <input value={ugcWeight} onChange={(e) => setUgcWeight(e.target.value)} placeholder="Nặng (kg)" className="h-9 rounded-lg border border-stone-200 bg-white px-2.5 font-mono text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
                 </div>
                 <button
                   type="button"
@@ -383,17 +385,17 @@ export function CustomerSuiteHubModal({
           {tab === 'quiz' && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="text-xs font-semibold text-stone-700">
+                <label className="text-xs font-semibold text-stone-700 dark:text-[#E4E4E7]">
                   Ngân sách mỗi áo
-                  <select value={quizBudget} onChange={(e) => setQuizBudget(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-xs">
+                  <select value={quizBudget} onChange={(e) => setQuizBudget(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-xs dark:border-[#27272A] dark:bg-[#18181B] dark:text-[#FAFAFA]">
                     <option value="250000">Dưới 250.000₫</option>
                     <option value="350000">Khoảng 350.000₫</option>
                     <option value="500000">Khoảng 500.000₫</option>
                   </select>
                 </label>
-                <label className="text-xs font-semibold text-stone-700">
+                <label className="text-xs font-semibold text-stone-700 dark:text-[#E4E4E7]">
                   Phong cách người nhận
-                  <select value={quizStyle} onChange={(e) => setQuizStyle(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-xs">
+                  <select value={quizStyle} onChange={(e) => setQuizStyle(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-xs dark:border-[#27272A] dark:bg-[#18181B] dark:text-[#FAFAFA]">
                     <option value="boxy">Boxy / Oversized năng động</option>
                     <option value="slim">Ôm nhẹ / Tối giản đi làm</option>
                     <option value="cotton">Cơ bản dễ phối mỗi ngày</option>
@@ -409,11 +411,11 @@ export function CustomerSuiteHubModal({
                       onSelectProduct?.(p.id);
                       onClose();
                     }}
-                    className="rounded-xl border border-stone-200 p-3 text-left hover:border-[#1D4ED8]"
+                    className="rounded-xl border border-stone-200 p-3 text-left hover:border-[#1D4ED8] dark:border-[#27272A] dark:bg-[#18181B] dark:hover:border-blue-400"
                   >
-                    <p className="truncate text-xs font-bold text-[#141413]">{p.name}</p>
-                    <p className="mt-1 font-mono text-xs font-semibold text-[#1D4ED8]">{formatVND(p.price)}</p>
-                    <p className="mt-0.5 text-[11px] text-stone-500">{p.material}</p>
+                    <p className="truncate text-xs font-bold text-[#141413] dark:text-[#FAFAFA]">{p.name}</p>
+                    <p className="mt-1 font-mono text-xs font-semibold text-[#1D4ED8] dark:text-blue-400">{formatVND(p.price)}</p>
+                    <p className="mt-0.5 text-[11px] text-stone-500 dark:text-[#A1A1AA]">{p.material}</p>
                   </button>
                 ))}
               </div>
@@ -423,12 +425,12 @@ export function CustomerSuiteHubModal({
           {tab === 'group' && (
             <div className="space-y-3">
               {(data?.groupBuys || []).map((g) => (
-                <div key={g.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 p-4">
+                <div key={g.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 p-4 dark:border-[#27272A] dark:bg-[#18181B]/60">
                   <div>
-                    <p className="font-bold text-[#141413]">{g.productName}</p>
-                    <p className="text-xs text-stone-500">
+                    <p className="font-bold text-[#141413] dark:text-[#FAFAFA]">{g.productName}</p>
+                    <p className="text-xs text-stone-500 dark:text-[#A1A1AA]">
                       {g.hostName} · Đã gom {g.currentMembers}/{g.targetMembers} người · Giá nhóm{' '}
-                      <strong className="font-mono text-emerald-700">{formatVND(g.groupPrice)}</strong>
+                      <strong className="font-mono text-emerald-700 dark:text-emerald-400">{formatVND(g.groupPrice)}</strong>
                     </p>
                   </div>
                   <button
@@ -451,7 +453,7 @@ export function CustomerSuiteHubModal({
                         notify('Không thể kết nối máy chủ.', 'error');
                       }
                     }}
-                    className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                    className="h-9 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white hover:bg-[#1D4ED8] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-zinc-200"
                   >
                     Tham gia nhóm
                   </button>
@@ -461,18 +463,18 @@ export function CustomerSuiteHubModal({
           )}
 
           {tab === 'sub' && (
-            <div className="rounded-xl border border-stone-200 p-5 space-y-3 max-w-md">
-              <h3 className="font-display font-bold text-[#141413]">Đăng ký Basic Pack định kỳ</h3>
-              <p className="text-xs text-stone-600">Tự động giao áo thun trơn mới mỗi tháng hoặc mỗi quý giá tiết kiệm hơn 20%.</p>
-              <select value={cadence} onChange={(e) => setCadence(e.target.value as 'monthly' | 'quarterly')} className="h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-xs">
+            <div className="max-w-md space-y-3 rounded-xl border border-stone-200 p-5 dark:border-[#27272A] dark:bg-[#18181B]/60">
+              <h3 className="font-display font-bold text-[#141413] dark:text-[#FAFAFA]">Đăng ký Basic Pack định kỳ</h3>
+              <p className="text-xs text-stone-600 dark:text-[#A1A1AA]">Tự động giao áo thun trơn mới mỗi tháng hoặc mỗi quý giá tiết kiệm hơn 20%.</p>
+              <select value={cadence} onChange={(e) => setCadence(e.target.value as 'monthly' | 'quarterly')} className="h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]">
                 <option value="monthly">Hàng tháng — 2 áo (449.000₫)</option>
                 <option value="quarterly">Hàng quý — 4 áo (849.000₫)</option>
               </select>
-              <select value={size} onChange={(e) => setSize(e.target.value as SizeOption)} className="h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-xs">
+              <select value={size} onChange={(e) => setSize(e.target.value as SizeOption)} className="h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]">
                 {(['S', 'M', 'L', 'XL', 'XXL'] as SizeOption[]).map((s) => <option key={s} value={s}>Size {s}</option>)}
               </select>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ tên" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs" />
-              <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT / Email" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs" />
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ tên" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
+              <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT / Email" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
               <button
                 type="button"
                 onClick={async () => {
@@ -494,11 +496,11 @@ export function CustomerSuiteHubModal({
           {tab === 'video' && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {(data?.videos || []).map((v) => (
-                <div key={v.id} className="overflow-hidden rounded-xl border border-stone-200">
+                <div key={v.id} className="overflow-hidden rounded-xl border border-stone-200 dark:border-[#27272A] dark:bg-[#18181B]">
                   <video src={v.videoUrl} controls className="h-48 w-full bg-black object-cover" />
                   <div className="p-3 text-xs">
-                    <p className="font-bold text-[#141413]">{v.title}</p>
-                    <p className="text-stone-500">{v.caption}</p>
+                    <p className="font-bold text-[#141413] dark:text-[#FAFAFA]">{v.title}</p>
+                    <p className="text-stone-500 dark:text-[#A1A1AA]">{v.caption}</p>
                   </div>
                 </div>
               ))}
@@ -506,11 +508,11 @@ export function CustomerSuiteHubModal({
           )}
 
           {tab === 'trade_in' && (
-            <div className="rounded-xl border border-stone-200 p-5 space-y-3 max-w-md">
-              <h3 className="font-display font-bold text-[#141413]">Thu cũ đổi mới — Tái chế xanh</h3>
-              <p className="text-xs text-stone-600">Gửi áo thun SỢI đã qua sử dụng để nhận mã giảm ngay 50.000₫/áo cho đơn mới.</p>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ tên" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs" />
-              <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT / Email" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs" />
+            <div className="max-w-md space-y-3 rounded-xl border border-stone-200 p-5 dark:border-[#27272A] dark:bg-[#18181B]/60">
+              <h3 className="font-display font-bold text-[#141413] dark:text-[#FAFAFA]">Thu cũ đổi mới — Tái chế xanh</h3>
+              <p className="text-xs text-stone-600 dark:text-[#A1A1AA]">Gửi áo thun SỢI đã qua sử dụng để nhận mã giảm ngay 50.000₫/áo cho đơn mới.</p>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ tên" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
+              <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT / Email" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
               <button
                 type="button"
                 onClick={async () => {
@@ -534,11 +536,11 @@ export function CustomerSuiteHubModal({
           )}
 
           {tab === 'ambassador' && (
-            <div className="rounded-xl border border-stone-200 p-5 space-y-3 max-w-md">
-              <h3 className="font-display font-bold text-[#141413]">Đăng ký Đại sứ Sinh viên / CLB</h3>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ và tên" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs" />
-              <input value={school} onChange={(e) => setSchool(e.target.value)} placeholder="Trường đại học / CLB" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs" />
-              <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT / Email" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs" />
+            <div className="max-w-md space-y-3 rounded-xl border border-stone-200 p-5 dark:border-[#27272A] dark:bg-[#18181B]/60">
+              <h3 className="font-display font-bold text-[#141413] dark:text-[#FAFAFA]">Đăng ký Đại sứ Sinh viên / CLB</h3>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Họ và tên" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
+              <input value={school} onChange={(e) => setSchool(e.target.value)} placeholder="Trường đại học / CLB" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
+              <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="SĐT / Email" className="h-10 w-full rounded-lg border border-stone-200 px-3 text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
               <button
                 type="button"
                 onClick={async () => {
@@ -555,7 +557,7 @@ export function CustomerSuiteHubModal({
                     notify('Vui lòng nhập đủ thông tin.', 'error');
                   }
                 }}
-                className="h-10 w-full rounded-lg bg-[#141413] text-xs font-semibold text-white"
+                className="h-10 w-full rounded-lg bg-[#141413] text-xs font-semibold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
               >
                 Nộp đơn Đại sứ
               </button>
@@ -563,11 +565,11 @@ export function CustomerSuiteHubModal({
           )}
 
           {tab === 'coa' && (
-            <div className="rounded-xl border border-stone-200 p-5 space-y-3 max-w-md">
-              <h3 className="font-display font-bold text-[#141413]">Xác thực áo Limited (Mã COA)</h3>
-              <p className="text-xs text-stone-500">Thử mã mẫu: <code className="font-mono text-[#1D4ED8]">SOI-LTD-0001</code></p>
+            <div className="max-w-md space-y-3 rounded-xl border border-stone-200 p-5 dark:border-[#27272A] dark:bg-[#18181B]/60">
+              <h3 className="font-display font-bold text-[#141413] dark:text-[#FAFAFA]">Xác thực áo Limited (Mã COA)</h3>
+              <p className="text-xs text-stone-500 dark:text-[#A1A1AA]">Thử mã mẫu: <code className="font-mono text-[#1D4ED8] dark:text-blue-400">SOI-LTD-0001</code></p>
               <div className="flex gap-2">
-                <input value={serialInput} onChange={(e) => setSerialInput(e.target.value.toUpperCase())} placeholder="SOI-LTD-0001" className="h-10 flex-1 rounded-lg border border-stone-200 px-3 font-mono text-xs" />
+                <input value={serialInput} onChange={(e) => setSerialInput(e.target.value.toUpperCase())} placeholder="SOI-LTD-0001" className="h-10 flex-1 rounded-lg border border-stone-200 px-3 font-mono text-xs dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA]" />
                 <button
                   type="button"
                   onClick={async () => {
@@ -580,28 +582,28 @@ export function CustomerSuiteHubModal({
                     if (r.ok && j.coa) setCoaResult(`Chính hãng: ${j.coa.productName} · ${j.coa.edition} (${j.coa.verifiedCount} lượt tra)`);
                     else setCoaResult(j.error || 'Không tìm thấy mã serial.');
                   }}
-                  className="h-10 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white"
+                  className="h-10 rounded-lg bg-[#141413] px-4 text-xs font-semibold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                 >
                   Kiểm tra
                 </button>
               </div>
-              {coaResult && <p className="rounded-lg bg-stone-50 p-3 text-xs font-semibold text-stone-800">{coaResult}</p>}
+              {coaResult && <p className="rounded-lg bg-stone-50 p-3 text-xs font-semibold text-stone-800 dark:bg-[#111113] dark:text-[#FAFAFA]">{coaResult}</p>}
             </div>
           )}
 
           {tab === 'care' && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
-              <div className="rounded-xl border border-stone-200 p-4 space-y-1.5">
-                <h4 className="font-bold text-[#141413]">Hướng dẫn giặt giữ form 280GSM</h4>
-                <p className="text-stone-600">• Lộn trái áo trước khi giặt máy chế độ nhẹ dưới 30°C.</p>
-                <p className="text-stone-600">• Không dùng thuốc tẩy mạnh, phơi ngang nơi râm mát.</p>
-                <p className="text-stone-600">• Ủi hơi nước mặt trái để giữ bề mặt sợi mịn.</p>
+            <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+              <div className="space-y-1.5 rounded-xl border border-stone-200 p-4 dark:border-[#27272A] dark:bg-[#18181B]/60">
+                <h4 className="font-bold text-[#141413] dark:text-[#FAFAFA]">Hướng dẫn giặt giữ form 280GSM</h4>
+                <p className="text-stone-600 dark:text-[#A1A1AA]">• Lộn trái áo trước khi giặt máy chế độ nhẹ dưới 30°C.</p>
+                <p className="text-stone-600 dark:text-[#A1A1AA]">• Không dùng thuốc tẩy mạnh, phơi ngang nơi râm mát.</p>
+                <p className="text-stone-600 dark:text-[#A1A1AA]">• Ủi hơi nước mặt trái để giữ bề mặt sợi mịn.</p>
               </div>
-              <div className="rounded-xl border border-stone-200 p-4 space-y-1.5">
-                <h4 className="font-bold text-[#141413]">Chính sách bảo hành đường may & hình in</h4>
-                <p className="text-stone-600">• Bảo hành 90 ngày đối với bung chỉ, xù lông bất thường.</p>
-                <p className="text-stone-600">• Bảo hành 12 tháng đối với bong tróc hình in.</p>
-                <p className="text-stone-600">• Miễn phí đổi size tận nhà trong 14 ngày đầu.</p>
+              <div className="space-y-1.5 rounded-xl border border-stone-200 p-4 dark:border-[#27272A] dark:bg-[#18181B]/60">
+                <h4 className="font-bold text-[#141413] dark:text-[#FAFAFA]">Chính sách bảo hành đường may & hình in</h4>
+                <p className="text-stone-600 dark:text-[#A1A1AA]">• Bảo hành 90 ngày đối với bung chỉ, xù lông bất thường.</p>
+                <p className="text-stone-600 dark:text-[#A1A1AA]">• Bảo hành 12 tháng đối với bong tróc hình in.</p>
+                <p className="text-stone-600 dark:text-[#A1A1AA]">• Miễn phí đổi size tận nhà trong 7 ngày đầu.</p>
               </div>
             </div>
           )}
@@ -609,12 +611,12 @@ export function CustomerSuiteHubModal({
           {tab === 'bts' && (
             <div className="space-y-3">
               {(data?.btsPosts || []).map((b) => (
-                <div key={b.id} className="rounded-xl border border-stone-200 p-4 text-xs space-y-1">
-                  <span className="inline-block rounded bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
+                <div key={b.id} className="space-y-1 rounded-xl border border-stone-200 p-4 text-xs dark:border-[#27272A] dark:bg-[#18181B]/60">
+                  <span className="inline-block rounded bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8] dark:bg-blue-950/50 dark:text-blue-300">
                     {b.stage}
                   </span>
-                  <h4 className="font-bold text-sm text-[#141413]">{b.title}</h4>
-                  <p className="text-stone-600">{b.summary}</p>
+                  <h4 className="text-sm font-bold text-[#141413] dark:text-[#FAFAFA]">{b.title}</h4>
+                  <p className="text-stone-600 dark:text-[#A1A1AA]">{b.summary}</p>
                 </div>
               ))}
             </div>

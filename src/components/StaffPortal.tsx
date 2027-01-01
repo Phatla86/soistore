@@ -24,7 +24,6 @@ import {
   Search,
   Shield,
   ShoppingBag,
-  Sparkles,
   Star,
   Store,
   Tag,
@@ -34,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useI18n } from '../contexts/LanguageContext';
 import type { Order, OrderStatus, PaymentStatus, ReturnRequestStatus } from '../types';
 import {
   ADMIN_PERMISSION_SECTIONS,
@@ -43,7 +43,9 @@ import {
 } from '../utils/commerce';
 import { computeEnhancedCodRisk } from '../utils/operationsPro';
 import {
+  getAdminBottomTabShortLabel,
   getOrderStatusBadgeClass,
+  getOrderStatusDotClass,
   ORDER_STATUS_SHORT_LABELS,
   partitionMobileBottomNav,
   STAFF_MOBILE_MORE_ORDER,
@@ -61,6 +63,7 @@ import { AdminPosTab } from './AdminPosTab';
 import { AdminShopInfoTab } from './AdminShopInfoTab';
 import { AdminWorkspacePanel } from './AdminWorkspacePanel';
 import { BatchPrintModal } from './BatchPrintModal';
+import { ShippingLabelA6Modal } from './ShippingLabelA6Modal';
 import { PackingProofModal } from './PackingProofModal';
 import { PWAInstallButton } from './PWAControls';
 import { QrOrderScannerModal } from './QrOrderScannerModal';
@@ -76,13 +79,31 @@ import {
   StaffVouchersPanel,
 } from './StaffGrantedPanels';
 import { AdminSuite100Panel } from './suite100/AdminSuite100Panel';
+import { LanguageToggle } from './LanguageToggle';
+import { PortalLoginView } from './PortalLoginView';
+import { PortalThemeToggle } from './PortalThemeToggle';
 import { ToastStack } from './ToastStack';
+
+const RETURN_STATUS_LABELS_EN: Record<ReturnRequestStatus, string> = {
+  pending: 'Pending',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  completed: 'Completed',
+};
 
 const RETURN_STATUS_LABELS: Record<ReturnRequestStatus, string> = {
   pending: 'Chờ duyệt',
   approved: 'Đã duyệt',
   rejected: 'Từ chối',
   completed: 'Hoàn tất',
+};
+
+const ORDER_STATUS_LABELS_EN: Record<OrderStatus, string> = {
+  pending: 'Pending',
+  confirmed: 'Confirmed',
+  shipping: 'Shipping',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
 };
 
 interface StaffPortalProps {
@@ -92,30 +113,31 @@ interface StaffPortalProps {
 
 const SECTION_META: Record<
   string,
-  { label: string; shortLabel: string; icon: typeof Package }
+  { label: string; labelEn: string; shortLabel: string; shortLabelEn: string; icon: typeof Package }
 > = {
-  analytics: { label: 'Doanh thu & Lợi nhuận', shortLabel: 'Doanh thu', icon: BarChart3 },
-  orders: { label: 'Đơn hàng & Đóng gói', shortLabel: 'Đơn hàng', icon: Package },
-  pos: { label: 'Bán tại quầy (POS)', shortLabel: 'POS', icon: ShoppingBag },
-  returns: { label: 'Đổi size / Trả hàng', shortLabel: 'Đổi trả', icon: RefreshCcw },
-  uniforms: { label: 'Đặt đồng phục & Sỉ', shortLabel: 'Đồng phục', icon: Layers },
-  vouchers: { label: 'Voucher & Flash Sale', shortLabel: 'Voucher', icon: Tag },
-  gift_cards: { label: 'Thẻ quà tặng', shortLabel: 'Thẻ quà', icon: Gift },
-  kol: { label: 'Quản lý KOL / CTV', shortLabel: 'KOL/CTV', icon: Award },
-  products: { label: 'Sản phẩm & Kho', shortLabel: 'Kho', icon: Warehouse },
-  articles: { label: 'Bài viết & Tạp chí', shortLabel: 'Tạp chí', icon: BookOpen },
-  crm: { label: 'Khách hàng (CRM)', shortLabel: 'Khách hàng', icon: Users },
-  notifications: { label: 'Nhắc hàng & ZNS/Email', shortLabel: 'Nhắc hàng', icon: BellRing },
-  reviews: { label: 'Đánh giá sản phẩm', shortLabel: 'Đánh giá', icon: Star },
-  support: { label: 'Hỗ trợ & Tin nhanh', shortLabel: 'Chat', icon: Headphones },
-  checklist: { label: 'Checklist ca làm', shortLabel: 'Checklist', icon: ClipboardList },
-  hr: { label: 'Nhân sự & Ca làm', shortLabel: 'Nhân sự', icon: Shield },
-  extensions: { label: 'Mở rộng & Workspace', shortLabel: 'Mở rộng', icon: Sparkles },
-  audit: { label: 'Nhật ký quản trị', shortLabel: 'Nhật ký', icon: ClipboardList },
-  shop: { label: 'Thông tin shop', shortLabel: 'Cài đặt', icon: Store },
+  analytics: { label: 'Doanh thu & Lợi nhuận', labelEn: 'Revenue & Profit', shortLabel: 'Doanh thu', shortLabelEn: 'Revenue', icon: BarChart3 },
+  orders: { label: 'Đơn hàng & Đóng gói', labelEn: 'Orders & Packing', shortLabel: 'Đơn hàng', shortLabelEn: 'Orders', icon: Package },
+  pos: { label: 'Bán tại quầy (POS)', labelEn: 'POS Terminal', shortLabel: 'POS', shortLabelEn: 'POS', icon: ShoppingBag },
+  returns: { label: 'Đổi size / Trả hàng', labelEn: 'Returns & Exchanges', shortLabel: 'Đổi trả', shortLabelEn: 'Returns', icon: RefreshCcw },
+  uniforms: { label: 'Đặt đồng phục & Sỉ', labelEn: 'Uniforms & Wholesale', shortLabel: 'Đồng phục', shortLabelEn: 'Uniforms', icon: Layers },
+  vouchers: { label: 'Voucher & Flash Sale', labelEn: 'Vouchers & Flash Sale', shortLabel: 'Voucher', shortLabelEn: 'Vouchers', icon: Tag },
+  gift_cards: { label: 'Thẻ quà tặng', labelEn: 'Gift Cards', shortLabel: 'Thẻ quà', shortLabelEn: 'Gift Cards', icon: Gift },
+  kol: { label: 'Quản lý KOL / CTV', labelEn: 'KOL & Affiliates', shortLabel: 'KOL/CTV', shortLabelEn: 'KOL', icon: Award },
+  products: { label: 'Sản phẩm & Kho', labelEn: 'Products & Stock', shortLabel: 'Kho', shortLabelEn: 'Stock', icon: Warehouse },
+  articles: { label: 'Bài viết & Tạp chí', labelEn: 'Articles & Journal', shortLabel: 'Tạp chí', shortLabelEn: 'Journal', icon: BookOpen },
+  crm: { label: 'Khách hàng (CRM)', labelEn: 'Customers (CRM)', shortLabel: 'Khách hàng', shortLabelEn: 'CRM', icon: Users },
+  notifications: { label: 'Nhắc hàng & ZNS/Email', labelEn: 'Alerts & ZNS/Email', shortLabel: 'Nhắc hàng', shortLabelEn: 'Alerts', icon: BellRing },
+  reviews: { label: 'Đánh giá sản phẩm', labelEn: 'Product Reviews', shortLabel: 'Đánh giá', shortLabelEn: 'Reviews', icon: Star },
+  support: { label: 'Hỗ trợ & Tin nhanh', labelEn: 'Support & Replies', shortLabel: 'Chat', shortLabelEn: 'Chat', icon: Headphones },
+  checklist: { label: 'Checklist ca làm', labelEn: 'Shift Checklist', shortLabel: 'Checklist', shortLabelEn: 'Checklist', icon: ClipboardList },
+  hr: { label: 'Nhân sự & Ca làm', labelEn: 'Team & Shifts', shortLabel: 'Nhân sự', shortLabelEn: 'Team', icon: Shield },
+  extensions: { label: 'Mở rộng & Workspace', labelEn: 'Extensions & Workspace', shortLabel: 'Mở rộng', shortLabelEn: 'Apps', icon: LayoutGrid },
+  audit: { label: 'Nhật ký quản trị', labelEn: 'Audit Log', shortLabel: 'Nhật ký', shortLabelEn: 'Audit', icon: ClipboardList },
+  shop: { label: 'Thông tin shop', labelEn: 'Shop Settings', shortLabel: 'Cài đặt', shortLabelEn: 'Settings', icon: Store },
 };
 
 export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
+  const { language, t, tr } = useI18n();
   const {
     authReady,
     user,
@@ -128,6 +150,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
     adminOrders,
     adminProducts,
     adminMembers,
+    getAdminAuthHeaders,
     addAdminMember,
     removeAdminMember,
     returnRequests,
@@ -152,14 +175,19 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
   const navItems = useMemo(
     () =>
       allowedSectionIds.map((id) => {
-        const meta = SECTION_META[id] || {
-          label: ADMIN_PERMISSION_SECTIONS.find((s) => s.id === id)?.label || id,
-          shortLabel: id,
-          icon: Package,
+        const meta = SECTION_META[id];
+        if (!meta) {
+          const fallbackLabel = ADMIN_PERMISSION_SECTIONS.find((s) => s.id === id)?.label || id;
+          return { id, label: fallbackLabel, shortLabel: id, icon: Package };
+        }
+        return {
+          id,
+          label: language === 'en' ? meta.labelEn : meta.label,
+          shortLabel: language === 'en' ? meta.shortLabelEn : meta.shortLabel,
+          icon: meta.icon,
         };
-        return { id, ...meta };
       }),
-    [allowedSectionIds],
+    [allowedSectionIds, language],
   );
 
   const [activeTab, setActiveTab] = useState<string>('');
@@ -188,6 +216,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
   const [orderFilter, setOrderFilter] = useState<'active' | 'pending' | 'cod_risk' | 'shipping' | 'all'>('active');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [printOrders, setPrintOrders] = useState<Order[]>([]);
+  const [labelA6Orders, setLabelA6Orders] = useState<Order[]>([]);
   const [qrOpen, setQrOpen] = useState(false);
   const [proofOrder, setProofOrder] = useState<Order | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
@@ -238,7 +267,13 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
       setSearchQuery(scanCode);
       if (found) {
         setProofOrder(found);
-        notify(`Đã mở đơn ${found.orderCode} để xác nhận đóng gói.`, 'info');
+        notify(
+          tr(
+            `Đã mở đơn ${found.orderCode} để xác nhận đóng gói.`,
+            `Opened order ${found.orderCode} to verify packing.`,
+          ),
+          'info',
+        );
       }
       params.delete('scan');
       const nextSearch = params.toString();
@@ -250,7 +285,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
     } catch {
       // ignore URL errors
     }
-  }, [authReady, isAdmin, adminOrders, allowedSectionIds, notify]);
+  }, [authReady, isAdmin, adminOrders, allowedSectionIds, notify, tr]);
 
   const codRiskMap = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeEnhancedCodRisk>>();
@@ -305,7 +340,13 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
     setRefreshingPerms(true);
     try {
       await refreshAdminPermissions();
-      notify('Đã đồng bộ lại danh sách quyền mới nhất từ hệ thống.', 'success');
+      notify(
+        tr(
+          'Đã đồng bộ lại danh sách quyền mới nhất từ hệ thống.',
+          'Permissions synced with the latest settings.',
+        ),
+        'success',
+      );
     } finally {
       setRefreshingPerms(false);
     }
@@ -340,78 +381,73 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
 
   if (!authReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] text-sm font-medium text-slate-600">
-        Đang tải không gian làm việc nhân viên...
+      <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] text-sm font-medium text-slate-600 dark:bg-zinc-950 dark:text-zinc-400">
+        {tr('Đang tải không gian làm việc nhân viên...', 'Loading staff workspace...')}
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#141413] px-4 py-12 text-zinc-100">
+      <>
         <ToastStack />
-        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#1C1C1A] p-8 shadow-2xl">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#D9FF00] text-[#141413]">
-            <Lock className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <p className="mt-5 font-mono text-[11px] font-bold uppercase tracking-wider text-[#D9FF00]">
-            /staff · Không gian vận hành nội bộ
-          </p>
-          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-white">
-            Cổng Nhân Viên
-          </h1>
-          <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-            Đăng nhập bằng email Google đã được Chủ sở hữu cấp quyền. Mọi chức năng bạn được phân quyền trong mục Nhân sự sẽ tự động mở khóa tại đây.
-          </p>
+        <PortalLoginView
+          title={t('portal.staffTitle')}
+          subtitle={t('portal.staffSubtitle')}
+          brandName={shopInfo.brandName || 'SỢI STORE'}
+          onExitToStore={onExitToStore}
+          footerSlot={<PWAInstallButton portal="staff" variant="light" compact iconOnlyOnMobile={false} />}
+        >
           <button
             type="button"
             onClick={signInWithGoogle}
-            className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-white text-sm font-bold text-[#141413] transition-colors hover:bg-zinc-200"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-neutral-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
           >
-            Đăng nhập Google nhân viên
+            <Lock className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            {t('common.signInWithGoogle')}
           </button>
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-            <PWAInstallButton portal="staff" variant="teal" compact iconOnlyOnMobile={false} />
-            <button
-              type="button"
-              onClick={onExitToStore}
-              className="text-xs font-medium text-zinc-400 hover:text-white"
-            >
-              ← Quay lại cửa hàng khách
-            </button>
-          </div>
-        </div>
-      </div>
+        </PortalLoginView>
+      </>
     );
   }
 
   if (!isAdmin) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F5F7] px-4 py-12 text-slate-900">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F5F7] px-4 py-12 text-slate-900 dark:bg-zinc-950 dark:text-zinc-100">
         <ToastStack />
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
           <Shield className="mx-auto h-10 w-10 text-red-500" aria-hidden="true" />
-          <h1 className="mt-4 font-display text-xl font-bold">Chưa được cấp quyền nhân viên</h1>
-          <p className="mt-2 text-sm text-slate-600">
-            Tài khoản <strong>{user.email}</strong> chưa có trong danh sách nhân sự SỢI STORE. Vui lòng gửi mã UID dưới đây cho quản lý để kích hoạt.
+          <h1 className="mt-4 font-display text-xl font-bold">
+            {tr('Chưa được cấp quyền nhân viên', 'Staff Access Not Granted')}
+          </h1>
+          <p className="mt-2 text-sm text-slate-600 dark:text-zinc-400">
+            {language === 'vi' ? (
+              <>
+                Tài khoản <strong>{user.email}</strong> chưa có trong danh sách nhân sự SỢI STORE. Vui lòng gửi mã UID dưới đây cho quản lý để kích hoạt.
+              </>
+            ) : (
+              <>
+                Account <strong>{user.email}</strong> is not yet listed as staff for {shopInfo.brandName || 'SỢI STORE'}. Please share the UID below with your manager to activate access.
+              </>
+            )}
           </p>
-          <p className="mt-3 rounded-lg bg-slate-100 px-3 py-2 font-mono text-xs text-slate-700 break-all">
+          <p className="mt-3 rounded-lg bg-slate-100 px-3 py-2 font-mono text-xs text-slate-700 break-all dark:bg-zinc-800 dark:text-zinc-200">
             UID: {user.uid}
           </p>
           <div className="mt-6 flex gap-2.5">
             <button
               type="button"
               onClick={logout}
-              className="h-10 flex-1 rounded-lg bg-[#141413] text-xs font-semibold text-white"
+              className="h-10 flex-1 rounded-lg bg-[#141413] text-xs font-semibold text-white hover:bg-black dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
             >
-              Đăng xuất
+              {t('common.signOut')}
             </button>
             <button
               type="button"
               onClick={onExitToStore}
-              className="h-10 flex-1 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+              className="h-10 flex-1 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
-              Về trang chủ
+              {t('portal.backToHome')}
             </button>
           </div>
         </div>
@@ -438,10 +474,10 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
   const isOtQuickActive = activeTab === 'hr' && hrSubTabTarget === 'ot';
   const staffRoleLabel =
     adminRoleTitle === 'staff'
-      ? 'Nhân viên vận hành'
+      ? tr('Nhân viên vận hành', 'Operations Staff')
       : adminRoleTitle === 'manager'
-        ? 'Quản lý'
-        : 'Chủ sở hữu';
+        ? tr('Quản lý', 'Manager')
+        : tr('Chủ sở hữu', 'Owner');
 
   const sidebarInner = (
     <>
@@ -457,14 +493,14 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                   {shopInfo.brandName || 'SỢI STORE'}
                 </p>
                 <p className="truncate text-[11px] font-medium text-zinc-400">
-                  Cổng Nhân Viên · {allowedSectionIds.length} quyền
+                  {tr(`Cổng Nhân Viên · ${allowedSectionIds.length} quyền`, `Staff Portal · ${allowedSectionIds.length} modules`)}
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
-              aria-label="Đóng menu nhân viên"
+              aria-label={tr('Đóng menu nhân viên', 'Close staff menu')}
               className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-zinc-400 hover:bg-white/10 hover:text-white lg:hidden"
             >
               <X className="h-4 w-4" />
@@ -483,15 +519,15 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
               type="text"
               value={sidebarSearch}
               onChange={(e) => setSidebarSearch(e.target.value)}
-              placeholder="Tìm nhanh mục..."
-              aria-label="Tìm nhanh mục nhân viên"
+              placeholder={tr('Tìm nhanh mục...', 'Quick find module...')}
+              aria-label={tr('Tìm nhanh mục nhân viên', 'Quick find staff module')}
               className="h-9 w-full rounded-xl border border-white/[0.09] bg-white/[0.06] pr-8 pl-8 text-xs text-white placeholder:text-zinc-500 focus:border-[#D9FF00]/60 focus:bg-white/[0.09] focus:outline-none"
             />
             {sidebarSearch && (
               <button
                 type="button"
                 onClick={() => setSidebarSearch('')}
-                aria-label="Xóa tìm kiếm"
+                aria-label={tr('Xóa tìm kiếm', 'Clear search')}
                 className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-zinc-400 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
@@ -502,12 +538,15 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
 
         {/* Scrollable Middle Navigation */}
         <nav
-          aria-label="Điều hướng cổng nhân viên"
+          aria-label={tr('Điều hướng cổng nhân viên', 'Staff portal navigation')}
           className="admin-dark-scroll min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain touch-pan-y px-3 py-2"
         >
           {filteredSidebarItems.length === 0 ? (
             <div className="px-3 py-8 text-center text-xs text-zinc-500">
-              Không tìm thấy mục phù hợp với &ldquo;{sidebarSearch}&rdquo;.
+              {tr(
+                `Không tìm thấy mục phù hợp với "${sidebarSearch}".`,
+                `No modules match "${sidebarSearch}".`,
+              )}
             </div>
           ) : (
             filteredSidebarItems.map((item) => {
@@ -553,7 +592,15 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
             })
           )}
           <p className="px-2.5 pt-3 text-[10px] leading-relaxed text-zinc-500">
-            Hiển thị chính xác <strong className="text-zinc-300">{navItems.length}</strong>/{ADMIN_PERMISSION_SECTIONS.length} mục đã cấp quyền.
+            {language === 'vi' ? (
+              <>
+                Hiển thị chính xác <strong className="text-zinc-300">{navItems.length}</strong>/{ADMIN_PERMISSION_SECTIONS.length} mục đã cấp quyền.
+              </>
+            ) : (
+              <>
+                Showing <strong className="text-zinc-300">{navItems.length}</strong>/{ADMIN_PERMISSION_SECTIONS.length} assigned modules.
+              </>
+            )}
           </p>
         </nav>
 
@@ -578,13 +625,13 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
               className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-2.5 text-xs font-semibold text-zinc-100 transition-colors hover:bg-white/10"
             >
               <Store className="h-3.5 w-3.5 shrink-0 text-[#D9FF00]" aria-hidden="true" />
-              Xem shop
+              {tr('Xem shop', 'Storefront')}
             </button>
             <button
               type="button"
               onClick={logout}
-              title="Đăng xuất nhân viên"
-              aria-label="Đăng xuất"
+              title={tr('Đăng xuất nhân viên', 'Sign out')}
+              aria-label={t('common.signOut')}
               className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-zinc-300 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
@@ -597,7 +644,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
               onClick={onGoAdmin}
               className="mt-2 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-semibold text-zinc-300 transition-colors hover:bg-white/10 hover:text-[#D9FF00]"
             >
-              Mở cổng Quản trị (/admin)
+              {tr('Mở cổng Quản trị (/admin)', 'Admin Portal (/admin)')}
             </button>
           )}
           <button
@@ -609,14 +656,14 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
             }}
             className="mt-1.5 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-[#D9FF00]/25 bg-[#D9FF00]/10 px-2.5 text-[11px] font-semibold text-[#D9FF00] transition-colors hover:bg-[#D9FF00] hover:text-[#141413]"
           >
-            Web Chấm Công (/cham-cong)
+            {tr('Web Chấm Công (/cham-cong)', 'Attendance (/cham-cong)')}
           </button>
         </div>
     </>
   );
 
   return (
-    <div className="portal-sticky-tables fixed inset-0 flex h-[100dvh] flex-col overflow-hidden bg-[#F4F5F7] text-slate-900 print:static print:h-auto print:overflow-visible lg:static lg:h-auto lg:min-h-screen lg:flex-row lg:overflow-visible">
+    <div className="portal-sticky-tables fixed inset-0 flex h-[100dvh] flex-col overflow-hidden bg-[#F4F5F7] text-slate-900 dark:bg-zinc-950 dark:text-zinc-100 print:static print:h-auto print:overflow-visible lg:static lg:h-auto lg:min-h-screen lg:flex-row lg:overflow-visible">
       <ToastStack />
 
       {/* Desktop Sticky Left Sidebar (lg:+) */}
@@ -631,7 +678,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
             data-drawer="edge"
             role="dialog"
             aria-modal="true"
-            aria-label="Menu nhân viên"
+            aria-label={tr('Menu nhân viên', 'Staff menu')}
             className="fixed inset-0 z-[60] flex print:hidden lg:hidden"
           >
             <div
@@ -646,7 +693,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
       )}
 
       {/* Main Content Column */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:overflow-x-clip lg:overflow-y-visible">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#F4F5F7] dark:bg-zinc-950 lg:min-h-screen lg:overflow-x-clip lg:overflow-y-visible">
         {/* Tier 1: Mobile & Tablet Dark Header (< lg) */}
         <header className="z-30 shrink-0 border-b border-slate-800 bg-[#0f172a] pt-[env(safe-area-inset-top,0px)] text-white print:hidden lg:hidden">
           <div className="flex min-h-[56px] items-center justify-between gap-2 pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] sm:px-5">
@@ -659,12 +706,18 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                   {shopInfo.brandName || 'SỢI'} · NV
                 </p>
                 <p className="truncate text-[11px] font-medium leading-tight text-slate-300">
-                  {isOtQuickActive ? 'Tăng ca (OT)' : activeNavMeta?.shortLabel || 'Vận hành'}
+                  {isOtQuickActive
+                    ? language === 'vi' ? 'Tăng ca (OT)' : 'Overtime (OT)'
+                    : activeNavMeta
+                      ? getAdminBottomTabShortLabel(activeNavMeta.id, activeNavMeta.shortLabel, language)
+                      : t('ops.staffPortalLabel')}
                 </p>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+              <LanguageToggle compact tone="dark" />
+              <PortalThemeToggle compact tone="dark-surface" />
               <AdminRealtimeAlertsButton
                 variant="dark-icon"
                 alerts={[]}
@@ -682,42 +735,42 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                     setHrSubTabTarget('ot');
                     setActiveTab('hr');
                   }}
-                  aria-label="Gửi báo cáo OT"
-                  title="Gửi báo cáo OT"
+                  aria-label={t('ops.submitOt')}
+                  title={t('ops.submitOt')}
                   className="hidden h-9 items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 md:inline-flex"
                 >
                   <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Gửi báo cáo OT</span>
+                  <span>{language === 'vi' ? 'Gửi báo cáo OT' : t('ops.submitOt')}</span>
                 </button>
               )}
               {hasOrdersPermission && (
                 <button
                   type="button"
                   onClick={() => setQrOpen(true)}
-                  aria-label="Quét mã đóng gói"
-                  title="Quét mã đóng gói"
-                  className="inline-flex h-9 w-9 items-center justify-center gap-1.5 rounded-lg bg-[#D9FF00] text-xs font-bold text-[#0f172a] hover:bg-[#c8eb00] md:w-auto md:px-3"
+                  aria-label={t('ops.scanQr')}
+                  title={t('ops.scanQr')}
+                  className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-lg bg-[#D9FF00] text-xs font-bold text-[#0f172a] hover:bg-[#c8eb00] sm:h-9 sm:w-9 md:w-auto md:px-3"
                 >
                   <QrCode className="h-4 w-4 shrink-0 md:h-3.5 md:w-3.5" aria-hidden="true" />
-                  <span className="hidden md:inline">Quét QR</span>
+                  <span className="hidden md:inline">{t('ops.scanQr')}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => void handleRefreshPermissions()}
                 disabled={refreshingPerms}
-                aria-label="Đồng bộ quyền mới nhất"
-                title="Đồng bộ lại quyền mới nhất"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:bg-white/15 hover:text-white disabled:opacity-50"
+                aria-label={language === 'vi' ? 'Đồng bộ quyền mới nhất' : 'Sync permissions'}
+                title={language === 'vi' ? 'Đồng bộ lại quyền mới nhất' : 'Sync latest permissions'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:bg-white/15 hover:text-white disabled:opacity-50 sm:h-9 sm:w-9"
               >
                 <RefreshCw className={`h-4 w-4 ${refreshingPerms ? 'animate-spin' : ''}`} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                aria-label="Mở menu nhân viên"
-                title="Menu nhân viên"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:bg-white/15 hover:text-white"
+                aria-label={language === 'vi' ? 'Mở menu nhân viên' : 'Open staff menu'}
+                title={language === 'vi' ? 'Menu nhân viên' : 'Staff menu'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:bg-white/15 hover:text-white sm:h-9 sm:w-9"
               >
                 <Menu className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -726,16 +779,24 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
         </header>
 
         {/* Desktop Sticky Header (lg:+) */}
-        <header className="sticky top-0 z-30 hidden min-h-[64px] shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-6 pt-[env(safe-area-inset-top,0px)] shadow-[0_1px_2px_rgba(15,23,42,0.03)] backdrop-blur-md lg:flex lg:px-8">
+        <header className="sticky top-0 z-30 hidden min-h-[64px] shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-6 pt-[env(safe-area-inset-top,0px)] shadow-[0_1px_2px_rgba(15,23,42,0.03)] backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-950/95 lg:flex lg:px-8">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="text-xs font-medium text-slate-500">Cổng Nhân Viên</span>
-            <span aria-hidden="true" className="text-slate-300">/</span>
-            <h1 className="truncate font-display text-[15px] font-extrabold tracking-tight text-slate-900">
-              {isOtQuickActive ? 'Nhân sự & Tăng ca (OT)' : activeNavMeta?.label || 'Không gian vận hành'}
+            <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">{t('ops.staffPortalLabel')}</span>
+            <span aria-hidden="true" className="text-slate-300 dark:text-zinc-700">/</span>
+            <h1 className="truncate font-display text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-zinc-100">
+              {isOtQuickActive
+                ? language === 'vi' ? 'Nhân sự & Tăng ca (OT)' : 'Team & Overtime (OT)'
+                : activeNavMeta
+                  ? language === 'vi'
+                    ? activeNavMeta.label
+                    : getAdminBottomTabShortLabel(activeNavMeta.id, activeNavMeta.shortLabel, language)
+                  : t('ops.staffPortalLabel')}
             </h1>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <LanguageToggle compact />
+            <PortalThemeToggle compact />
             <AdminRealtimeAlertsButton
               alerts={[]}
               inAppNotifications={inAppNotifications}
@@ -749,20 +810,20 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
               type="button"
               onClick={() => void handleRefreshPermissions()}
               disabled={refreshingPerms}
-              title="Đồng bộ lại quyền mới nhất"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-slate-400 hover:text-slate-950 disabled:opacity-50"
+              title={tr('Đồng bộ lại quyền mới nhất', 'Sync latest permissions')}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-slate-400 hover:text-slate-950 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500 dark:hover:bg-zinc-800"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshingPerms ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>Đồng bộ quyền</span>
+              <span>{tr('Đồng bộ quyền', 'Sync access')}</span>
             </button>
             {hasOrdersPermission && (
               <button
                 type="button"
                 onClick={() => setQrOpen(true)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#141413] px-3 text-xs font-bold text-[#D9FF00] hover:bg-black"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#141413] px-3 text-xs font-bold text-[#D9FF00] hover:bg-black dark:border dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
               >
                 <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Quét mã đóng gói</span>
+                <span>{tr('Quét mã đóng gói', 'Scan packing QR')}</span>
               </button>
             )}
             {allowedSectionIds.includes('hr') && (
@@ -772,10 +833,10 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                   setHrSubTabTarget('ot');
                   setActiveTab('hr');
                 }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
               >
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Gửi báo cáo OT</span>
+                <span>{tr('Gửi báo cáo OT', 'Submit OT Report')}</span>
               </button>
             )}
           </div>
@@ -784,16 +845,19 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
         {/* Tier 2: Workspace Content */}
         <main
           ref={mainScrollRef}
-          className="ios-scroll-pane min-h-0 w-full min-w-0 max-w-full flex-1 space-y-4 overflow-x-clip overflow-y-auto overscroll-y-contain p-3 pb-6 sm:p-6 lg:overflow-x-clip lg:overflow-y-visible lg:p-8"
+          className="ios-scroll-pane min-h-0 w-full min-w-0 max-w-full flex-1 space-y-4 overflow-x-clip overflow-y-auto overscroll-y-contain bg-[#F4F5F7] p-3 pb-6 dark:bg-zinc-950 dark:text-zinc-100 sm:p-6 lg:min-h-[calc(100vh-64px)] lg:overflow-x-clip lg:overflow-y-visible lg:p-8"
         >
           {navItems.length === 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
-              <Shield className="mx-auto h-10 w-10 text-slate-400" aria-hidden="true" />
-              <h1 className="mt-3 font-display text-base font-bold text-slate-900">
-                Tài khoản chưa được cấp mục chức năng nào
+            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center dark:border-zinc-800 dark:bg-zinc-900">
+              <Shield className="mx-auto h-10 w-10 text-slate-400 dark:text-zinc-500" aria-hidden="true" />
+              <h1 className="mt-3 font-display text-base font-bold text-slate-900 dark:text-zinc-100">
+                {tr('Tài khoản chưa được cấp mục chức năng nào', 'No modules assigned yet')}
               </h1>
-              <p className="mt-1 text-xs text-slate-500">
-                Vui lòng liên hệ Chủ sở hữu để bật quyền truy cập, sau đó bấm nút &ldquo;Đồng bộ quyền&rdquo;.
+              <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+                {tr(
+                  'Vui lòng liên hệ Chủ sở hữu để bật quyền truy cập, sau đó bấm nút "Đồng bộ quyền".',
+                  'Please ask the Owner to grant module permissions, then click "Sync access".',
+                )}
               </p>
             </div>
           )}
@@ -812,37 +876,50 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
           {/* Orders & Packing Tab */}
           {activeTab === 'orders' && allowedSectionIds.includes('orders') && (
             <section className="space-y-4">
-              <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
                 <div className="w-full min-w-0 flex-1">
-                  <h1 className="font-display text-lg font-extrabold text-slate-900 break-words">
-                    Đơn hàng cần soạn &amp; đóng gói
+                  <h1 className="font-display text-lg font-extrabold text-slate-900 break-words dark:text-zinc-50">
+                    {tr('Đơn hàng cần soạn & đóng gói', 'Orders to Pick & Pack')}
                   </h1>
-                  <p className="text-xs text-slate-500 break-words">
-                    Chờ xác nhận: <strong className="text-slate-900">{pendingCount}</strong> · Cần gọi kiểm tra COD:{' '}
-                    <strong className="text-amber-700">{codRiskCount}</strong>
+                  <p className="text-xs text-slate-500 break-words dark:text-zinc-400">
+                    {tr('Chờ xác nhận:', 'Pending:')} <strong className="text-slate-900 dark:text-zinc-100 tabular-nums">{pendingCount}</strong> · {tr('Cần gọi kiểm tra COD:', 'COD call check:')}{' '}
+                    <strong className="text-amber-700 dark:text-amber-400 tabular-nums">{codRiskCount}</strong>
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {selectedIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const chosen = adminOrders.filter((o) => selectedIds.includes(o.id));
-                        if (chosen.length > 0) setPrintOrders(chosen);
-                      }}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#141413] px-3 text-xs font-bold text-white hover:bg-[#1D4ED8]"
-                    >
-                      <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                      In phiếu A6 ({selectedIds.length})
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const chosen = adminOrders.filter((o) => selectedIds.includes(o.id));
+                          if (chosen.length > 0) setLabelA6Orders(chosen);
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white hover:bg-black dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+                      >
+                        <Printer className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                        {tr(`In tem A6 (${selectedIds.length})`, `Print A6 Label (${selectedIds.length})`)}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const chosen = adminOrders.filter((o) => selectedIds.includes(o.id));
+                          if (chosen.length > 0) setPrintOrders(chosen);
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:border-slate-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:border-zinc-500"
+                      >
+                        <Printer className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                        {tr(`In phiếu A6 (${selectedIds.length})`, `Print A6 Slip (${selectedIds.length})`)}
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
                     onClick={() => setQrOpen(true)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:border-slate-900"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:border-slate-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:border-zinc-500"
                   >
                     <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-                    Quét QR đơn
+                    {tr('Quét QR đơn', 'Scan Order QR')}
                   </button>
                 </div>
               </div>
@@ -850,11 +927,11 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex flex-wrap gap-1.5">
                   {([
-                    ['active', 'Đang xử lý'],
-                    ['pending', `Chờ duyệt (${pendingCount})`],
-                    ['cod_risk', `Cần gọi COD (${codRiskCount})`],
-                    ['shipping', 'Đang giao'],
-                    ['all', 'Tất cả'],
+                    ['active', tr('Đang xử lý', 'Active')],
+                    ['pending', tr(`Chờ duyệt (${pendingCount})`, `Pending (${pendingCount})`)],
+                    ['cod_risk', tr(`Cần gọi COD (${codRiskCount})`, `COD Check (${codRiskCount})`)],
+                    ['shipping', tr('Đang giao', 'Shipping')],
+                    ['all', tr('Tất cả', 'All')],
                   ] as const).map(([key, label]) => (
                     <button
                       key={key}
@@ -862,8 +939,8 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                       onClick={() => setOrderFilter(key)}
                       className={`h-8 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${
                         orderFilter === key
-                          ? 'border-[#141413] bg-[#141413] text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                          ? 'border-[#141413] bg-[#141413] text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-600'
                       }`}
                     >
                       {label}
@@ -871,13 +948,13 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                   ))}
                 </div>
                 <div className="relative w-full sm:w-64">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
                   <input
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Tìm mã đơn, SĐT, vận đơn..."
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs focus:border-[#1D4ED8] focus:outline-none"
+                    placeholder={tr('Tìm mã đơn, SĐT, vận đơn...', 'Search order code, phone, waybill...')}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs focus:border-[#1D4ED8] focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                   />
                 </div>
               </div>
@@ -887,11 +964,19 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                   const risk = codRiskMap.get(order.id);
                   const checked = selectedIds.includes(order.id);
                   const busy = busyOrderId === order.id;
+                  const shortStatus =
+                    language === 'en'
+                      ? ORDER_STATUS_LABELS_EN[order.status]
+                      : ORDER_STATUS_SHORT_LABELS[order.status];
+                  const fullStatus =
+                    language === 'en'
+                      ? ORDER_STATUS_LABELS_EN[order.status]
+                      : ORDER_STATUS_LABELS[order.status];
                   return (
                     <article
                       key={order.id}
-                      className={`rounded-2xl border bg-white p-4 transition-colors ${
-                        checked ? 'border-[#1D4ED8] ring-1 ring-[#1D4ED8]/25' : 'border-slate-200'
+                      className={`rounded-2xl border bg-white p-4 transition-colors dark:bg-zinc-900 dark:text-zinc-100 ${
+                        checked ? 'border-[#1D4ED8] ring-1 ring-[#1D4ED8]/25' : 'border-slate-200 dark:border-zinc-800'
                       }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2.5">
@@ -900,74 +985,81 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleSelectOrder(order.id)}
-                            aria-label={`Chọn đơn ${order.orderCode}`}
+                            aria-label={tr(`Chọn đơn ${order.orderCode}`, `Select order ${order.orderCode}`)}
                             className="mt-1 h-4 w-4 rounded border-slate-300 accent-[#1D4ED8]"
                           />
                           <div>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono text-sm font-extrabold text-[#1D4ED8]">
+                              <span className="font-mono text-sm font-extrabold text-[#1D4ED8] dark:text-blue-400">
                                 {order.orderCode}
                               </span>
-                              <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${getOrderStatusBadgeClass(order.status)}`}>
-                                {ORDER_STATUS_SHORT_LABELS[order.status]}
+                              <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${getOrderStatusBadgeClass(order.status)}`}>
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${getOrderStatusDotClass(order.status)}`}
+                                  aria-hidden="true"
+                                />
+                                {shortStatus}
                               </span>
                               {risk && risk.level !== 'low' && (
-                                <span
-                                  className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                                    risk.level === 'high'
-                                      ? 'bg-red-100 text-red-800'
-                                      : 'bg-amber-100 text-amber-800'
-                                  }`}
-                                >
-                                  COD {risk.level === 'high' ? 'rủi ro cao' : 'cần xác nhận'}
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                                  <span
+                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                      risk.level === 'high' ? 'bg-rose-500' : 'bg-amber-500'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  {risk.level === 'high'
+                                    ? tr('COD rủi ro cao', 'High COD risk')
+                                    : tr('COD cần xác nhận', 'COD verify needed')}
                                 </span>
                               )}
                               {order.packingProofUrl && (
-                                <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
-                                  <CheckCircle2 className="h-3 w-3" /> Đã chụp đóng gói
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" aria-hidden="true" />
+                                  {tr('Đã chụp đóng gói', 'Packing photo saved')}
                                 </span>
                               )}
                             </div>
-                            <p className="mt-1 text-xs font-semibold text-slate-900">
+                            <p className="mt-1 text-xs font-semibold text-slate-900 dark:text-zinc-100">
                               {order.customerName} ·{' '}
-                              <a href={`tel:${order.customerPhone}`} className="font-mono text-[#1D4ED8] hover:underline">
+                              <a href={`tel:${order.customerPhone}`} className="font-mono text-[#1D4ED8] dark:text-blue-400 hover:underline">
                                 {order.customerPhone}
                               </a>
                             </p>
-                            <p className="text-[11px] text-slate-500">{order.shippingAddress}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-zinc-400">{order.shippingAddress}</p>
                             {risk && risk.reasons.length > 0 && (
-                              <p className="mt-1 text-[11px] text-amber-800">
-                                Lưu ý: {risk.reasons[0]}
+                              <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                                {tr('Lưu ý:', 'Note:')} {risk.reasons[0]}
                               </p>
                             )}
                           </div>
                         </div>
 
                         <div className="text-right">
-                          <p className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">
+                          <p className="font-mono text-sm font-extrabold text-slate-900 dark:text-zinc-50 tabular-nums">
                             {formatVND(order.total)}
                           </p>
-                          <p className="text-[10px] text-slate-500">
+                          <p className="text-[10px] text-slate-500 dark:text-zinc-400">
                             {order.paymentMethod === 'cod'
                               ? order.paymentStatus === 'paid'
-                                ? 'COD (Đã TT)'
-                                : 'Thu hộ COD'
+                                ? tr('COD (Đã TT)', 'COD (Paid)')
+                                : tr('Thu hộ COD', 'Cash on Delivery')
                               : order.paymentStatus === 'paid'
-                                ? 'Đã chuyển khoản'
-                                : 'Chờ CK VietQR'}
+                                ? tr('Đã chuyển khoản', 'Bank Transfer Paid')
+                                : tr('Chờ CK VietQR', 'Awaiting VietQR')}
                           </p>
                         </div>
                       </div>
 
-                      <div className="mt-3 rounded-xl bg-slate-50 p-2.5 text-xs">
+                      <div className="mt-3 rounded-xl bg-slate-50 p-2.5 text-xs dark:bg-zinc-800/60 dark:text-zinc-100">
                         <ul className="space-y-1">
                           {order.items.map((item, idx) => (
                             <li key={idx} className="flex items-center justify-between gap-2">
-                              <span className="font-medium text-slate-800">
-                                {item.name} · <span className="text-slate-500">{item.color}</span> ·{' '}
+                              <span className="font-medium text-slate-800 dark:text-zinc-200">
+                                {item.name} · <span className="text-slate-500 dark:text-zinc-400">{item.color}</span> ·{' '}
                                 <strong className="font-mono">Size {item.size}</strong>
                               </span>
-                              <span className="font-mono font-bold text-slate-900">×{item.quantity}</span>
+                              <span className="font-mono font-bold text-slate-900 dark:text-zinc-100 tabular-nums">×{item.quantity}</span>
                             </li>
                           ))}
                         </ul>
@@ -981,7 +1073,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                             onClick={() => void handleQuickStatus(order, 'confirmed')}
                             className="inline-flex h-8 items-center rounded-lg bg-[#1D4ED8] px-3 text-[11px] font-bold text-white hover:bg-[#1E40AF] disabled:opacity-50"
                           >
-                            Xác nhận đơn
+                            {tr('Xác nhận đơn', 'Confirm')}
                           </button>
                         )}
                         {order.status === 'confirmed' && (
@@ -991,7 +1083,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                             onClick={() => void handleQuickStatus(order, 'shipping')}
                             className="inline-flex h-8 items-center rounded-lg bg-indigo-600 px-3 text-[11px] font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
                           >
-                            Bàn giao vận chuyển
+                            {tr('Bàn giao vận chuyển', 'Mark Shipping')}
                           </button>
                         )}
                         {order.status === 'shipping' && (
@@ -1001,35 +1093,43 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                             onClick={() => void handleQuickStatus(order, 'delivered', 'paid')}
                             className="inline-flex h-8 items-center rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
-                            Đã giao thành công
+                            {tr('Đã giao thành công', 'Mark Delivered')}
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => setProofOrder(order)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:border-slate-900"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:border-slate-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:border-zinc-500"
                         >
                           <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                          Chụp đóng gói
+                          {tr('Chụp đóng gói', 'Packing Photo')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLabelA6Orders([order])}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-slate-900 px-2.5 text-[11px] font-semibold text-white hover:bg-black dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
+                        >
+                          <Printer className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                          {tr('In tem A6', 'Print A6 Label')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setPrintOrders([order])}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:border-slate-900"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:border-slate-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:border-zinc-500"
                         >
-                          <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                          In phiếu A6
+                          <Printer className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                          {tr('In phiếu A6', 'Print A6 Slip')}
                         </button>
-                        <span className="ml-auto text-[10px] text-slate-400">
-                          {ORDER_STATUS_LABELS[order.status]}
+                        <span className="ml-auto text-[10px] text-slate-400 dark:text-zinc-500">
+                          {fullStatus}
                         </span>
                       </div>
                     </article>
                   );
                 })}
                 {filteredOrders.length === 0 && (
-                  <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-                    Không có đơn hàng nào khớp bộ lọc hiện tại.
+                  <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+                    {tr('Không có đơn hàng nào khớp bộ lọc hiện tại.', 'No orders match the current filter.')}
                   </div>
                 )}
               </div>
@@ -1041,7 +1141,7 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
             <AdminPosTab
               products={adminProducts}
               shopInfo={shopInfo}
-              adminName={profile?.displayName || user.displayName || user.email || 'Thu ngân'}
+              adminName={profile?.displayName || user.displayName || user.email || t('receipt.cashier')}
               notify={notify}
             />
           )}
@@ -1049,32 +1149,35 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
           {/* Returns Tab */}
           {activeTab === 'returns' && allowedSectionIds.includes('returns') && (
             <section className="space-y-3">
-              <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                <h1 className="font-display text-lg font-extrabold text-slate-900">
-                  Yêu cầu đổi size / trả hàng
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+                <h1 className="font-display text-lg font-extrabold text-slate-900 dark:text-zinc-50">
+                  {tr('Yêu cầu đổi size / trả hàng', 'Returns & Size Exchanges')}
                 </h1>
-                <p className="text-xs text-slate-500">
-                  Kiểm tra tình trạng áo, xác nhận size còn kho và chuyển trạng thái hỗ trợ khách.
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  {tr(
+                    'Kiểm tra tình trạng áo, xác nhận size còn kho và chuyển trạng thái hỗ trợ khách.',
+                    'Inspect garment condition, verify available stock, and update request status.',
+                  )}
                 </p>
               </div>
               {returnRequests.map((req) => (
-                <div key={req.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs">
+                <div key={req.id} className="rounded-2xl border border-slate-200 bg-white p-4 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <p className="font-mono text-sm font-bold text-[#1D4ED8]">{req.orderCode}</p>
-                      <p className="mt-0.5 font-semibold text-slate-900">
+                      <p className="font-mono text-sm font-bold text-[#1D4ED8] dark:text-blue-400">{req.orderCode}</p>
+                      <p className="mt-0.5 font-semibold text-slate-900 dark:text-zinc-100">
                         {req.customerName} · {req.customerPhone}
                       </p>
-                      <p className="mt-1 text-slate-600">Lý do: {req.reason}</p>
+                      <p className="mt-1 text-slate-600 dark:text-zinc-300">{tr('Lý do:', 'Reason:')} {req.reason}</p>
                       {(req.requestedSize || req.itemSummary) && (
-                        <p className="mt-0.5 font-medium text-indigo-700">
+                        <p className="mt-0.5 font-medium text-indigo-700 dark:text-indigo-400">
                           {req.itemSummary ? `${req.itemSummary} ` : ''}
-                          {req.requestedSize ? `→ Size mong muốn: ${req.requestedSize}` : ''}
+                          {req.requestedSize ? tr(`→ Size mong muốn: ${req.requestedSize}`, `→ Requested size: ${req.requestedSize}`) : ''}
                         </p>
                       )}
                     </div>
-                    <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-700">
-                      {RETURN_STATUS_LABELS[req.status]}
+                    <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-700 dark:bg-zinc-800 dark:text-zinc-200">
+                      {language === 'en' ? RETURN_STATUS_LABELS_EN[req.status] : RETURN_STATUS_LABELS[req.status]}
                     </span>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -1086,15 +1189,15 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                           onClick={() => void handleReturnTransition(req.id, 'approved')}
                           className="h-8 rounded-lg bg-[#1D4ED8] px-3 font-bold text-white"
                         >
-                          Duyệt đổi/trả
+                          {tr('Duyệt đổi/trả', 'Approve')}
                         </button>
                         <button
                           type="button"
                           disabled={busyReturnId === req.id}
                           onClick={() => void handleReturnTransition(req.id, 'rejected')}
-                          className="h-8 rounded-lg border border-red-200 bg-red-50 px-3 font-semibold text-red-700"
+                          className="h-8 rounded-lg border border-red-200 bg-red-50 px-3 font-semibold text-red-700 hover:bg-red-100 dark:border-rose-500/30 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/60"
                         >
-                          Từ chối
+                          {tr('Từ chối', 'Reject')}
                         </button>
                       </>
                     )}
@@ -1105,15 +1208,15 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                         onClick={() => void handleReturnTransition(req.id, 'completed')}
                         className="h-8 rounded-lg bg-emerald-600 px-3 font-bold text-white"
                       >
-                        Đã nhận &amp; hoàn tất
+                        {tr('Đã nhận & hoàn tất', 'Mark Completed')}
                       </button>
                     )}
                   </div>
                 </div>
               ))}
               {returnRequests.length === 0 && (
-                <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-                  Hiện chưa có yêu cầu đổi size hoặc trả hàng nào.
+                <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
+                  {tr('Hiện chưa có yêu cầu đổi size hoặc trả hàng nào.', 'No return or size exchange requests yet.')}
                 </div>
               )}
             </section>
@@ -1199,25 +1302,25 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
           {/* Extensions & Workspace (if explicitly granted by Owner) */}
           {activeTab === 'extensions' && allowedSectionIds.includes('extensions') && (
             <div className="space-y-4">
-              <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1.5 text-xs">
+              <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1.5 text-xs dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100">
                 <button
                   type="button"
                   onClick={() => setExtSubTab('extensions')}
-                  className={`rounded-lg px-3 py-1.5 font-semibold ${extSubTab === 'extensions' ? 'bg-[#141413] text-[#D9FF00]' : 'text-slate-600'}`}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${extSubTab === 'extensions' ? 'bg-[#141413] text-[#D9FF00] dark:bg-zinc-800 dark:ring-1 dark:ring-[#D9FF00]/40' : 'text-slate-600 dark:text-zinc-400 dark:hover:text-zinc-100'}`}
                 >
-                  Tính năng mở rộng
+                  {tr('Tính năng mở rộng', 'Extensions')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setExtSubTab('suite100')}
-                  className={`rounded-lg px-3 py-1.5 font-semibold ${extSubTab === 'suite100' ? 'bg-[#141413] text-[#D9FF00]' : 'text-slate-600'}`}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${extSubTab === 'suite100' ? 'bg-[#141413] text-[#D9FF00] dark:bg-zinc-800 dark:ring-1 dark:ring-[#D9FF00]/40' : 'text-slate-600 dark:text-zinc-400 dark:hover:text-zinc-100'}`}
                 >
-                  100 tính năng vận hành
+                  {tr('100 tính năng vận hành', '100 Ops Suite')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setExtSubTab('workspace')}
-                  className={`rounded-lg px-3 py-1.5 font-semibold ${extSubTab === 'workspace' ? 'bg-[#141413] text-[#D9FF00]' : 'text-slate-600'}`}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${extSubTab === 'workspace' ? 'bg-[#141413] text-[#D9FF00] dark:bg-zinc-800 dark:ring-1 dark:ring-[#D9FF00]/40' : 'text-slate-600 dark:text-zinc-400 dark:hover:text-zinc-100'}`}
                 >
                   Google Workspace
                 </button>
@@ -1241,8 +1344,8 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
 
         {/* Tier 3: Native App Shell 5-Tab Bottom Navigation Bar (< lg) */}
         <nav
-          aria-label="Điều hướng di động nhân viên"
-          className="z-30 shrink-0 border-t border-slate-200 bg-white pt-2 pb-[max(env(safe-area-inset-bottom,0px),14px)] print:hidden lg:hidden"
+          aria-label={tr('Điều hướng di động nhân viên', 'Staff mobile navigation')}
+          className="z-30 shrink-0 border-t border-slate-200 bg-white pt-2 pb-[max(env(safe-area-inset-bottom,0px),14px)] dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100 print:hidden lg:hidden"
         >
           <div
             className={`grid items-stretch ${
@@ -1273,26 +1376,26 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                     scrollContentToTop();
                   }}
                   className={`relative flex min-h-[48px] min-w-0 flex-col items-center justify-center gap-1 px-1 text-[11px] leading-[1.3] transition-colors ${
-                    active ? 'font-bold text-[#0F172A]' : 'font-medium text-slate-500 active:text-slate-800'
+                    active ? 'font-bold text-[#0F172A] dark:text-zinc-50' : 'font-medium text-slate-500 active:text-slate-800 dark:text-zinc-400 dark:active:text-zinc-200'
                   }`}
                 >
                   {active && (
-                    <span className="absolute inset-x-3 -top-2 h-[2.5px] rounded-b-full bg-[#0F172A]" aria-hidden="true" />
+                    <span className="absolute inset-x-3 -top-2 h-[2.5px] rounded-b-full bg-[#0F172A] dark:bg-[#D9FF00]" aria-hidden="true" />
                   )}
                   <span
                     className={`relative inline-flex h-7 w-10 items-center justify-center rounded-xl transition-colors ${
-                      active ? 'bg-[#0F172A] text-[#D9FF00]' : 'text-slate-500'
+                      active ? 'bg-[#0F172A] text-[#D9FF00] dark:bg-zinc-800' : 'text-slate-500 dark:text-zinc-400'
                     }`}
                   >
                     <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" />
                     {badge > 0 && (
-                      <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold leading-none text-white ring-1 ring-white tabular-nums">
+                      <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold leading-none text-white ring-1 ring-white dark:ring-zinc-900 tabular-nums">
                         {badge > 99 ? '99+' : badge}
                       </span>
                     )}
                   </span>
                   <span className="block max-w-full truncate px-0.5 text-center leading-[1.35] whitespace-nowrap">
-                    {item.shortLabel}
+                    {getAdminBottomTabShortLabel(item.id, item.shortLabel, language)}
                   </span>
                 </button>
               );
@@ -1303,30 +1406,30 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
               onClick={() => setMobileMoreOpen(true)}
               aria-expanded={mobileMoreOpen}
               aria-haspopup="dialog"
-              aria-label="Mở thêm mục nhân viên"
+              aria-label={tr('Mở thêm mục nhân viên', 'Open more staff modules')}
               className={`relative flex min-h-[48px] min-w-0 flex-col items-center justify-center gap-1 px-1 text-[11px] leading-[1.3] transition-colors ${
                 isMoreTabActive || mobileMoreOpen
-                  ? 'font-bold text-[#0F172A]'
-                  : 'font-medium text-slate-500 active:text-slate-800'
+                  ? 'font-bold text-[#0F172A] dark:text-zinc-50'
+                  : 'font-medium text-slate-500 active:text-slate-800 dark:text-zinc-400 dark:active:text-zinc-200'
               }`}
             >
               {(isMoreTabActive || mobileMoreOpen) && (
-                <span className="absolute inset-x-3 -top-2 h-[2.5px] rounded-b-full bg-[#0F172A]" aria-hidden="true" />
+                <span className="absolute inset-x-3 -top-2 h-[2.5px] rounded-b-full bg-[#0F172A] dark:bg-[#D9FF00]" aria-hidden="true" />
               )}
               <span
                 className={`relative inline-flex h-7 w-10 items-center justify-center rounded-xl transition-colors ${
-                  isMoreTabActive || mobileMoreOpen ? 'bg-[#0F172A] text-[#D9FF00]' : 'text-slate-500'
+                  isMoreTabActive || mobileMoreOpen ? 'bg-[#0F172A] text-[#D9FF00] dark:bg-zinc-800' : 'text-slate-500 dark:text-zinc-400'
                 }`}
               >
                 <LayoutGrid className="h-[18px] w-[18px] shrink-0" strokeWidth={isMoreTabActive || mobileMoreOpen ? 2.2 : 1.8} aria-hidden="true" />
                 {moreUnreadTotal > 0 && (
-                  <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold leading-none text-white ring-1 ring-white tabular-nums">
+                  <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold leading-none text-white ring-1 ring-white dark:ring-zinc-900 tabular-nums">
                     {moreUnreadTotal > 99 ? '99+' : moreUnreadTotal}
                   </span>
                 )}
               </span>
               <span className="block max-w-full truncate px-0.5 text-center leading-[1.35] whitespace-nowrap">
-                Thêm
+                {t('ops.more')}
               </span>
             </button>
           </div>
@@ -1337,8 +1440,8 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
       <MobileSheet
         open={mobileMoreOpen}
         onClose={() => setMobileMoreOpen(false)}
-        title="Mục khác & Tài khoản"
-        subtitle="Chạm để mở nhanh tính năng được cấp quyền"
+        title={language === 'vi' ? 'Mục khác & Tài khoản' : 'More & Account'}
+        subtitle={language === 'vi' ? 'Chạm để mở nhanh tính năng được cấp quyền' : 'Quick access to assigned modules'}
       >
         <div className="grid grid-cols-3 gap-2.5">
           {mobileMoreTabs.slice(0, 4).map((item) => {
@@ -1358,23 +1461,25 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                 }}
                 className={`relative flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 text-center transition-colors ${
                   active
-                    ? 'border-[#0F172A] bg-[#0F172A] text-white shadow-sm'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-white'
+                    ? 'border-[#0F172A] bg-[#0F172A] text-white shadow-sm dark:border-zinc-600 dark:bg-zinc-800'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-white dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-700 dark:hover:bg-zinc-800'
                 }`}
               >
                 <span
                   className={`relative inline-flex h-9 w-9 items-center justify-center rounded-xl ${
-                    active ? 'bg-[#D9FF00] text-[#0F172A]' : 'bg-white text-slate-700 shadow-2xs ring-1 ring-slate-200/80'
+                    active
+                      ? 'bg-[#D9FF00] text-[#0F172A]'
+                      : 'bg-white text-slate-700 shadow-2xs ring-1 ring-slate-200/80 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700'
                   }`}
                 >
                   <Icon className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
                   {badge > 0 && (
-                    <span className="absolute -right-1.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white ring-2 ring-white tabular-nums">
+                    <span className="absolute -right-1.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white ring-2 ring-white dark:ring-zinc-900 tabular-nums">
                       {badge > 99 ? '99+' : badge}
                     </span>
                   )}
                 </span>
-                <span className={`text-[11px] leading-tight whitespace-nowrap ${active ? 'font-bold text-white' : 'font-semibold text-slate-800'}`}>
+                <span className={`text-[11px] leading-tight whitespace-nowrap ${active ? 'font-bold text-white' : 'font-semibold text-slate-800 dark:text-zinc-200'}`}>
                   {item.shortLabel}
                 </span>
               </button>
@@ -1388,13 +1493,13 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
               setMobileMoreOpen(false);
               setSidebarOpen(true);
             }}
-            className="relative flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center text-slate-800 transition-colors hover:border-slate-300 hover:bg-white"
+            className="relative flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center text-slate-800 transition-colors hover:border-slate-300 hover:bg-white dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-700 dark:hover:bg-zinc-800"
           >
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-slate-700 shadow-2xs ring-1 ring-slate-200/80">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white text-slate-700 shadow-2xs ring-1 ring-slate-200/80 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700">
               <User className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
             </span>
-            <span className="text-[11px] font-semibold leading-tight text-slate-800 whitespace-nowrap">
-              Tài khoản
+            <span className="text-[11px] font-semibold leading-tight text-slate-800 dark:text-zinc-200 whitespace-nowrap">
+              {tr('Tài khoản', 'Account')}
             </span>
           </button>
 
@@ -1415,23 +1520,25 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
                 }}
                 className={`relative flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 text-center transition-colors ${
                   active
-                    ? 'border-[#0F172A] bg-[#0F172A] text-white shadow-sm'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-white'
+                    ? 'border-[#0F172A] bg-[#0F172A] text-white shadow-sm dark:border-zinc-600 dark:bg-zinc-800'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-white dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-700 dark:hover:bg-zinc-800'
                 }`}
               >
                 <span
                   className={`relative inline-flex h-9 w-9 items-center justify-center rounded-xl ${
-                    active ? 'bg-[#D9FF00] text-[#0F172A]' : 'bg-white text-slate-700 shadow-2xs ring-1 ring-slate-200/80'
+                    active
+                      ? 'bg-[#D9FF00] text-[#0F172A]'
+                      : 'bg-white text-slate-700 shadow-2xs ring-1 ring-slate-200/80 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700'
                   }`}
                 >
                   <Icon className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
                   {badge > 0 && (
-                    <span className="absolute -right-1.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white ring-2 ring-white tabular-nums">
+                    <span className="absolute -right-1.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white ring-2 ring-white dark:ring-zinc-900 tabular-nums">
                       {badge > 99 ? '99+' : badge}
                     </span>
                   )}
                 </span>
-                <span className={`text-[11px] leading-tight whitespace-nowrap ${active ? 'font-bold text-white' : 'font-semibold text-slate-800'}`}>
+                <span className={`text-[11px] leading-tight whitespace-nowrap ${active ? 'font-bold text-white' : 'font-semibold text-slate-800 dark:text-zinc-200'}`}>
                   {item.shortLabel}
                 </span>
               </button>
@@ -1446,6 +1553,11 @@ export function StaffPortal({ onExitToStore, onGoAdmin }: StaffPortalProps) {
         onClose={() => setPrintOrders([])}
         orders={printOrders}
         shopInfo={shopInfo}
+      />
+      <ShippingLabelA6Modal
+        open={labelA6Orders.length > 0}
+        onClose={() => setLabelA6Orders([])}
+        orders={labelA6Orders}
       />
       <PackingProofModal
         open={Boolean(proofOrder)}

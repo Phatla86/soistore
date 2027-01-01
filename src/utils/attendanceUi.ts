@@ -1,6 +1,6 @@
 import type { AttendanceRecord, OtRequestRecord, ShiftSlot } from './hrWorkforce';
 
-export type AttendanceTabId = 'checkin' | 'ot' | 'history' | 'qr';
+export type AttendanceTabId = 'checkin' | 'ot' | 'history' | 'roster' | 'qr';
 
 export type AttendanceSessionState = 'idle' | 'working' | 'completed';
 
@@ -30,20 +30,21 @@ export interface AttendanceSummaryStats {
 export const SHIFT_QUICK_OPTIONS: ReadonlyArray<{
   id: ShiftSlot;
   shortLabel: string;
+  shortLabelEn: string;
   timeRange: string;
 }> = [
-  { id: 'morning', shortLabel: 'Sáng', timeRange: '08:00–14:00' },
-  { id: 'afternoon', shortLabel: 'Chiều', timeRange: '14:00–20:00' },
-  { id: 'evening', shortLabel: 'Tối', timeRange: '20:00–23:00' },
+  { id: 'morning', shortLabel: 'Sáng', shortLabelEn: 'Morning', timeRange: '08:00–14:00' },
+  { id: 'afternoon', shortLabel: 'Chiều', shortLabelEn: 'Afternoon', timeRange: '14:00–20:00' },
+  { id: 'evening', shortLabel: 'Tối', shortLabelEn: 'Evening', timeRange: '20:00–23:00' },
 ];
 
-export function getVietnamNow(now: Date = new Date()): VietnamNowInfo {
+export function getVietnamNow(now: Date = new Date(), language: 'vi' | 'en' = 'vi'): VietnamNowInfo {
   const vnMs = now.getTime() + 7 * 3_600_000;
   const vnDate = new Date(vnMs);
   return {
     dateStr: vnDate.toISOString().slice(0, 10),
     timeStr: vnDate.toISOString().slice(11, 19),
-    displayDate: vnDate.toLocaleDateString('vi-VN', {
+    displayDate: vnDate.toLocaleDateString(language === 'en' ? 'en-US' : 'vi-VN', {
       weekday: 'long',
       day: '2-digit',
       month: '2-digit',
@@ -76,14 +77,30 @@ export function suggestCurrentShift(hour: number): ShiftSlot {
   return 'evening';
 }
 
-export function getAttendanceTabs(isManagerOrOwner: boolean): ReadonlyArray<{
+export function getAttendanceTabs(
+  isManagerOrOwner: boolean,
+  language: 'vi' | 'en' = 'vi',
+): ReadonlyArray<{
   id: AttendanceTabId;
   label: string;
 }> {
+  if (language === 'en') {
+    const baseEn: Array<{ id: AttendanceTabId; label: string }> = [
+      { id: 'checkin', label: 'Check-In' },
+      { id: 'ot', label: 'OT Report' },
+      { id: 'history', label: 'History' },
+      { id: 'roster', label: 'Roster' },
+    ];
+    if (isManagerOrOwner) {
+      baseEn.push({ id: 'qr', label: 'QR Desk' });
+    }
+    return baseEn;
+  }
   const base: Array<{ id: AttendanceTabId; label: string }> = [
     { id: 'checkin', label: 'Chấm công' },
     { id: 'ot', label: 'Báo OT' },
     { id: 'history', label: 'Lịch sử' },
+    { id: 'roster', label: 'Lịch ca' },
   ];
   if (isManagerOrOwner) {
     base.push({ id: 'qr', label: 'QR quầy' });
@@ -111,7 +128,9 @@ export function deriveAttendanceStatus(
   dateStr: string,
   employeeId?: string,
   employeeEmail?: string,
+  language: 'vi' | 'en' = 'vi',
 ): AttendanceStatusInfo {
+  const isEn = language === 'en';
   const normEmail = (employeeEmail || '').trim().toLowerCase();
   const todayMine = (records || []).filter((r) => {
     if (r.date !== dateStr) return false;
@@ -122,11 +141,12 @@ export function deriveAttendanceStatus(
 
   const openRecord = todayMine.find((r) => !r.checkOutAt) || null;
   if (openRecord) {
+    const clock = formatAttendanceClock(openRecord.checkInAt);
     return {
       state: 'working',
-      badgeText: `Đang làm · Vào lúc ${formatAttendanceClock(openRecord.checkInAt)}`,
+      badgeText: isEn ? `On shift · In at ${clock}` : `Đang làm · Vào lúc ${clock}`,
       action: 'checkout',
-      actionLabel: 'CHECK-OUT TAN CA',
+      actionLabel: isEn ? 'CHECK OUT' : 'CHECK-OUT TAN CA',
       openRecord,
       latestCompletedRecord: null,
     };
@@ -138,9 +158,9 @@ export function deriveAttendanceStatus(
   if (completed.length > 0) {
     return {
       state: 'completed',
-      badgeText: 'Đã hoàn thành ca',
+      badgeText: isEn ? 'Shift completed' : 'Đã hoàn thành ca',
       action: 'checkin',
-      actionLabel: 'CHECK-IN VÀO CA',
+      actionLabel: isEn ? 'CHECK IN' : 'CHECK-IN VÀO CA',
       openRecord: null,
       latestCompletedRecord: completed[0],
     };
@@ -148,9 +168,9 @@ export function deriveAttendanceStatus(
 
   return {
     state: 'idle',
-    badgeText: 'Chưa vào ca',
+    badgeText: isEn ? 'Not checked in' : 'Chưa vào ca',
     action: 'checkin',
-    actionLabel: 'CHECK-IN VÀO CA',
+    actionLabel: isEn ? 'CHECK IN' : 'CHECK-IN VÀO CA',
     openRecord: null,
     latestCompletedRecord: null,
   };

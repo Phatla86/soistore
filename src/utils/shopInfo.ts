@@ -1,6 +1,7 @@
 import type { ShopInfo } from '../types';
 import { DEFAULT_GA4_MEASUREMENT_ID, isValidGaMeasurementId, sanitizeGaMeasurementId } from './analytics';
 import { sanitizePixelId } from './attribution';
+import { FREESHIP_THRESHOLD_VND } from './commerce';
 import { normalizeCarrier } from './shipping';
 
 export const DEFAULT_SHOP_INFO: ShopInfo = {
@@ -8,8 +9,8 @@ export const DEFAULT_SHOP_INFO: ShopInfo = {
   brandName: 'SỢI STORE',
   tagline: 'Áo thun thời trang nam nữ unisex',
   description:
-    'Thiết kế unisex, nam và nữ từ sợi cotton chải kỹ dày dặn. Đồng bộ giỏ hàng và đơn mua tức thì trên mọi thiết bị.',
-  heroBadge: 'Bộ sưu tập thu đông · Cotton 280GSM',
+    'Áo thun nam nữ từ cotton chải kỹ 250–280GSM dày dặn, đứng dáng và bền phom sau nhiều lần giặt.',
+  heroBadge: 'Bộ sưu tập mới · Cotton 280GSM',
   hotline: '0901 234 567',
   email: 'hello@soistore.vn',
   address: 'TP. Hồ Chí Minh, Việt Nam',
@@ -38,7 +39,7 @@ export const DEFAULT_SHOP_INFO: ShopInfo = {
   secondaryUseLiveVietQR: false,
   secondaryPaymentNote: 'Tài khoản ngân hàng dự phòng — vui lòng ghi đúng nội dung chuyển khoản để shop xác nhận đơn.',
   shippingFee: 30000,
-  freeShipThreshold: 499000,
+  freeShipThreshold: FREESHIP_THRESHOLD_VND,
   shippingNote: 'Giao nhanh 1–3 ngày toàn quốc, kiểm tra hàng trước khi thanh toán.',
   enableCarrierShipping: true,
   defaultCarrier: 'ghn',
@@ -58,9 +59,9 @@ export const DEFAULT_SHOP_INFO: ShopInfo = {
   enableAutoCustomerNotify: true,
   notifyViaEmail: true,
   notifyViaZaloZns: true,
-  returnDays: 30,
-  returnPolicy: 'Hỗ trợ đổi size miễn phí khi sản phẩm còn nguyên tem mác và chưa qua sử dụng.',
-  invoiceFooter: 'Cảm ơn bạn đã mua sắm tại SỢI STORE — Hỗ trợ đổi size miễn phí trong 30 ngày.',
+  returnDays: 7,
+  returnPolicy: 'Hỗ trợ đổi size miễn phí trong 7 ngày khi sản phẩm còn nguyên tem mác và chưa qua sử dụng.',
+  invoiceFooter: 'Đổi size miễn phí trong 7 ngày · soistore.id.vn',
   defaultTheme: 'y2k',
   allowCustomerThemeSwitch: true,
   codDepositThreshold: 0,
@@ -178,7 +179,11 @@ export function mergeShopInfo(raw?: Partial<ShopInfo> | null): ShopInfo {
     secondaryUseLiveVietQR: bool(raw.secondaryUseLiveVietQR, DEFAULT_SHOP_INFO.secondaryUseLiveVietQR),
     secondaryPaymentNote: str(raw.secondaryPaymentNote, DEFAULT_SHOP_INFO.secondaryPaymentNote, 400),
     shippingFee: num(raw.shippingFee, DEFAULT_SHOP_INFO.shippingFee, 0, 1000000),
-    freeShipThreshold: num(raw.freeShipThreshold, DEFAULT_SHOP_INFO.freeShipThreshold, 0, 50000000),
+    freeShipThreshold: (() => {
+      const parsed = num(raw.freeShipThreshold, FREESHIP_THRESHOLD_VND, 0, 50000000);
+      const retiredThreshold = 49 * 10000;
+      return parsed === retiredThreshold ? FREESHIP_THRESHOLD_VND : parsed;
+    })(),
     shippingNote: str(raw.shippingNote, DEFAULT_SHOP_INFO.shippingNote, 300),
     enableCarrierShipping: bool(raw.enableCarrierShipping, DEFAULT_SHOP_INFO.enableCarrierShipping),
     defaultCarrier: normalizeCarrier(raw.defaultCarrier ?? DEFAULT_SHOP_INFO.defaultCarrier),
@@ -201,7 +206,10 @@ export function mergeShopInfo(raw?: Partial<ShopInfo> | null): ShopInfo {
     enableAutoCustomerNotify: bool(raw.enableAutoCustomerNotify, DEFAULT_SHOP_INFO.enableAutoCustomerNotify),
     notifyViaEmail: bool(raw.notifyViaEmail, DEFAULT_SHOP_INFO.notifyViaEmail),
     notifyViaZaloZns: bool(raw.notifyViaZaloZns, DEFAULT_SHOP_INFO.notifyViaZaloZns),
-    returnDays: num(raw.returnDays, DEFAULT_SHOP_INFO.returnDays, 0, 365),
+    returnDays: (() => {
+      const parsed = num(raw.returnDays, DEFAULT_SHOP_INFO.returnDays, 0, 365);
+      return parsed === 30 ? 7 : parsed;
+    })(),
     returnPolicy: str(raw.returnPolicy, DEFAULT_SHOP_INFO.returnPolicy, 500),
     invoiceFooter: str(raw.invoiceFooter, DEFAULT_SHOP_INFO.invoiceFooter, 300),
     defaultTheme:

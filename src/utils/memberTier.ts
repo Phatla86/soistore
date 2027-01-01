@@ -59,9 +59,13 @@ export function computeMemberTierFromOrders(
   const targetEmail = identity?.email ? identity.email.trim().toLowerCase() : '';
   const targetUid = identity?.userId ? identity.userId.trim() : '';
 
+  if (identity !== undefined && !targetPhone && !targetEmail && !targetUid) {
+    return classifyMemberTier(0);
+  }
+
   const matchedCompleted = orders.filter((order) => {
     if (order.status !== 'delivered') return false;
-    if (!targetPhone && !targetEmail && !targetUid) return true;
+    if (identity === undefined) return true;
 
     const orderPhone = normalizePhoneForLookup(order.customerPhone || '');
     const orderEmail = (order.customerEmail || '').trim().toLowerCase();

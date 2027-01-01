@@ -1,10 +1,18 @@
 import type { SizeFitPreference, SizeOption } from '../types';
+import type { AppLanguage } from './localeDetection';
 
 export interface SizeRecommendationInput {
   heightCm: number;
   weightKg: number;
   fit: SizeFitPreference;
   availableSizes?: SizeOption[];
+  lang?: AppLanguage;
+}
+
+export interface SizeRecommendationOptions {
+  fit?: SizeFitPreference;
+  availableSizes?: SizeOption[];
+  lang?: AppLanguage;
 }
 
 export interface SizeRecommendationResult {
@@ -27,10 +35,16 @@ const SIZE_MEASUREMENTS: Record<SizeOption, { chest: string; length: string }> =
   XXL: { chest: '128 – 132 cm', length: '77 – 79 cm' },
 };
 
-const FIT_LABELS: Record<SizeFitPreference, string> = {
+const FIT_LABELS_VI: Record<SizeFitPreference, string> = {
   fitted: 'Vừa người (Gọn gàng)',
   regular: 'Thoải mái (Chuẩn phom)',
   oversize: 'Oversize (Rộng vai)',
+};
+
+const FIT_LABELS_EN: Record<SizeFitPreference, string> = {
+  fitted: 'Fitted (Slim Cut)',
+  regular: 'Regular (True to Fit)',
+  oversize: 'Oversize (Relaxed Drop)',
 };
 
 function computeBaseSizeIndex(heightCm: number, weightKg: number): number {
@@ -53,11 +67,16 @@ function computeBaseSizeIndex(heightCm: number, weightKg: number): number {
   return Math.min(ORDERED_SIZES.length - 1, Math.max(0, combined));
 }
 
-export function recommendTShirtSize(input: SizeRecommendationInput): SizeRecommendationResult {
-  const heightCm = Number.isFinite(input.heightCm) ? Math.min(210, Math.max(140, Math.round(input.heightCm))) : 168;
-  const weightKg = Number.isFinite(input.weightKg) ? Math.min(130, Math.max(35, Math.round(input.weightKg))) : 60;
+export function recommendTeeSize(
+  rawHeightCm: number,
+  rawWeightKg: number,
+  options?: SizeRecommendationOptions,
+): SizeRecommendationResult {
+  const heightCm = Number.isFinite(rawHeightCm) ? Math.min(210, Math.max(140, Math.round(rawHeightCm))) : 168;
+  const weightKg = Number.isFinite(rawWeightKg) ? Math.min(130, Math.max(35, Math.round(rawWeightKg))) : 60;
   const fit: SizeFitPreference =
-    input.fit === 'fitted' || input.fit === 'oversize' ? input.fit : 'regular';
+    options?.fit === 'fitted' || options?.fit === 'oversize' ? options.fit : 'regular';
+  const lang: AppLanguage = options?.lang === 'en' ? 'en' : 'vi';
 
   const baseIdx = computeBaseSizeIndex(heightCm, weightKg);
   const baseSize = ORDERED_SIZES[baseIdx];
@@ -72,24 +91,38 @@ export function recommendTShirtSize(input: SizeRecommendationInput): SizeRecomme
   const size = ORDERED_SIZES[adjustedIdx];
   const measurements = SIZE_MEASUREMENTS[size];
   const isAvailable =
-    !Array.isArray(input.availableSizes) ||
-    input.availableSizes.length === 0 ||
-    input.availableSizes.includes(size);
+    !Array.isArray(options?.availableSizes) ||
+    options.availableSizes.length === 0 ||
+    options.availableSizes.includes(size);
 
   const fitDescription =
-    fit === 'oversize'
-      ? `Tăng phom rộng vai so với cỡ chuẩn (${baseSize}) để tạo độ rũ boxy đẹp.`
-      : fit === 'fitted'
-        ? `Ôm gọn vai và thân áo, tôn dáng sạch sẽ với số đo ${heightCm}cm / ${weightKg}kg.`
-        : `Cân đối vai và chiều dài thân áo cho dáng ${heightCm}cm / ${weightKg}kg.`;
+    lang === 'en'
+      ? fit === 'oversize'
+        ? `Sized up from your regular fit (${baseSize}) for a relaxed boxy drop-shoulder drape.`
+        : fit === 'fitted'
+          ? `Clean, closer fit across the shoulders and torso for ${heightCm}cm / ${weightKg}kg.`
+          : `Balanced shoulder width and body length for ${heightCm}cm / ${weightKg}kg.`
+      : fit === 'oversize'
+        ? `Tăng phom rộng vai so với cỡ chuẩn (${baseSize}) để tạo độ rũ boxy đẹp.`
+        : fit === 'fitted'
+          ? `Ôm gọn vai và thân áo, tôn dáng sạch sẽ với số đo ${heightCm}cm / ${weightKg}kg.`
+          : `Cân đối vai và chiều dài thân áo cho dáng ${heightCm}cm / ${weightKg}kg.`;
 
   return {
     size,
     baseSize,
-    fitLabel: FIT_LABELS[fit],
+    fitLabel: lang === 'en' ? FIT_LABELS_EN[fit] : FIT_LABELS_VI[fit],
     reason: fitDescription,
     chestEstimateCm: measurements.chest,
     lengthEstimateCm: measurements.length,
     isAvailable,
   };
+}
+
+export function recommendTShirtSize(input: SizeRecommendationInput): SizeRecommendationResult {
+  return recommendTeeSize(input.heightCm, input.weightKg, {
+    fit: input.fit,
+    availableSizes: input.availableSizes,
+    lang: input.lang,
+  });
 }

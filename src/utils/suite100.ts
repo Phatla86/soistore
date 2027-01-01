@@ -60,7 +60,7 @@ export const SUITE_100_FEATURES: SuiteFeatureDef[] = [
   { num: 31, code: 'flip_360_view', title: 'Lật mặt trước–sau / xem 360°', category: 'conversion', surface: 'storefront', defaultEnabled: true },
   { num: 32, code: 'macro_loupe', title: 'Kính lúp soi cận thớ vải', category: 'conversion', surface: 'storefront', defaultEnabled: true },
   { num: 33, code: 'gift_progress', title: 'Thanh tiến độ mở khóa quà tặng giỏ', category: 'conversion', surface: 'both', defaultEnabled: true },
-  { num: 34, code: 'cart_upsell', title: 'Gợi ý mua thêm 1 chạm trong giỏ', category: 'conversion', surface: 'both', defaultEnabled: true },
+  { num: 34, code: 'cart_upsell', title: 'Gợi ý mua thêm trong giỏ', category: 'conversion', surface: 'both', defaultEnabled: true },
   { num: 35, code: 'express_checkout', title: 'Mua nhanh Express nhớ địa chỉ', category: 'conversion', surface: 'storefront', defaultEnabled: true },
   { num: 36, code: 'split_payment', title: 'Tách thanh toán ví + CK / COD', category: 'conversion', surface: 'both', defaultEnabled: true },
   { num: 37, code: 'province_eta', title: 'Ngày giao dự kiến theo tỉnh/thành', category: 'conversion', surface: 'storefront', defaultEnabled: true },
@@ -123,7 +123,7 @@ export const SUITE_100_FEATURES: SuiteFeatureDef[] = [
   { num: 94, code: 'maintenance_mode', title: 'Chế độ bảo trì riêng thanh toán', category: 'hr_security', surface: 'both', defaultEnabled: false },
   { num: 95, code: 'granular_rbac', title: 'Ma trận phân quyền theo từng tab', category: 'hr_security', surface: 'admin', defaultEnabled: true },
   { num: 96, code: 'ip_device_security', title: 'Giới hạn IP / thiết bị & nhật ký ĐN', category: 'hr_security', surface: 'admin', defaultEnabled: true },
-  { num: 97, code: 'backup_restore', title: 'Sao lưu & khôi phục dữ liệu 1 chạm', category: 'hr_security', surface: 'admin', defaultEnabled: true },
+  { num: 97, code: 'backup_restore', title: 'Sao lưu & khôi phục dữ liệu', category: 'hr_security', surface: 'admin', defaultEnabled: true },
   { num: 98, code: 'data_health', title: 'Kiểm tra sức khỏe dữ liệu shop', category: 'hr_security', surface: 'admin', defaultEnabled: true },
   { num: 99, code: 'multi_currency', title: 'Đa ngôn ngữ & quy đổi tiền tệ', category: 'hr_security', surface: 'both', defaultEnabled: true },
   { num: 100, code: 'morning_brief', title: 'Bảng tổng hợp sáng mỗi ngày', category: 'hr_security', surface: 'admin', defaultEnabled: true },
@@ -587,18 +587,30 @@ export function recommendSizeFromFitProfile(input: {
   return sizes[idx];
 }
 
-export function estimateDeliveryWindow(province: string): { daysLabel: string; etaNote: string } {
+export function estimateDeliveryWindow(
+  province: string,
+  lang: 'vi' | 'en' = 'vi',
+): { daysLabel: string; etaNote: string } {
+  const isEn = lang === 'en';
   const p = (province || '').toLowerCase();
-  if (p.includes('hồ chí minh') || p.includes('hcm') || p.includes('sài gòn')) {
-    return { daysLabel: '1–2 ngày', etaNote: 'Hỗ trợ hỏa tốc nội thành trong 2–4 giờ' };
+  if (p.includes('hồ chí minh') || p.includes('ho chi minh') || p.includes('hcm') || p.includes('sài gòn')) {
+    return isEn
+      ? { daysLabel: '1–2 days', etaNote: 'Same-day 2–4h express available within HCMC' }
+      : { daysLabel: '1–2 ngày', etaNote: 'Hỗ trợ hỏa tốc nội thành trong 2–4 giờ' };
   }
   if (p.includes('bình dương') || p.includes('đồng nai') || p.includes('long an') || p.includes('cần thơ')) {
-    return { daysLabel: '2–3 ngày', etaNote: 'Gửi thẳng từ Kho Chính TP.HCM' };
+    return isEn
+      ? { daysLabel: '2–3 days', etaNote: 'Shipped directly from HCMC main hub' }
+      : { daysLabel: '2–3 ngày', etaNote: 'Gửi thẳng từ Kho Chính TP.HCM' };
   }
-  if (p.includes('hà nội') || p.includes('đà nẵng') || p.includes('hải phòng')) {
-    return { daysLabel: '2–4 ngày', etaNote: 'Tuyến bay nhanh / Kho vệ tinh Hà Nội' };
+  if (p.includes('hà nội') || p.includes('hanoi') || p.includes('đà nẵng') || p.includes('hải phòng')) {
+    return isEn
+      ? { daysLabel: '2–4 days', etaNote: 'Fast air route / Hanoi regional hub' }
+      : { daysLabel: '2–4 ngày', etaNote: 'Tuyến bay nhanh / Kho vệ tinh Hà Nội' };
   }
-  return { daysLabel: '3–5 ngày', etaNote: 'Giao tận nơi toàn quốc, cho kiểm hàng' };
+  return isEn
+    ? { daysLabel: '3–5 days', etaNote: 'Nationwide door-to-door delivery, inspect on arrival' }
+    : { daysLabel: '3–5 ngày', etaNote: 'Giao tận nơi toàn quốc, cho kiểm hàng' };
 }
 
 export function computeNegativeMarginAlert(input: {

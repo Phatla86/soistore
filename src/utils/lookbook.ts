@@ -6,6 +6,7 @@ export type LookbookImageKey = 'urban_minimal' | 'office_smart' | 'weekend_relax
 export interface LookbookHotspot {
   id: string;
   label: string;
+  labelEn: string;
   xPct: number;
   yPct: number;
   preferredCategory?: Category;
@@ -13,13 +14,16 @@ export interface LookbookHotspot {
   defaultColorHint: string;
   defaultSize: SizeOption;
   stylingNote: string;
+  stylingNoteEn: string;
 }
 
 export interface LookbookSet {
   id: string;
   title: string;
   subtitle: string;
+  subtitleEn: string;
   occasion: string;
+  occasionEn: string;
   imageKey: LookbookImageKey;
   hotspots: LookbookHotspot[];
 }
@@ -36,12 +40,15 @@ export const LOOKBOOK_SETS: LookbookSet[] = [
     id: 'look-urban',
     title: 'Urban Concrete',
     subtitle: 'Phom Boxy 280GSM phối quần tây ống đứng tối giản',
+    subtitleEn: 'Structured 280GSM Boxy Tee paired with minimalist straight-leg trousers',
     occasion: 'Streetwear · Cuối tuần',
+    occasionEn: 'Streetwear · Weekend',
     imageKey: 'urban_minimal',
     hotspots: [
       {
         id: 'hs-urban-tee',
         label: 'Áo chính',
+        labelEn: 'Main Tee',
         xPct: 48,
         yPct: 28,
         preferredCategory: 'unisex',
@@ -49,10 +56,12 @@ export const LOOKBOOK_SETS: LookbookSet[] = [
         defaultColorHint: 'Đen',
         defaultSize: 'L',
         stylingNote: 'Cổ bo dày dặn đứng phom, dễ sơ vin hoặc thả ngoài',
+        stylingNoteEn: 'Thick ribbed collar holds its structure, easy to tuck or wear relaxed.',
       },
       {
         id: 'hs-urban-layer',
         label: 'Áo phối',
+        labelEn: 'Pairing Tee',
         xPct: 55,
         yPct: 62,
         preferredCategory: 'women',
@@ -60,6 +69,7 @@ export const LOOKBOOK_SETS: LookbookSet[] = [
         defaultColorHint: 'Xám',
         defaultSize: 'M',
         stylingNote: 'Combo 2 áo đổi màu mặc xoay vòng cả tuần',
+        stylingNoteEn: '2-Tee Combo in contrasting tones for effortless weekly rotation.',
       },
     ],
   },
@@ -67,12 +77,15 @@ export const LOOKBOOK_SETS: LookbookSet[] = [
     id: 'look-office',
     title: 'Smart Studio',
     subtitle: 'Cotton chải kỹ trắng sữa phối cùng blazer công sở',
+    subtitleEn: 'Chalk-white combed cotton tee layered under a structured studio blazer',
     occasion: 'Đi làm · Gặp đối tác',
+    occasionEn: 'Office · Client Meetings',
     imageKey: 'office_smart',
     hotspots: [
       {
         id: 'hs-office-tee',
         label: 'Layer Blazer',
+        labelEn: 'Blazer Layer',
         xPct: 62,
         yPct: 29,
         preferredCategory: 'men',
@@ -80,10 +93,12 @@ export const LOOKBOOK_SETS: LookbookSet[] = [
         defaultColorHint: 'Trắng',
         defaultSize: 'L',
         stylingNote: 'Mặt vải mịn không xù lông, giữ cổ tròn gọn dưới ve áo blazer',
+        stylingNoteEn: 'Smooth anti-pilling surface keeps a crisp crew neckline under blazers.',
       },
       {
         id: 'hs-office-spare',
         label: 'Áo dự phòng',
+        labelEn: 'Backup Tee',
         xPct: 44,
         yPct: 60,
         preferredCategory: 'unisex',
@@ -91,6 +106,7 @@ export const LOOKBOOK_SETS: LookbookSet[] = [
         defaultColorHint: 'Be',
         defaultSize: 'M',
         stylingNote: 'Ghép set 2 áo đi làm nhận ngay ưu đãi Combo',
+        stylingNoteEn: 'Pair 2 workwear essentials to unlock automatic combo savings.',
       },
     ],
   },
@@ -98,12 +114,15 @@ export const LOOKBOOK_SETS: LookbookSet[] = [
     id: 'look-weekend',
     title: 'Terrace Relax',
     subtitle: 'Tông Navy sâu kết hợp quần khaki ống rộng thoáng nhẹ',
+    subtitleEn: 'Deep navy heavyweight tee paired with airy wide-leg khakis',
     occasion: 'Du lịch · Cà phê sáng',
+    occasionEn: 'Travel · Morning Coffee',
     imageKey: 'weekend_relax',
     hotspots: [
       {
         id: 'hs-weekend-tee',
         label: 'Áo Navy',
+        labelEn: 'Navy Tee',
         xPct: 50,
         yPct: 27,
         preferredCategory: 'women',
@@ -111,10 +130,12 @@ export const LOOKBOOK_SETS: LookbookSet[] = [
         defaultColorHint: 'Xanh',
         defaultSize: 'M',
         stylingNote: 'Thấm hút mồ hôi tốt, giữ màu bền sau nhiều lần giặt',
+        stylingNoteEn: 'Breathable sweat-wicking cotton with lasting color retention wash after wash.',
       },
       {
         id: 'hs-weekend-pair',
         label: 'Áo cặp đôi',
+        labelEn: 'Matching Tee',
         xPct: 60,
         yPct: 58,
         preferredCategory: 'unisex',
@@ -122,6 +143,7 @@ export const LOOKBOOK_SETS: LookbookSet[] = [
         defaultColorHint: 'Trắng',
         defaultSize: 'L',
         stylingNote: 'Phối cặp đôi hoặc mua kèm nhận chiết khấu Combo tự động',
+        stylingNoteEn: 'Ideal for matching sets or pairing together for automatic combo discounts.',
       },
     ],
   },

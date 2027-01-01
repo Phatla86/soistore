@@ -8,6 +8,8 @@ import {
   type ReceiptPaperSize,
   type ThermalReceiptData,
 } from '../utils/thermalReceipt';
+import { useBranding } from '../contexts/BrandingContext';
+import { useI18n } from '../contexts/LanguageContext';
 import { BodyPortal } from './BodyPortal';
 
 interface ThermalReceiptPreviewModalProps {
@@ -28,6 +30,8 @@ export function ThermalReceiptPreviewModal({
   onClose,
   onPrint,
 }: ThermalReceiptPreviewModalProps) {
+  const { branding } = useBranding();
+  const { t, tr } = useI18n();
   const [paperSize, setPaperSize] = useState<ReceiptPaperSize>(() => loadSavedReceiptPaperSize());
 
   useEffect(() => {
@@ -54,34 +58,34 @@ export function ThermalReceiptPreviewModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={`Xem trước hóa đơn ${data.receiptCode}`}
+        aria-label={tr(`Xem trước hóa đơn ${data.receiptCode}`, `Receipt preview ${data.receiptCode}`)}
         className="thermal-print-backdrop fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-black/60 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-[calc(0.75rem+env(safe-area-inset-top,0px))] sm:p-5"
       >
-        <div className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+        <div className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-zinc-800">
             <div className="min-w-0">
-              <h3 className="truncate font-display text-sm font-bold text-slate-900">
-                Xem trước bill nhiệt
+              <h3 className="truncate font-display text-sm font-bold text-slate-900 dark:text-zinc-100">
+                {t('ops.printReceipt')}
               </h3>
-              <p className="truncate font-mono text-[11px] text-slate-500">
-                {data.receiptCode} · Vùng in {spec.contentWidthMm}mm
+              <p className="truncate font-mono text-[11px] text-slate-500 dark:text-zinc-400">
+                {data.receiptCode} · {spec.contentWidthMm}mm
               </p>
             </div>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Đóng xem trước hóa đơn"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              aria-label={t('common.close')}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
             >
-              <X className="h-4 w-4" aria-hidden="true" />
+              <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
           </div>
 
-          <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+          <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-zinc-800 dark:bg-zinc-950">
             <div
               role="group"
-              aria-label="Chọn khổ giấy in nhiệt"
-              className="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/80 p-1"
+              aria-label={t('ops.printReceipt')}
+              className="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/80 p-1 dark:bg-zinc-800"
             >
               {PAPER_SIZE_OPTIONS.map((option) => {
                 const active = paperSize === option.id;
@@ -93,8 +97,8 @@ export function ThermalReceiptPreviewModal({
                     onClick={() => handleSelectPaper(option.id)}
                     className={`min-h-[38px] rounded-lg px-3 text-xs font-bold transition-colors ${
                       active
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-100 dark:text-zinc-950'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                     }`}
                   >
                     {option.label}
@@ -104,48 +108,48 @@ export function ThermalReceiptPreviewModal({
             </div>
           </div>
 
-          <div className="receipt-preview-stage min-h-0 flex-1 overflow-y-auto overflow-x-auto bg-slate-100 px-3 py-5">
+          <div className="receipt-preview-stage min-h-0 flex-1 overflow-y-auto overflow-x-auto bg-slate-100 px-3 py-5 dark:bg-zinc-950">
             <article
               id="pos-print-area"
               className={`receipt-sheet ${paperClass} mx-auto`}
               data-paper-size={paperSize}
             >
               <header className="receipt-header">
-                <h1 className="receipt-brand">{data.brandName}</h1>
-                <p className="receipt-sub">{data.address}</p>
-                <p className="receipt-sub">SĐT: {data.hotline}</p>
-                <p className="receipt-title">PHIẾU THANH TOÁN</p>
+                <h1 className="receipt-brand">{branding.brandName || data.brandName}</h1>
+                <p className="receipt-sub">{branding.address || data.address}</p>
+                <p className="receipt-sub">{t('receipt.phone')}: {branding.hotline || data.hotline}</p>
+                <p className="receipt-title">{t('receipt.salesReceipt')}</p>
               </header>
 
               <hr className="receipt-divider" />
 
               <section className="receipt-meta">
                 <div className="receipt-meta-row">
-                  <span className="receipt-meta-label">Mã bill</span>
+                  <span className="receipt-meta-label">{t('receipt.orderCode')}</span>
                   <span className="receipt-meta-value font-mono">{data.receiptCode}</span>
                 </div>
                 <div className="receipt-meta-row">
-                  <span className="receipt-meta-label">Ngày giờ</span>
+                  <span className="receipt-meta-label">{t('receipt.date')}</span>
                   <span className="receipt-meta-value tabular-nums">{data.createdAtLabel}</span>
                 </div>
                 <div className="receipt-meta-row">
-                  <span className="receipt-meta-label">Thu ngân</span>
+                  <span className="receipt-meta-label">{t('receipt.cashier')}</span>
                   <span className="receipt-meta-value">{data.cashierName}</span>
                 </div>
                 {data.customerName && (
                   <div className="receipt-meta-row">
-                    <span className="receipt-meta-label">Khách hàng</span>
+                    <span className="receipt-meta-label">{t('receipt.customer')}</span>
                     <span className="receipt-meta-value">{data.customerName}</span>
                   </div>
                 )}
                 {data.customerPhone && (
                   <div className="receipt-meta-row">
-                    <span className="receipt-meta-label">SĐT khách</span>
+                    <span className="receipt-meta-label">{t('receipt.phone')}</span>
                     <span className="receipt-meta-value tabular-nums">{data.customerPhone}</span>
                   </div>
                 )}
                 <div className="receipt-meta-row">
-                  <span className="receipt-meta-label">Thanh toán</span>
+                  <span className="receipt-meta-label">{t('checkout.paymentMethod')}</span>
                   <span className="receipt-meta-value">{data.paymentMethodLabel}</span>
                 </div>
               </section>
@@ -154,7 +158,7 @@ export function ThermalReceiptPreviewModal({
 
               <section className="receipt-items">
                 {data.items.map((item) => {
-                  const variantText = [item.color, item.size ? `Size ${item.size}` : '']
+                  const variantText = [item.color, item.size ? t('product.selectedSize', { size: item.size }) : '']
                     .filter(Boolean)
                     .join(' · ');
                   return (
@@ -182,27 +186,27 @@ export function ThermalReceiptPreviewModal({
 
               <section className="receipt-summary">
                 <div className="receipt-summary-row">
-                  <span>Tạm tính</span>
+                  <span>{t('receipt.subtotal')}</span>
                   <span className="tabular-nums">{formatReceiptVnd(data.subtotal)}</span>
                 </div>
                 {data.discount > 0 && (
                   <div className="receipt-summary-row">
-                    <span>Giảm giá</span>
+                    <span>{t('receipt.discount')}</span>
                     <span className="tabular-nums">-{formatReceiptVnd(data.discount)}</span>
                   </div>
                 )}
                 <div className="receipt-total-row">
-                  <span>TỔNG CỘNG</span>
+                  <span>{t('receipt.total')}</span>
                   <span className="tabular-nums">{formatReceiptVnd(data.total)}</span>
                 </div>
                 {data.cashGiven !== undefined && (
                   <>
                     <div className="receipt-summary-row mt-1">
-                      <span>Tiền khách đưa</span>
+                      <span>{tr('Tiền khách đưa', 'Cash Tendered')}</span>
                       <span className="tabular-nums">{formatReceiptVnd(data.cashGiven)}</span>
                     </div>
                     <div className="receipt-summary-row">
-                      <span>Tiền thừa</span>
+                      <span>{tr('Tiền thừa', 'Change')}</span>
                       <span className="tabular-nums">
                         {formatReceiptVnd(data.changeDue ?? 0)}
                       </span>
@@ -211,31 +215,31 @@ export function ThermalReceiptPreviewModal({
                 )}
               </section>
 
-              <div className="receipt-status-box">ĐÃ THANH TOÁN</div>
+              <div className="receipt-status-box">{t('receipt.paid')}</div>
 
               <footer className="receipt-footer">
-                <p>Đổi size miễn phí trong 7 ngày</p>
-                <p>Cảm ơn quý khách &amp; hẹn gặp lại!</p>
-                <p>{data.website}</p>
+                <p>{t('receipt.freeExchange', { days: branding.exchangeDays || 7 })}</p>
+                <p>{t('receipt.thankYou')}</p>
+                <p>{branding.website || data.website}</p>
               </footer>
             </article>
           </div>
 
-          <div className="grid shrink-0 grid-cols-2 gap-2 border-t border-slate-200 bg-white px-4 py-3">
+          <div className="grid shrink-0 grid-cols-2 gap-2 border-t border-slate-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+              className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
             >
-              Đóng
+              {t('common.close')}
             </button>
             <button
               type="button"
               onClick={() => onPrint(paperSize)}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-bold text-white transition-colors hover:bg-slate-800"
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-bold text-white transition-colors hover:bg-slate-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
             >
-              <Printer className="h-4 w-4 shrink-0" aria-hidden="true" />
-              In bill ({spec.shortLabel})
+              <Printer className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              {t('ops.printReceipt')} ({spec.shortLabel})
             </button>
           </div>
         </div>

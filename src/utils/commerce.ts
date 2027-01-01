@@ -1,7 +1,9 @@
 import type { CartItem, LoyaltyTier, Order, OrderStatus, PaymentMethod, PaymentStatus, Product, Review, Voucher } from '../types';
+import type { AppLanguage } from './localeDetection';
 export type { LoyaltyTier } from '../types';
 
-export const FREE_SHIPPING_THRESHOLD = 499000;
+export const FREESHIP_THRESHOLD_VND = 499000;
+export const FREE_SHIPPING_THRESHOLD = FREESHIP_THRESHOLD_VND;
 export const STANDARD_SHIPPING_FEE = 30000;
 export const GIFT_WRAP_FEE = 25000;
 
@@ -12,6 +14,18 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   delivered: 'Đã giao thành công',
   cancelled: 'Đã hủy',
 };
+
+export const ORDER_STATUS_LABELS_EN: Record<OrderStatus, string> = {
+  pending: 'Pending',
+  confirmed: 'Confirmed',
+  shipping: 'Shipping',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
+};
+
+export function formatOrderStatusLabel(status: OrderStatus, lang: AppLanguage = 'vi'): string {
+  return lang === 'en' ? ORDER_STATUS_LABELS_EN[status] || status : ORDER_STATUS_LABELS[status] || status;
+}
 
 export const CUSTOMER_CANCEL_LOCKED_NOTE =
   'Đơn đã xác nhận — cần hỗ trợ đổi/hủy vui lòng liên hệ shop.';
@@ -32,9 +46,110 @@ export const CATEGORY_LABELS = {
   unisex: 'Unisex',
 } as const;
 
-export function formatVND(amount: number): string {
+export const CATEGORY_LABELS_EN = {
+  all: 'All',
+  men: 'Men',
+  women: 'Women',
+  unisex: 'Unisex',
+} as const;
+
+export function formatCategoryLabel(category: keyof typeof CATEGORY_LABELS, lang: AppLanguage = 'vi'): string {
+  return lang === 'en' ? CATEGORY_LABELS_EN[category] || category : CATEGORY_LABELS[category] || category;
+}
+
+export function formatVND(amount: number, lang: AppLanguage = 'vi'): string {
   const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
+  if (lang === 'en') {
+    return `${safe.toLocaleString('en-US')} VND`;
+  }
   return `${safe.toLocaleString('vi-VN')}₫`;
+}
+
+export const formatCurrency = formatVND;
+
+const COLOR_LABEL_EN_MAP: Record<string, string> = {
+  'mặc định': 'Default',
+  'mac dinh': 'Default',
+  'đen': 'Black',
+  'đen tuyền': 'Jet Black',
+  'đen khói': 'Charcoal Black',
+  'đen wash': 'Washed Black',
+  'trắng': 'White',
+  'trắng kem': 'Cream White',
+  'trắng sữa': 'Off-White',
+  'trắng ngà': 'Ivory White',
+  'xám': 'Grey',
+  'xám tiêu': 'Heather Grey',
+  'xám melange': 'Heather Grey',
+  'xám khói': 'Slate Grey',
+  'xám bạc': 'Silver Grey',
+  'xanh navy': 'Navy Blue',
+  'xanh đen': 'Dark Navy',
+  'xanh rêu': 'Olive Green',
+  'xanh dương': 'Cobalt Blue',
+  'be': 'Beige',
+  'kem': 'Cream',
+  'nâu': 'Brown',
+  'nâu đất': 'Earth Brown',
+  'đỏ đô': 'Burgundy',
+  'hồng': 'Pink',
+};
+
+export function formatColorLabel(color: string | undefined | null, lang: AppLanguage = 'vi'): string {
+  const trimmed = String(color || '').trim();
+  if (!trimmed) {
+    return lang === 'en' ? 'Default' : 'Mặc định';
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === 'mặc định' || lower === 'mac dinh') {
+    return lang === 'en' ? 'Default' : 'Mặc định';
+  }
+  if (lang === 'en') {
+    return COLOR_LABEL_EN_MAP[lower] || trimmed;
+  }
+  return trimmed;
+}
+
+export function localizeLoyaltyTier(tier: string, lang: AppLanguage = 'vi'): string {
+  if (lang !== 'en') return tier;
+  const t = tier.trim().toLowerCase();
+  if (t === 'kim cương' || t === 'diamond') return 'Diamond';
+  if (t === 'vàng' || t === 'gold') return 'Gold';
+  if (t === 'bạc' || t === 'silver') return 'Silver';
+  if (t === 'thành viên' || t === 'member') return 'Member';
+  return tier;
+}
+
+export function localizeComboLabel(label: string | undefined | null, lang: AppLanguage = 'vi'): string {
+  const raw = String(label || '').trim();
+  if (!raw || lang !== 'en') return raw;
+  return raw
+    .replace(/Combo\s+2\+?\s*áo\s*\((-\d+%)\)/gi, '2-Tee Combo ($1)')
+    .replace(/Combo\s+3\+\s*áo\s*\((-\d+%)\)/gi, '3+ Tee Combo ($1)')
+    .replace(/Combo\s+từ\s+3\s*áo\s*\((-\d+%)\)/gi, '3+ Tee Combo ($1)')
+    .replace(/Combo\s+3\s*áo\s*\((-\d+%)\)/gi, '3-Tee Combo ($1)')
+    .replace(/Giá sỉ\s+(\d+\+)\s*áo\s*\((-\d+%)\)/gi, 'Wholesale $1 Tees ($2)')
+    .replace(/Ưu đãi hạng\s+(.+)$/i, (_m, tier: string) => `${localizeLoyaltyTier(tier, 'en')} Member Perk`)
+    .replace(/\bFreeship\b/g, 'Free Shipping');
+}
+
+export function formatComboTierLabel(
+  combo: { label?: string | null; isWholesale: boolean; totalQty: number; discountPct: number },
+  lang: AppLanguage = 'vi',
+): string {
+  if (combo.discountPct > 0 && !combo.isWholesale) {
+    if (combo.totalQty >= 3) {
+      return lang === 'en'
+        ? `3+ Tee Combo (-${combo.discountPct}%)`
+        : `Combo từ 3 áo (-${combo.discountPct}%)`;
+    }
+    if (combo.totalQty === 2) {
+      return lang === 'en'
+        ? `2-Tee Combo (-${combo.discountPct}%)`
+        : `Combo 2 áo (-${combo.discountPct}%)`;
+    }
+  }
+  return localizeComboLabel(combo.label, lang);
 }
 
 export function slugifyCartItemId(productId: string, size: string, color: string): string {
@@ -88,15 +203,32 @@ export function evaluateVoucher(
   nowMs: number = Date.now(),
   shippingFeeBase: number = STANDARD_SHIPPING_FEE,
   context?: VoucherEvalContext,
+  lang: AppLanguage = 'vi',
 ): VoucherEvaluation {
+  const isEn = lang === 'en';
   if (!voucher) {
-    return { valid: false, reason: 'Mã giảm giá không tồn tại.', discount: 0, shippingDiscount: 0 };
+    return {
+      valid: false,
+      reason: isEn ? 'Voucher code not found.' : 'Mã giảm giá không tồn tại.',
+      discount: 0,
+      shippingDiscount: 0,
+    };
   }
   if (!voucher.active) {
-    return { valid: false, reason: 'Mã giảm giá hiện đã tạm ngưng.', discount: 0, shippingDiscount: 0 };
+    return {
+      valid: false,
+      reason: isEn ? 'This voucher is currently inactive.' : 'Mã giảm giá hiện đã tạm ngưng.',
+      discount: 0,
+      shippingDiscount: 0,
+    };
   }
   if (voucher.usedCount >= voucher.usageLimit) {
-    return { valid: false, reason: 'Mã giảm giá đã hết lượt sử dụng.', discount: 0, shippingDiscount: 0 };
+    return {
+      valid: false,
+      reason: isEn ? 'This voucher has reached its redemption limit.' : 'Mã giảm giá đã hết lượt sử dụng.',
+      discount: 0,
+      shippingDiscount: 0,
+    };
   }
   if (
     voucher.perUserLimit &&
@@ -106,23 +238,32 @@ export function evaluateVoucher(
   ) {
     return {
       valid: false,
-      reason: `Mỗi khách chỉ được dùng mã ${voucher.code} tối đa ${voucher.perUserLimit} lần.`,
+      reason: isEn
+        ? `Each customer can use code ${voucher.code} up to ${voucher.perUserLimit} time(s).`
+        : `Mỗi khách chỉ được dùng mã ${voucher.code} tối đa ${voucher.perUserLimit} lần.`,
       discount: 0,
       shippingDiscount: 0,
     };
   }
   const expiresMs = Date.parse(voucher.expiresAt);
   if (Number.isFinite(expiresMs) && expiresMs < nowMs) {
-    return { valid: false, reason: 'Mã giảm giá đã hết hạn.', discount: 0, shippingDiscount: 0 };
+    return {
+      valid: false,
+      reason: isEn ? 'This voucher has expired.' : 'Mã giảm giá đã hết hạn.',
+      discount: 0,
+      shippingDiscount: 0,
+    };
   }
   if (context?.cartItems && context.cartItems.length > 0) {
     if (voucher.scopeCategory && voucher.scopeCategory !== 'all') {
       const hasCat = context.cartItems.some((item) => item.category === voucher.scopeCategory);
       if (!hasCat) {
-        const catLabel = CATEGORY_LABELS[voucher.scopeCategory] || voucher.scopeCategory;
+        const catLabel = formatCategoryLabel(voucher.scopeCategory, lang);
         return {
           valid: false,
-          reason: `Mã ${voucher.code} chỉ áp dụng cho danh mục ${catLabel}.`,
+          reason: isEn
+            ? `Code ${voucher.code} applies only to the ${catLabel} category.`
+            : `Mã ${voucher.code} chỉ áp dụng cho danh mục ${catLabel}.`,
           discount: 0,
           shippingDiscount: 0,
         };
@@ -134,7 +275,9 @@ export function evaluateVoucher(
       if (!hasProd) {
         return {
           valid: false,
-          reason: `Mã ${voucher.code} không áp dụng cho các sản phẩm đang có trong giỏ.`,
+          reason: isEn
+            ? `Code ${voucher.code} does not apply to the items in your bag.`
+            : `Mã ${voucher.code} không áp dụng cho các sản phẩm đang có trong giỏ.`,
           discount: 0,
           shippingDiscount: 0,
         };
@@ -144,7 +287,9 @@ export function evaluateVoucher(
   if (subtotal < voucher.minOrderAmount) {
     return {
       valid: false,
-      reason: `Đơn tối thiểu ${formatVND(voucher.minOrderAmount)} để áp dụng mã ${voucher.code}.`,
+      reason: isEn
+        ? `Minimum order of ${formatVND(voucher.minOrderAmount, 'en')} required for code ${voucher.code}.`
+        : `Đơn tối thiểu ${formatVND(voucher.minOrderAmount, 'vi')} để áp dụng mã ${voucher.code}.`,
       discount: 0,
       shippingDiscount: 0,
     };
@@ -172,10 +317,17 @@ export interface WholesaleTierInfo {
   label: string;
 }
 
-export function getWholesaleTiers(pricing?: ShopPricingConfig): WholesaleTierInfo[] {
+export function getWholesaleTiers(pricing?: ShopPricingConfig, lang: AppLanguage = 'vi'): WholesaleTierInfo[] {
   const pct5 = Math.min(60, Math.max(0, pricing?.wholesale5DiscountPct ?? 20));
   const pct10 = Math.min(60, Math.max(0, pricing?.wholesale10DiscountPct ?? 25));
   const pct20 = Math.min(60, Math.max(0, pricing?.wholesale20DiscountPct ?? 30));
+  if (lang === 'en') {
+    return [
+      { minQty: 5, discountPct: pct5, label: `Wholesale 5+ Tees (-${pct5}%)` },
+      { minQty: 10, discountPct: pct10, label: `Wholesale 10+ Tees (-${pct10}%)` },
+      { minQty: 20, discountPct: pct20, label: `Wholesale 20+ Tees (-${pct20}%)` },
+    ];
+  }
   return [
     { minQty: 5, discountPct: pct5, label: `Giá sỉ 5+ áo (-${pct5}%)` },
     { minQty: 10, discountPct: pct10, label: `Giá sỉ 10+ áo (-${pct10}%)` },
@@ -203,15 +355,32 @@ export function computeComboDiscount(
   const pct10 = Math.min(60, Math.max(0, pricing?.wholesale10DiscountPct ?? 25));
   const pct20 = Math.min(60, Math.max(0, pricing?.wholesale20DiscountPct ?? 30));
 
+  const findNextTier = (minQtyExclusive: number, currentPct: number): { qty: number | null; pct: number | null } => {
+    const tiers: Array<[number, number]> = [
+      [2, pct2],
+      [3, pct3],
+      [5, pct5],
+      [10, pct10],
+      [20, pct20],
+    ];
+    for (const [qty, pct] of tiers) {
+      if (qty > minQtyExclusive && pct > currentPct) {
+        return { qty, pct };
+      }
+    }
+    return { qty: null, pct: null };
+  };
+
   if (subtotal <= 0 || totalQty <= 0) {
+    const next = findNextTier(0, 0);
     return {
       discount: 0,
       label: '',
       totalQty: 0,
       isWholesale: false,
       discountPct: 0,
-      nextTierQty: pct2 > 0 ? 2 : 5,
-      nextTierPct: pct2 > 0 ? pct2 : pct5,
+      nextTierQty: next.qty,
+      nextTierPct: next.pct,
     };
   }
 
@@ -227,57 +396,62 @@ export function computeComboDiscount(
     };
   }
   if (totalQty >= 10 && pct10 > 0) {
+    const next = findNextTier(10, pct10);
     return {
       discount: Math.round(subtotal * (pct10 / 100)),
       label: `Giá sỉ 10+ áo (-${pct10}%)`,
       totalQty,
       isWholesale: true,
       discountPct: pct10,
-      nextTierQty: pct20 > pct10 ? 20 : null,
-      nextTierPct: pct20 > pct10 ? pct20 : null,
+      nextTierQty: next.qty,
+      nextTierPct: next.pct,
     };
   }
   if (totalQty >= 5 && pct5 > 0) {
+    const next = findNextTier(5, pct5);
     return {
       discount: Math.round(subtotal * (pct5 / 100)),
       label: `Giá sỉ 5+ áo (-${pct5}%)`,
       totalQty,
       isWholesale: true,
       discountPct: pct5,
-      nextTierQty: pct10 > pct5 ? 10 : null,
-      nextTierPct: pct10 > pct5 ? pct10 : null,
+      nextTierQty: next.qty,
+      nextTierPct: next.pct,
     };
   }
   if (totalQty >= 3 && pct3 > 0) {
+    const next = findNextTier(3, pct3);
     return {
       discount: Math.round(subtotal * (pct3 / 100)),
       label: `Combo 3+ áo (-${pct3}%)`,
       totalQty,
       isWholesale: false,
       discountPct: pct3,
-      nextTierQty: pct5 > pct3 ? 5 : null,
-      nextTierPct: pct5 > pct3 ? pct5 : null,
+      nextTierQty: next.qty,
+      nextTierPct: next.pct,
     };
   }
-  if (totalQty === 2 && pct2 > 0) {
+  if (totalQty >= 2 && pct2 > 0) {
+    const next = findNextTier(totalQty, pct2);
     return {
       discount: Math.round(subtotal * (pct2 / 100)),
-      label: `Combo 2 áo (-${pct2}%)`,
+      label: totalQty === 2 ? `Combo 2 áo (-${pct2}%)` : `Combo 2+ áo (-${pct2}%)`,
       totalQty,
       isWholesale: false,
       discountPct: pct2,
-      nextTierQty: pct3 > pct2 ? 3 : pct5 > pct2 ? 5 : null,
-      nextTierPct: pct3 > pct2 ? pct3 : pct5 > pct2 ? pct5 : null,
+      nextTierQty: next.qty,
+      nextTierPct: next.pct,
     };
   }
+  const next = findNextTier(totalQty, 0);
   return {
     discount: 0,
     label: '',
     totalQty,
     isWholesale: false,
     discountPct: 0,
-    nextTierQty: pct2 > 0 ? 2 : pct5 > 0 ? 5 : null,
-    nextTierPct: pct2 > 0 ? pct2 : pct5 > 0 ? pct5 : null,
+    nextTierQty: next.qty,
+    nextTierPct: next.pct,
   };
 }
 
@@ -429,20 +603,30 @@ export interface CheckoutValidationErrors {
   shippingAddress?: string;
 }
 
-export function validateCheckoutForm(input: CheckoutFormInput): CheckoutValidationErrors {
+export function validateCheckoutForm(
+  input: CheckoutFormInput,
+  lang: AppLanguage = 'vi',
+): CheckoutValidationErrors {
+  const isEn = lang === 'en';
   const errors: CheckoutValidationErrors = {};
   const name = input.customerName.trim();
   const phone = input.customerPhone.replace(/\s+/g, '');
   const address = input.shippingAddress.trim();
 
   if (name.length < 2) {
-    errors.customerName = 'Vui lòng nhập họ tên người nhận (tối thiểu 2 ký tự).';
+    errors.customerName = isEn
+      ? 'Please enter recipient full name (at least 2 characters).'
+      : 'Vui lòng nhập họ tên người nhận (tối thiểu 2 ký tự).';
   }
   if (!/^(0|\+84)[0-9]{8,10}$/.test(phone)) {
-    errors.customerPhone = 'Số điện thoại không hợp lệ (VD: 0912345678).';
+    errors.customerPhone = isEn
+      ? 'Invalid phone number (e.g. 0912345678).'
+      : 'Số điện thoại không hợp lệ (VD: 0912345678).';
   }
   if (address.length < 8) {
-    errors.shippingAddress = 'Vui lòng nhập địa chỉ giao hàng đầy đủ.';
+    errors.shippingAddress = isEn
+      ? 'Please enter your complete shipping address.'
+      : 'Vui lòng nhập địa chỉ giao hàng đầy đủ.';
   }
   return errors;
 }
@@ -790,30 +974,32 @@ export function generateReferralCode(uid: string): string {
 export interface AdminPermissionOption {
   id: string;
   label: string;
+  labelEn: string;
   group: 'Bán hàng' | 'Kho & Sản phẩm' | 'Nội dung & Đánh giá' | 'Nhân sự & Hệ thống';
+  groupEn: 'Sales' | 'Inventory & Products' | 'Content & Reviews' | 'HR & System';
 }
 
 export const ADMIN_PERMISSION_SECTIONS: AdminPermissionOption[] = [
-  { id: 'analytics', label: 'Tổng quan & Lãi lỗ', group: 'Bán hàng' },
-  { id: 'orders', label: 'Quản lý đơn hàng', group: 'Bán hàng' },
-  { id: 'pos', label: 'Bán tại quầy (POS)', group: 'Bán hàng' },
-  { id: 'returns', label: 'Đổi size / Trả hàng', group: 'Bán hàng' },
-  { id: 'uniforms', label: 'Đặt đồng phục & Sỉ', group: 'Bán hàng' },
-  { id: 'vouchers', label: 'Voucher & Flash Sale', group: 'Bán hàng' },
-  { id: 'gift_cards', label: 'Thẻ quà tặng', group: 'Bán hàng' },
-  { id: 'kol', label: 'Quản lý KOL / CTV', group: 'Bán hàng' },
-  { id: 'products', label: 'Sản phẩm & Kho', group: 'Kho & Sản phẩm' },
-  { id: 'homepage', label: 'Nội dung trang chủ', group: 'Nội dung & Đánh giá' },
-  { id: 'articles', label: 'Bài viết & Tạp chí', group: 'Nội dung & Đánh giá' },
-  { id: 'reviews', label: 'Đánh giá sản phẩm', group: 'Nội dung & Đánh giá' },
-  { id: 'crm', label: 'Khách hàng (CRM)', group: 'Nội dung & Đánh giá' },
-  { id: 'notifications', label: 'Nhắc hàng & ZNS/Email', group: 'Nội dung & Đánh giá' },
-  { id: 'support', label: 'Hội thoại & Tin nhắn nhanh', group: 'Nội dung & Đánh giá' },
-  { id: 'checklist', label: 'Checklist vận hành', group: 'Nhân sự & Hệ thống' },
-  { id: 'hr', label: 'Nhân sự, Lương & Phân quyền', group: 'Nhân sự & Hệ thống' },
-  { id: 'extensions', label: 'Tiện ích & Workspace', group: 'Nhân sự & Hệ thống' },
-  { id: 'audit', label: 'Nhật ký quản trị', group: 'Nhân sự & Hệ thống' },
-  { id: 'shop', label: 'Cài đặt shop', group: 'Nhân sự & Hệ thống' },
+  { id: 'analytics', label: 'Tổng quan & Lãi lỗ', labelEn: 'Overview & P&L', group: 'Bán hàng', groupEn: 'Sales' },
+  { id: 'orders', label: 'Quản lý đơn hàng', labelEn: 'Order Management', group: 'Bán hàng', groupEn: 'Sales' },
+  { id: 'pos', label: 'Bán tại quầy (POS)', labelEn: 'Point of Sale (POS)', group: 'Bán hàng', groupEn: 'Sales' },
+  { id: 'returns', label: 'Đổi size / Trả hàng', labelEn: 'Exchanges & Returns', group: 'Bán hàng', groupEn: 'Sales' },
+  { id: 'uniforms', label: 'Đặt đồng phục & Sỉ', labelEn: 'Uniforms & Wholesale', group: 'Bán hàng', groupEn: 'Sales' },
+  { id: 'vouchers', label: 'Voucher & Flash Sale', labelEn: 'Vouchers & Flash Sales', group: 'Bán hàng', groupEn: 'Sales' },
+  { id: 'gift_cards', label: 'Thẻ quà tặng', labelEn: 'Gift Cards', group: 'Bán hàng', groupEn: 'Sales' },
+  { id: 'kol', label: 'Quản lý KOL / CTV', labelEn: 'KOL & Affiliates', group: 'Bán hàng', groupEn: 'Sales' },
+  { id: 'products', label: 'Sản phẩm & Kho', labelEn: 'Products & Inventory', group: 'Kho & Sản phẩm', groupEn: 'Inventory & Products' },
+  { id: 'homepage', label: 'Nội dung trang chủ', labelEn: 'Homepage CMS', group: 'Nội dung & Đánh giá', groupEn: 'Content & Reviews' },
+  { id: 'articles', label: 'Bài viết & Tạp chí', labelEn: 'Articles & Journal', group: 'Nội dung & Đánh giá', groupEn: 'Content & Reviews' },
+  { id: 'reviews', label: 'Đánh giá sản phẩm', labelEn: 'Product Reviews', group: 'Nội dung & Đánh giá', groupEn: 'Content & Reviews' },
+  { id: 'crm', label: 'Khách hàng (CRM)', labelEn: 'Customers (CRM)', group: 'Nội dung & Đánh giá', groupEn: 'Content & Reviews' },
+  { id: 'notifications', label: 'Nhắc hàng & ZNS/Email', labelEn: 'Restock & ZNS/Email', group: 'Nội dung & Đánh giá', groupEn: 'Content & Reviews' },
+  { id: 'support', label: 'Hội thoại & Tin nhắn nhanh', labelEn: 'Support & Quick Replies', group: 'Nội dung & Đánh giá', groupEn: 'Content & Reviews' },
+  { id: 'checklist', label: 'Checklist vận hành', labelEn: 'Operations Checklist', group: 'Nhân sự & Hệ thống', groupEn: 'HR & System' },
+  { id: 'hr', label: 'Nhân sự, Lương & Phân quyền', labelEn: 'HR, Payroll & Permissions', group: 'Nhân sự & Hệ thống', groupEn: 'HR & System' },
+  { id: 'extensions', label: 'Tiện ích & Workspace', labelEn: 'Extensions & Workspace', group: 'Nhân sự & Hệ thống', groupEn: 'HR & System' },
+  { id: 'audit', label: 'Nhật ký quản trị', labelEn: 'Admin Audit Log', group: 'Nhân sự & Hệ thống', groupEn: 'HR & System' },
+  { id: 'shop', label: 'Cài đặt shop', labelEn: 'Shop Settings', group: 'Nhân sự & Hệ thống', groupEn: 'HR & System' },
 ];
 
 export const VALID_PERMISSION_SECTION_IDS = new Set(ADMIN_PERMISSION_SECTIONS.map((s) => s.id));
@@ -836,25 +1022,29 @@ export const DEFAULT_MANAGER_SECTIONS = ADMIN_PERMISSION_SECTIONS.map((s) => s.i
 
 export const ROLE_PERMISSION_PRESETS: Record<
   'cashier' | 'packer' | 'support' | 'manager',
-  { label: string; roleTitle: 'staff' | 'manager'; sections: string[] }
+  { label: string; labelEn: string; roleTitle: 'staff' | 'manager'; sections: string[] }
 > = {
   cashier: {
     label: 'Thu ngân / Bán hàng',
+    labelEn: 'Cashier / Sales',
     roleTitle: 'staff',
     sections: ['orders', 'pos', 'returns', 'vouchers', 'gift_cards', 'crm', 'checklist', 'hr'],
   },
   packer: {
     label: 'Kho / Đóng gói',
+    labelEn: 'Warehouse / Packing',
     roleTitle: 'staff',
     sections: ['orders', 'products', 'returns', 'uniforms', 'checklist', 'hr'],
   },
   support: {
     label: 'CSKH / Chăm sóc khách',
+    labelEn: 'Customer Support',
     roleTitle: 'staff',
     sections: ['orders', 'returns', 'crm', 'notifications', 'reviews', 'support', 'checklist', 'hr'],
   },
   manager: {
     label: 'Quản lý vận hành',
+    labelEn: 'Operations Manager',
     roleTitle: 'manager',
     sections: DEFAULT_MANAGER_SECTIONS,
   },
@@ -1471,14 +1661,15 @@ export function getOrderTimestampValue(order: Order): number {
   return getOrderTimestampMs(order);
 }
 
-export function formatPaymentMethodLabel(method: PaymentMethod): string {
+export function formatPaymentMethodLabel(method: PaymentMethod, lang: AppLanguage = 'vi'): string {
+  const isEn = lang === 'en';
   switch (method) {
     case 'vietqr':
-      return 'VietQR (TK 1)';
+      return isEn ? 'VietQR (Bank 1)' : 'VietQR (TK 1)';
     case 'bank2':
-      return 'Chuyển khoản (TK 2)';
+      return isEn ? 'Bank Transfer (Bank 2)' : 'Chuyển khoản (TK 2)';
     case 'card':
-      return 'Thẻ Online';
+      return isEn ? 'Online Card' : 'Thẻ Online';
     case 'cod':
     default:
       return 'COD';

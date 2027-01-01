@@ -14,8 +14,19 @@ import {
 
 const PASSCODE_FILE_PATH = path.resolve(env.dataDir, 'admin-passcode.json');
 const GATE_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+const AUTH_FETCH_TIMEOUT_MS = 6_000;
 export const MAX_PASSCODE_ATTEMPTS = 5;
 export const PASSCODE_LOCKOUT_MS = 10 * 60 * 1000;
+
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = AUTH_FETCH_TIMEOUT_MS): Promise<globalThis.Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 let cachedPasscodeRecord: StoredPasscodeRecord | null | undefined;
 export const passcodeAttempts = new Map<string, PasscodeAttemptState>();
@@ -251,7 +262,7 @@ export async function verifyOwnerFirebaseToken(authHeader: unknown): Promise<Aut
     return { ok: false, error: 'Không thể xác minh phiên đăng nhập Firebase.' };
   }
   try {
-    const resp = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`, {
+    const resp = await fetchWithTimeout(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ idToken }),
@@ -292,7 +303,7 @@ export async function verifyCustomerFirebaseToken(
     return { ok: false, error: 'Không thể xác minh phiên đăng nhập Firebase.' };
   }
   try {
-    const resp = await fetch(
+    const resp = await fetchWithTimeout(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
@@ -333,7 +344,7 @@ export async function verifyAdminRequest(
     const apiKey = typeof cfg.apiKey === 'string' ? cfg.apiKey : '';
     if (idToken && apiKey) {
       try {
-        const resp = await fetch(
+        const resp = await fetchWithTimeout(
           `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
           {
             method: 'POST',
@@ -370,7 +381,7 @@ export async function verifyAdminRequest(
               try {
                 const emailHash = crypto.createHash('sha256').update(emailLower).digest('hex');
                 const hrDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/hrEmployees/${emailHash}`;
-                const hrDocResp = await fetch(hrDocUrl, { headers: { Authorization: `Bearer ${idToken}` } });
+                const hrDocResp = await fetchWithTimeout(hrDocUrl, { headers: { Authorization: `Bearer ${idToken}` } });
                 if (hrDocResp.ok) {
                   const hrJson = (await hrDocResp.json().catch(() => ({}))) as {
                     fields?: Record<string, Record<string, unknown>>;
@@ -410,7 +421,7 @@ export async function verifyAdminRequest(
 
             if (projectId) {
               const adminUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/admins/${encodeURIComponent(u.localId)}`;
-              const adminResp = await fetch(adminUrl, { headers: { Authorization: `Bearer ${idToken}` } });
+              const adminResp = await fetchWithTimeout(adminUrl, { headers: { Authorization: `Bearer ${idToken}` } });
               if (adminResp.ok) {
                 const docJson = (await adminResp.json().catch(() => ({}))) as {
                   fields?: {
@@ -420,12 +431,15 @@ export async function verifyAdminRequest(
                   };
                 };
                 const roleTitle = normalizePortalRole(docJson.fields?.roleTitle?.stringValue);
+                const hasSectionsField = Boolean(docJson.fields?.allowedSections?.arrayValue);
                 const rawSections = docJson.fields?.allowedSections?.arrayValue?.values;
                 const allowedSections =
                   roleTitle === 'owner'
                     ? null
-                    : Array.isArray(rawSections)
-                      ? rawSections.map((v) => v?.stringValue || '').filter(Boolean)
+                    : hasSectionsField
+                      ? (Array.isArray(rawSections)
+                          ? rawSections.map((v) => v?.stringValue || '').filter(Boolean)
+                          : [])
                       : null;
                 return {
                   ok: true,
@@ -433,7 +447,7 @@ export async function verifyAdminRequest(
                   uid: u.localId,
                   displayName: docJson.fields?.displayName?.stringValue || fallbackName,
                   roleTitle,
-                  allowedSections: allowedSections && allowedSections.length > 0 ? allowedSections : null,
+                  allowedSections,
                 };
               }
             }

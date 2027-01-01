@@ -18,6 +18,22 @@ export const EXPENSE_CATEGORY_LABELS: Record<AdminExpenseCategory, string> = {
   other: 'Chi phí khác',
 };
 
+export const EXPENSE_CATEGORY_LABELS_EN: Record<AdminExpenseCategory, string> = {
+  ads_facebook: 'Facebook Ads',
+  ads_tiktok: 'TikTok Ads',
+  ads_google: 'Google Ads',
+  packaging: 'Packaging / Gift Box',
+  shipping_subsidy: 'Shipping Subsidy',
+  other: 'Other Expenses',
+};
+
+export function getExpenseCategoryLabel(
+  category: AdminExpenseCategory,
+  language: 'vi' | 'en' = 'vi',
+): string {
+  return language === 'en' ? EXPENSE_CATEGORY_LABELS_EN[category] : EXPENSE_CATEGORY_LABELS[category];
+}
+
 export const CUSTOMER_TAG_PRESETS = [
   'Khách VIP',
   'Khách sỉ',
@@ -43,14 +59,15 @@ export function sanitizeCustomerTags(tags: unknown): string[] {
 
 export function getNextOrderStatus(
   status: OrderStatus,
+  language: 'vi' | 'en' = 'vi',
 ): { status: OrderStatus; label: string } | null {
   switch (status) {
     case 'pending':
-      return { status: 'confirmed', label: 'Xác nhận →' };
+      return { status: 'confirmed', label: language === 'en' ? 'Confirm →' : 'Xác nhận →' };
     case 'confirmed':
-      return { status: 'shipping', label: 'Giao hàng →' };
+      return { status: 'shipping', label: language === 'en' ? 'Ship →' : 'Giao hàng →' };
     case 'shipping':
-      return { status: 'delivered', label: 'Hoàn tất →' };
+      return { status: 'delivered', label: language === 'en' ? 'Deliver →' : 'Hoàn tất →' };
     default:
       return null;
   }
@@ -227,8 +244,24 @@ export interface DailyDigestInput {
   lowStockVariantCount: number;
 }
 
-export function buildDailyDigestText(input: DailyDigestInput): string {
+export function buildDailyDigestText(
+  input: DailyDigestInput,
+  language: 'vi' | 'en' = 'vi',
+): string {
   const fmt = (n: number) => `${Math.round(n).toLocaleString('vi-VN')}đ`;
+  if (language === 'en') {
+    return [
+      `[${input.brandName}] DAILY SUMMARY — ${input.dateLabel}`,
+      `• New orders today: ${input.todayOrdersCount}`,
+      `• Today revenue: ${fmt(input.todayRevenue)}`,
+      `• Total expenses (Ads/Packaging/Other): ${fmt(input.totalExpenses)}`,
+      `• Net profit: ${fmt(input.trueNetProfit)}`,
+      `• Pending confirmation: ${input.pendingOrdersCount}`,
+      `• High-risk COD alerts: ${input.highRiskCodCount}`,
+      `• Uniform quote requests pending: ${input.pendingUniformsCount}`,
+      `• Low-stock variants: ${input.lowStockVariantCount}`,
+    ].join('\n');
+  }
   return [
     `[${input.brandName}] BÁO CÁO NHANH NGÀY ${input.dateLabel}`,
     `• Đơn mới hôm nay: ${input.todayOrdersCount} đơn`,

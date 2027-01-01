@@ -90,3 +90,24 @@ export function resolveKolTabBadge(
   if (tabId === 'overview') return Math.max(0, counts.notificationsCount);
   return 0;
 }
+
+const KOL_TAB_LABELS_EN: Record<KolDashboardTabId, { label: string; shortLabel: string }> = {
+  overview: { label: 'Overview', shortLabel: 'Overview' },
+  orders: { label: 'Orders', shortLabel: 'Orders' },
+  payout: { label: 'Payouts', shortLabel: 'Payouts' },
+  mediakit: { label: 'Media Kit', shortLabel: 'Media' },
+  settings: { label: 'Settings', shortLabel: 'Settings' },
+};
+
+export function getKolTabLabel(
+  tabId: KolDashboardTabId,
+  language: 'vi' | 'en' = 'vi',
+  short = false,
+): string {
+  if (language === 'en') {
+    return short ? KOL_TAB_LABELS_EN[tabId].shortLabel : KOL_TAB_LABELS_EN[tabId].label;
+  }
+  const found = KOL_NAV_ITEMS.find((item) => item.id === tabId);
+  if (!found) return tabId;
+  return short ? found.shortLabel : found.label;
+}

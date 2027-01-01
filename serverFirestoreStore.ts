@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { applicationDefault, cert, getApp, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { logger } from './server/middleware/logger';
 
 export type ServerStorageMode = 'firestore' | 'local_fallback';
 
@@ -206,9 +207,10 @@ export async function initFirestoreStorage(): Promise<ServerStorageHealth> {
       firestoreConnected = true;
       storageMode = 'firestore';
       lastError = null;
-      console.log(
-        `[Cloud Firestore] Kết nối thành công (project=${resolvedProjectId}, database=${resolvedDatabaseId}).`,
-      );
+      logger.info('firestore', 'Kết nối Cloud Firestore thành công', {
+        projectId: resolvedProjectId,
+        databaseId: resolvedDatabaseId,
+      });
     } catch (err) {
       firestoreConnected = false;
       storageMode = 'local_fallback';

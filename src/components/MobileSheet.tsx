@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { useI18n } from '../contexts/LanguageContext';
 import { BodyPortal } from './BodyPortal';
 
 interface MobileSheetProps {
@@ -19,6 +20,7 @@ export function MobileSheet({
   children,
   footer,
 }: MobileSheetProps) {
+  const { tr } = useI18n();
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -42,28 +44,28 @@ export function MobileSheet({
         }}
       >
         <div
-          className="soi-sheet-in box-border flex max-h-[calc(100dvh-env(safe-area-inset-top,0px)-1rem)] w-full max-w-[100vw] flex-col overflow-hidden rounded-t-3xl border border-[#E3DDD2] bg-white shadow-2xl sm:max-h-[86dvh] sm:max-w-lg sm:rounded-2xl"
+          className="soi-sheet-in box-border flex max-h-[calc(100dvh-env(safe-area-inset-top,0px)-1rem)] w-full max-w-[100vw] flex-col overflow-hidden rounded-t-3xl border border-[#E3DDD2] bg-white shadow-2xl dark:border-[#27272A] dark:bg-[#111113] sm:max-h-[86dvh] sm:max-w-lg sm:rounded-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="shrink-0 border-b border-[#E4E4E0] bg-[#FAF8F4] px-4 pb-3 pt-2.5 sm:px-5 sm:pt-4">
+          <div className="shrink-0 border-b border-[#E4E4E0] bg-[#FAF8F4] px-4 pb-3 pt-2.5 dark:border-[#27272A] dark:bg-[#18181B] sm:px-5 sm:pt-4">
             <div
               aria-hidden="true"
-              className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-[#D4D4CF] sm:hidden"
+              className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-[#D4D4CF] dark:bg-zinc-700 sm:hidden"
             />
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <h2 className="break-words font-display text-base font-bold leading-snug text-[#141413] sm:text-lg">
+                <h2 className="break-words font-display text-base font-bold leading-snug text-[#141413] dark:text-[#FAFAFA] sm:text-lg">
                   {title}
                 </h2>
                 {subtitle && (
-                  <p className="mt-0.5 break-words text-xs text-[#52525B]">{subtitle}</p>
+                  <p className="mt-0.5 break-words text-xs text-[#52525B] dark:text-[#A1A1AA]">{subtitle}</p>
                 )}
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                aria-label={`Đóng ${title}`}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413]"
+                aria-label={tr(`Đóng ${title}`, `Close ${title}`)}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E4E4E0] bg-white text-[#141413] hover:border-[#141413] dark:border-[#27272A] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:border-zinc-500"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -75,7 +77,7 @@ export function MobileSheet({
           </div>
 
           {footer && (
-            <div className="box-border shrink-0 border-t border-[#E4E4E0] bg-[#FAF8F4] px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:px-5">
+            <div className="box-border shrink-0 border-t border-[#E4E4E0] bg-[#FAF8F4] px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] dark:border-[#27272A] dark:bg-[#18181B] sm:px-5">
               {footer}
             </div>
           )}

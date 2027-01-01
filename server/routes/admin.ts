@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { GoogleGenAI } from '@google/genai';
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import type {
   CustomerNotificationEvent,
   Order,
@@ -13,7 +13,7 @@ import type {
   SizeOption,
 } from '../../src/types';
 import { normalizePhoneForLookup } from '../../src/utils/commerce';
-import { env, resolvePublicStoreUrl } from '../config/env';
+import { env, getIntegrationsConfig, resolvePublicStoreUrl } from '../config/env';
 import {
   getPasscodeSource,
   MAX_PASSCODE_ATTEMPTS,
@@ -24,16 +24,20 @@ import {
   signAdminGateToken,
   verifyAdminGateToken,
   verifyAdminRequest,
+  verifyCustomerFirebaseToken,
   verifyOwnerFirebaseToken,
   verifyPasscodeCandidate,
   writeStoredPasscode,
 } from '../middleware/authGuard';
+import { logger } from '../middleware/logger';
 import { uploadRateLimiter } from '../middleware/rateLimiter';
 import {
   deleteCollectionDoc,
   ensureHydratedFromFirestore,
   getAuthoritativeShopInfo,
+  getCollectionDoc,
   getCollectionDocs,
+  getFirestoreOrderDoc,
   getStorageHealth,
   invalidateShopInfoCache,
   isFirestoreConnected,
@@ -45,6 +49,7 @@ import { cleanupDemoExtensionsData } from '../../serverExtensions';
 import {
   customerNotificationLogsStore,
   getOrderEmailLogs,
+  guestOrdersStore,
   restockAlertsStore,
   saveCustomerNotifications,
   saveRestockAlerts,
@@ -56,16 +61,32 @@ import {
   isValidCustomerEmail,
   resolveDepartmentSender,
   resolveEmailDepartment,
+  selectMatchingRestockAlertIds,
   sendRestockAlertEmail,
   sendTransactionalEmail,
 } from '../services/emailService';
 import { runDailyBirthdayCheck } from '../services/birthdayService';
 import {
   getDailySummaryStatus,
+  getVietnamClock,
+  isValidReportEmail,
+  resolveReportTriggerType,
   runDailySummaryReport,
   saveDailySummarySettings,
+  verifyCronRequestSecret,
   verifyCronSecretHeader,
+  type ReportSettingsPatch,
 } from '../services/dailySummaryService';
+import {
+  getIsoWeekRangeInfo,
+  getMonthRangeInfo,
+  isLastDayOfMonthInVietnam,
+  isSundayInVietnam,
+  maybeRunDuePeriodReports,
+  runPeriodReport,
+  type PeriodReportRunResult,
+  type PeriodReportScope,
+} from '../services/periodReportService';
 import {
   createOrderId,
   detectImageExtension,
@@ -123,6 +144,13 @@ export function createAdminRouter(params: {
     });
   });
 
+  router.get('/api/config/integrations', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.json(getIntegrationsConfig());
+  });
+
   router.get('/api/notifications/in-app', async (req, res) => {
     const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
     if (!adminCheck.ok) {
@@ -148,11 +176,12 @@ export function createAdminRouter(params: {
     res.json({ ok: true, updatedCount });
   });
 
-  router.get('/api/system/storage-health', async (_req, res) => {
+  router.get('/api/system/storage-health', async (req, res) => {
     await ensureHydratedFromFirestore();
     const health = getStorageHealth();
     const emailCfg = getServerEmailConfig();
     const shopInfo = await getAuthoritativeShopInfo();
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.json({
       storageMode: health.storageMode,
@@ -187,7 +216,7 @@ export function createAdminRouter(params: {
       emailProvider: emailCfg.emailProvider,
       activeTheme: shopInfo.defaultTheme || 'y2k',
       brandName: shopInfo.brandName || 'SỢI STORE',
-      lastError: health.lastError,
+      lastError: adminCheck.ok ? health.lastError : null,
     });
   });
 
@@ -456,37 +485,98 @@ export function createAdminRouter(params: {
     const itemsSummary = typeof body.itemsSummary === 'string' ? body.itemsSummary.trim().slice(0, 200) : '';
     const total = Number(body.total || 0);
 
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    const customerCheck = adminCheck.ok
+      ? { ok: false as const }
+      : await verifyCustomerFirebaseToken(req.headers.authorization);
+
     if (kind === 'new_order' && orderId) {
+      let existingOrder: Order | null = null;
+      if (isFirestoreConnected()) {
+        existingOrder = await getFirestoreOrderDoc(orderId);
+      }
+      if (!existingOrder) {
+        const guestMatch = guestOrdersStore.find(
+          (g) => g.order.id === orderId || (orderCode && g.order.orderCode.toUpperCase() === orderCode.toUpperCase()),
+        );
+        existingOrder = guestMatch?.order || null;
+      }
+
+      if (isFirestoreConnected() && !existingOrder && !adminCheck.ok) {
+        res.status(404).json({ ok: false, error: 'Không tìm thấy đơn hàng hợp lệ để gửi thông báo.' });
+        return;
+      }
+
+      if (existingOrder && !adminCheck.ok) {
+        const isOwnerUid = Boolean(customerCheck.ok && customerCheck.uid && existingOrder.userId === customerCheck.uid);
+        const matchesGuestContact = Boolean(
+          orderCode &&
+            existingOrder.orderCode.toUpperCase() === orderCode.toUpperCase() &&
+            customerPhone &&
+            normalizePhoneForLookup(existingOrder.customerPhone) === normalizePhoneForLookup(customerPhone),
+        );
+        if (!isOwnerUid && !matchesGuestContact) {
+          res.status(403).json({ ok: false, error: 'Không có quyền gửi thông báo cho đơn hàng này.' });
+          return;
+        }
+      }
+
+      const authOrder = existingOrder;
       const payload = buildOrderApprovalTelegramPayload({
-        orderId,
-        orderCode: orderCode || orderId,
-        customerName,
-        customerPhone,
-        customerEmail: customerEmail || undefined,
-        total,
-        paymentMethod: typeof body.paymentMethod === 'string' ? body.paymentMethod : 'cod',
-        paymentStatus: typeof body.paymentStatus === 'string' ? body.paymentStatus : 'unpaid',
+        orderId: authOrder?.id || orderId,
+        orderCode: authOrder?.orderCode || orderCode || orderId,
+        customerName: authOrder?.customerName || customerName,
+        customerPhone: authOrder?.customerPhone || customerPhone,
+        customerEmail: authOrder?.customerEmail || customerEmail || undefined,
+        total: authOrder ? authOrder.total : total,
+        paymentMethod: authOrder?.paymentMethod || (typeof body.paymentMethod === 'string' ? body.paymentMethod : 'cod'),
+        paymentStatus: authOrder?.paymentStatus || (typeof body.paymentStatus === 'string' ? body.paymentStatus : 'unpaid'),
         itemsSummary: itemsSummary || undefined,
-        shippingAddress: shippingAddress || undefined,
+        shippingAddress: authOrder?.shippingAddress || shippingAddress || undefined,
         brandName: shopInfo.brandName || 'SỢI STORE',
       });
       const sent = await sendTelegramApprovalMessage(payload.text, payload.replyMarkup, shopInfo);
       if (sent.sent) {
-        void updateFirestoreOrderFields(orderId, {
-          telegramChatId: sent.chatId,
-          telegramMessageId: sent.messageId,
-        });
+        if (authOrder) {
+          void updateFirestoreOrderFields(authOrder.id || orderId, {
+            telegramChatId: sent.chatId,
+            telegramMessageId: sent.messageId,
+          });
+        }
         res.json({ ok: true, sentTelegram: true, sentWebhook: false });
         return;
       }
     }
 
     if (kind === 'return_request' && requestId) {
+      const existingRma = isFirestoreConnected()
+        ? await getCollectionDoc<{ id?: string; userId?: string; orderCode?: string; customerPhone?: string }>(
+            'returnRequests',
+            requestId,
+          )
+        : null;
+      if (isFirestoreConnected() && !existingRma && !adminCheck.ok) {
+        res.status(404).json({ ok: false, error: 'Không tìm thấy yêu cầu đổi/trả hợp lệ.' });
+        return;
+      }
+      if (existingRma && !adminCheck.ok) {
+        const isOwnerUid = Boolean(customerCheck.ok && customerCheck.uid && existingRma.userId === customerCheck.uid);
+        const matchesPhone = Boolean(
+          customerPhone &&
+            existingRma.customerPhone &&
+            normalizePhoneForLookup(existingRma.customerPhone) === normalizePhoneForLookup(customerPhone),
+        );
+        if (!isOwnerUid && !matchesPhone) {
+          res.status(403).json({ ok: false, error: 'Không có quyền gửi thông báo cho yêu cầu đổi/trả này.' });
+          return;
+        }
+      }
+
       const payload = buildReturnApprovalTelegramPayload({
         id: requestId,
-        orderCode: orderCode || requestId,
+        orderCode: existingRma?.orderCode || orderCode || requestId,
         customerName,
-        customerPhone,
+        customerPhone: existingRma?.customerPhone || customerPhone,
         type: body.returnType === 'return' ? 'return' : 'exchange',
         requestedSize: typeof body.requestedSize === 'string' ? body.requestedSize.trim().slice(0, 16) : undefined,
         itemSummary: itemsSummary || undefined,
@@ -495,13 +585,20 @@ export function createAdminRouter(params: {
       });
       const sent = await sendTelegramApprovalMessage(payload.text, payload.replyMarkup, shopInfo);
       if (sent.sent) {
-        void setCollectionDoc('returnRequests', requestId, {
-          telegramChatId: sent.chatId,
-          telegramMessageId: sent.messageId,
-        }, true);
+        if (existingRma) {
+          void setCollectionDoc('returnRequests', requestId, {
+            telegramChatId: sent.chatId,
+            telegramMessageId: sent.messageId,
+          }, true);
+        }
         res.json({ ok: true, sentTelegram: true, sentWebhook: false });
         return;
       }
+    }
+
+    if (!adminCheck.ok && !customerCheck.ok && !orderId && !requestId) {
+      res.status(401).json({ ok: false, error: 'Yêu cầu xác thực để gửi thông báo đơn hàng.' });
+      return;
     }
 
     const title =
@@ -723,95 +820,437 @@ export function createAdminRouter(params: {
     res.json({ ok: true, ...result });
   });
 
-  // ── Daily End-of-Day Telegram Summary (22:00 VN) ──
-  router.get('/api/admin/daily-summary/status', async (req, res) => {
-    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
-    if (!adminCheck.ok) {
-      res.status(403).json({ ok: false, error: adminCheck.error || 'Chỉ quản trị viên mới được xem trạng thái báo cáo cuối ngày.' });
-      return;
-    }
-    const status = await getDailySummaryStatus();
-    res.json({
-      ...status,
-      ok: true,
-      dailyReportEnabled: status.enabled,
-      dailyReportTime: '22:00',
-    });
-  });
-
-  router.post('/api/admin/daily-summary/settings', async (req, res) => {
-    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
-    if (!adminCheck.ok) {
-      res.status(403).json({ ok: false, error: adminCheck.error || 'Chỉ quản trị viên mới được thay đổi cấu hình báo cáo cuối ngày.' });
-      return;
-    }
-    if (normalizePortalRole(adminCheck.roleTitle) !== 'owner') {
-      res.status(403).json({ ok: false, error: 'Chỉ tài khoản Admin hoặc Chủ shop mới được thay đổi cấu hình báo cáo tự động 22:00.' });
-      return;
-    }
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
-      enabled?: unknown;
-      dailyReportEnabled?: unknown;
+  // ── Daily / Weekly / Monthly Revenue Reports (Telegram + Resend Email) ──
+  const buildStatusExtras = () => {
+    const now = new Date();
+    const emailCfg = getServerEmailConfig();
+    return {
+      emailConfigured: emailCfg.emailConfigured,
+      emailProvider: emailCfg.emailProvider,
+      currentWeekKey: getIsoWeekRangeInfo(now).key,
+      currentMonthKey: getMonthRangeInfo(now).key,
+      isSundayVN: isSundayInVietnam(now),
+      isMonthEndVN: isLastDayOfMonthInVietnam(now),
     };
-    const rawEnabled =
-      typeof body.dailyReportEnabled === 'boolean'
-        ? body.dailyReportEnabled
-        : typeof body.enabled === 'boolean'
-          ? body.enabled
-          : null;
-    if (rawEnabled === null) {
-      res.status(400).json({ ok: false, error: 'Giá trị dailyReportEnabled phải là true hoặc false.' });
-      return;
-    }
+  };
+
+  router.get('/api/admin/daily-summary/status', async (req, res) => {
     try {
-      const saved = await saveDailySummarySettings(rawEnabled);
+      const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!adminCheck.ok) {
+        res.status(403).json({ ok: false, error: adminCheck.error || 'Chỉ quản trị viên mới được xem trạng thái báo cáo cuối ngày.' });
+        return;
+      }
       const status = await getDailySummaryStatus();
       res.json({
         ...status,
+        ...buildStatusExtras(),
         ok: true,
-        enabled: saved.enabled,
-        dailyReportEnabled: saved.dailyReportEnabled,
+        dailyReportEnabled: status.enabled,
         dailyReportTime: '22:00',
-        lastDailyReportDate: status.lastDailyReportDate,
-        state: saved,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Không thể lưu cấu hình báo cáo tự động 22:00.';
+      const message = err instanceof Error ? err.message : 'Không thể tải trạng thái báo cáo cuối ngày.';
       res.status(500).json({ ok: false, error: message });
     }
   });
 
-  router.post('/api/cron/daily-summary', async (req, res) => {
-    const cronAuthorized = verifyCronSecretHeader(
-      req.headers.authorization,
-      req.headers['x-cron-secret'],
-      env.cronSecret,
-    );
-    let actor = 'Cloud Scheduler / Cron';
-    let trigger: 'cron' | 'manual' = 'cron';
-
-    if (!cronAuthorized) {
+  router.post('/api/admin/daily-summary/settings', async (req, res) => {
+    try {
       const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
       if (!adminCheck.ok) {
-        res.status(403).json({
-          ok: false,
-          error: 'Yêu cầu xác thực quản trị viên hoặc mã CRON_SECRET hợp lệ.',
+        res.status(403).json({ ok: false, error: adminCheck.error || 'Chỉ quản trị viên mới được thay đổi cấu hình báo cáo cuối ngày.' });
+        return;
+      }
+      if (normalizePortalRole(adminCheck.roleTitle) !== 'owner') {
+        res.status(403).json({ ok: false, error: 'Chỉ tài khoản Admin hoặc Chủ shop mới được thay đổi cấu hình báo cáo tự động.' });
+        return;
+      }
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        enabled?: unknown;
+        dailyReportEnabled?: unknown;
+        weeklyEnabled?: unknown;
+        monthlyEnabled?: unknown;
+        reportEmail?: unknown;
+      };
+
+      const patch: ReportSettingsPatch = {};
+
+      if (body.dailyReportEnabled !== undefined || body.enabled !== undefined) {
+        const rawEnabled =
+          typeof body.dailyReportEnabled === 'boolean'
+            ? body.dailyReportEnabled
+            : typeof body.enabled === 'boolean'
+              ? body.enabled
+              : null;
+        if (rawEnabled === null) {
+          res.status(400).json({ ok: false, error: 'Giá trị dailyReportEnabled phải là true hoặc false.' });
+          return;
+        }
+        patch.enabled = rawEnabled;
+      }
+
+      if (body.weeklyEnabled !== undefined) {
+        if (typeof body.weeklyEnabled !== 'boolean') {
+          res.status(400).json({ ok: false, error: 'Giá trị weeklyEnabled phải là true hoặc false.' });
+          return;
+        }
+        patch.weeklyEnabled = body.weeklyEnabled;
+      }
+
+      if (body.monthlyEnabled !== undefined) {
+        if (typeof body.monthlyEnabled !== 'boolean') {
+          res.status(400).json({ ok: false, error: 'Giá trị monthlyEnabled phải là true hoặc false.' });
+          return;
+        }
+        patch.monthlyEnabled = body.monthlyEnabled;
+      }
+
+      if (body.reportEmail !== undefined) {
+        if (!isValidReportEmail(body.reportEmail)) {
+          res.status(400).json({ ok: false, error: 'Địa chỉ email nhận báo cáo không hợp lệ.' });
+          return;
+        }
+        patch.reportEmail = body.reportEmail.trim().toLowerCase();
+      }
+
+      if (Object.keys(patch).length === 0) {
+        res.status(400).json({ ok: false, error: 'Giá trị dailyReportEnabled phải là true hoặc false.' });
+        return;
+      }
+
+      const saved = await saveDailySummarySettings(patch);
+      const status = await getDailySummaryStatus();
+      res.json({
+        ...status,
+        ...buildStatusExtras(),
+        ok: true,
+        enabled: saved.enabled,
+        dailyReportEnabled: saved.dailyReportEnabled,
+        dailyReportTime: saved.dailyReportTime,
+        weeklyEnabled: saved.weeklyEnabled,
+        monthlyEnabled: saved.monthlyEnabled,
+        reportEmail: saved.reportEmail,
+        hour: saved.hour,
+        minute: saved.minute,
+        lastDailyReportDate: status.lastDailyReportDate,
+        lastSentDate: status.lastSentDate,
+        lastSentAt: status.lastSentAt,
+        lastStatus: status.lastStatus,
+        lastError: status.lastError,
+        state: saved,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Không thể lưu cấu hình báo cáo tự động.';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  const summarizePeriodOutcome = (result?: PeriodReportRunResult) => {
+    if (!result) return undefined;
+    return {
+      ok: result.ok,
+      scope: result.scope,
+      sent: result.sent,
+      periodKey: result.periodKey,
+      displayRange: result.displayRange,
+      ...(result.skippedReason ? { skipped: result.skippedReason } : {}),
+      ...(result.delivery ? { delivery: result.delivery } : {}),
+      ...(result.warning ? { warning: result.warning } : {}),
+    };
+  };
+
+  const resolveScopeParam = (raw: unknown): PeriodReportScope | 'daily' | null => {
+    const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (clean === 'daily' || clean === 'weekly' || clean === 'monthly') return clean;
+    return null;
+  };
+
+  const handleCronDailyReport = async (req: Request, res: Response): Promise<void> => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authorized = verifyCronRequestSecret({
+      querySecret: req.query.secret,
+      queryKey: req.query.key,
+      cronSecretHeader: req.headers['x-cron-secret'],
+      authorizationHeader: req.headers.authorization,
+    });
+    if (!authorized) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+
+    try {
+      const bodyObj = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        force?: unknown;
+        manual?: unknown;
+        test?: unknown;
+        scope?: unknown;
+      };
+      const triggerType = resolveReportTriggerType({
+        queryTest: req.query.test,
+        queryManual: req.query.manual,
+        queryForce: req.query.force,
+        bodyTest: bodyObj.test,
+        bodyManual: bodyObj.manual,
+        bodyForce: bodyObj.force,
+      });
+      const isManualRun = triggerType === 'manual';
+      const rawScope = req.query.scope ?? bodyObj.scope;
+      const hasExplicitScope =
+        rawScope !== undefined && rawScope !== null && String(rawScope).trim() !== '';
+      const requestedScope = resolveScopeParam(rawScope);
+      if (hasExplicitScope && !requestedScope) {
+        res.status(400).json({ ok: false, error: 'Tham số scope phải là daily, weekly hoặc monthly.' });
+        return;
+      }
+      const vnDate = getVietnamClock().todayVN;
+
+      if (requestedScope === 'weekly' || requestedScope === 'monthly') {
+        const result = await runPeriodReport({
+          scope: requestedScope,
+          trigger: isManualRun ? 'manual' : 'cron',
+          triggerType,
+          actor: isManualRun
+            ? `Manual Test (/api/cron/daily-report?scope=${requestedScope})`
+            : `Cloud Scheduler (/api/cron/daily-report?scope=${requestedScope})`,
+          force: isManualRun,
+          requireScheduleMatch: false,
+        });
+        const channels = result.delivery
+          ? { telegram: result.delivery.telegram, email: result.delivery.email }
+          : undefined;
+        if (result.skipped) {
+          res.status(200).json({
+            ok: true,
+            scope: requestedScope,
+            sent: false,
+            skipped: true,
+            reason: result.skippedReason || result.reason || 'already_sent_scheduled',
+            vnDate,
+            triggerType,
+            periodKey: result.periodKey,
+            displayRange: result.displayRange,
+            ...(channels ? { channels } : {}),
+          });
+          return;
+        }
+        res.status(result.sent ? 200 : 500).json({
+          ok: result.ok,
+          scope: requestedScope,
+          sent: result.sent,
+          skipped: false,
+          reason: result.reason || (result.sent ? 'delivered' : 'all_channels_failed'),
+          vnDate,
+          triggerType,
+          periodKey: result.periodKey,
+          displayRange: result.displayRange,
+          ...(channels ? { channels } : {}),
+          ...(result.delivery ? { delivery: result.delivery } : {}),
+          ...(result.warning ? { warning: result.warning } : {}),
         });
         return;
       }
-      actor = adminCheck.email || 'Quản trị viên';
-      trigger = 'manual';
-    }
 
-    const body = (req.body || {}) as { force?: unknown };
-    const force = body.force === true && trigger === 'manual' ? true : body.force === true && cronAuthorized;
-    const outcome = await runDailySummaryReport({
-      trigger,
-      actor,
-      force,
-    });
-    const statusCode = outcome.sent || outcome.skippedDuplicate ? 200 : 502;
-    res.status(statusCode).json(outcome);
+      const runDuePeriodsIfScheduled = async () => {
+        if (requestedScope === 'daily' || isManualRun) return undefined;
+        try {
+          const periodResults = await maybeRunDuePeriodReports({
+            trigger: 'cron',
+            actor: 'Cloud Scheduler (/api/cron/daily-report)',
+          });
+          const weekly = summarizePeriodOutcome(periodResults.weekly);
+          const monthly = summarizePeriodOutcome(periodResults.monthly);
+          if (!weekly && !monthly) return undefined;
+          return { ...(weekly ? { weekly } : {}), ...(monthly ? { monthly } : {}) };
+        } catch {
+          return undefined;
+        }
+      };
+
+      const [outcome, periodReports] = await Promise.all([
+        runDailySummaryReport({
+          trigger: isManualRun ? 'manual' : 'cron',
+          triggerType,
+          actor: isManualRun
+            ? 'Manual Test (/api/cron/daily-report)'
+            : 'Cloud Scheduler (/api/cron/daily-report)',
+          force: isManualRun,
+        }),
+        runDuePeriodsIfScheduled(),
+      ]);
+
+      const extra = periodReports ? { periodReports } : {};
+      if (outcome.skipped) {
+        res.status(200).json({
+          ok: true,
+          sent: false,
+          skipped: true,
+          reason: outcome.skippedReason || outcome.reason,
+          vnDate: outcome.vnDate,
+          date: outcome.vnDate,
+          triggerType: outcome.triggerType,
+          channels: outcome.channels,
+          ...extra,
+        });
+        return;
+      }
+      if (outcome.sent) {
+        res.status(200).json({
+          ok: true,
+          sent: true,
+          skipped: false,
+          reason: outcome.reason,
+          vnDate: outcome.vnDate,
+          date: outcome.vnDate,
+          triggerType: outcome.triggerType,
+          channels: outcome.channels,
+          ...(outcome.warning ? { warning: outcome.warning } : {}),
+          ...extra,
+        });
+        return;
+      }
+      res.status(500).json({
+        ok: false,
+        sent: false,
+        skipped: false,
+        reason: outcome.reason,
+        vnDate: outcome.vnDate,
+        date: outcome.vnDate,
+        triggerType: outcome.triggerType,
+        channels: outcome.channels,
+        error: outcome.warning || outcome.reason || 'Daily report delivery failed',
+        ...extra,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Internal error running daily report';
+      res.status(500).json({ ok: false, sent: false, skipped: false, error: message });
+    }
+  };
+
+  router.get('/api/cron/daily-report', (req, res) => {
+    void handleCronDailyReport(req, res);
+  });
+
+  router.post('/api/cron/daily-report', (req, res) => {
+    void handleCronDailyReport(req, res);
+  });
+
+  router.post('/api/cron/daily-summary', async (req, res) => {
+    try {
+      const cronAuthorized = verifyCronRequestSecret({
+        querySecret: req.query.secret,
+        queryKey: req.query.key,
+        cronSecretHeader: req.headers['x-cron-secret'],
+        authorizationHeader: req.headers.authorization,
+        configuredSecret: env.cronSecret || undefined,
+      });
+      let actor = 'Cloud Scheduler / Cron';
+      let trigger: 'cron' | 'manual' = 'cron';
+
+      if (!cronAuthorized) {
+        const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+        if (!adminCheck.ok) {
+          res.status(403).json({
+            ok: false,
+            error: 'Yêu cầu xác thực quản trị viên hoặc mã CRON_SECRET hợp lệ.',
+          });
+          return;
+        }
+        actor = adminCheck.email || 'Quản trị viên';
+        trigger = 'manual';
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        force?: unknown;
+        manual?: unknown;
+        test?: unknown;
+        scope?: unknown;
+      };
+      const triggerType = resolveReportTriggerType({
+        trigger,
+        queryTest: req.query.test,
+        queryManual: req.query.manual,
+        queryForce: req.query.force,
+        bodyTest: body.test,
+        bodyManual: body.manual,
+        bodyForce: body.force,
+      });
+      const force = triggerType === 'manual';
+      const scope = resolveScopeParam(body.scope);
+
+      if (scope === 'weekly' || scope === 'monthly') {
+        const outcome = await runPeriodReport({
+          scope,
+          trigger: force ? 'manual' : trigger,
+          triggerType,
+          actor,
+          force,
+          requireScheduleMatch: false,
+        });
+        const statusCode = outcome.sent || outcome.skipped ? 200 : 502;
+        res.status(statusCode).json(outcome);
+        return;
+      }
+
+      const outcome = await runDailySummaryReport({
+        trigger: force ? 'manual' : trigger,
+        triggerType,
+        actor,
+        force,
+      });
+      const statusCode = outcome.sent || outcome.skipped ? 200 : 502;
+      res.status(statusCode).json(outcome);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Lỗi hệ thống khi gửi báo cáo cuối ngày.';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  router.post('/api/admin/reports/send', async (req, res) => {
+    try {
+      const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+      if (!adminCheck.ok) {
+        res.status(403).json({ ok: false, error: adminCheck.error || 'Chỉ quản trị viên mới được phép gửi báo cáo.' });
+        return;
+      }
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        scope?: unknown;
+        force?: unknown;
+      };
+      const scope = resolveScopeParam(body.scope);
+      if (!scope) {
+        res.status(400).json({ ok: false, error: 'Tham số scope phải là daily, weekly hoặc monthly.' });
+        return;
+      }
+      const actor = adminCheck.email || 'Quản trị viên';
+
+      if (scope === 'daily') {
+        const outcome = await runDailySummaryReport({
+          trigger: 'manual',
+          triggerType: 'manual',
+          actor,
+          force: true,
+        });
+        res.status(outcome.sent || outcome.skipped ? 200 : 502).json({
+          ...outcome,
+          scope: 'daily',
+        });
+        return;
+      }
+
+      const outcome = await runPeriodReport({
+        scope,
+        trigger: 'manual',
+        triggerType: 'manual',
+        actor,
+        force: true,
+        requireScheduleMatch: false,
+      });
+      res.status(outcome.sent || outcome.skipped ? 200 : 502).json(outcome);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Lỗi hệ thống khi gửi báo cáo.';
+      res.status(500).json({ ok: false, error: message });
+    }
   });
 
   router.get('/api/admin/orders/:orderId/email-logs', async (req, res) => {
@@ -962,6 +1401,8 @@ export function createAdminRouter(params: {
     res.json({ items: restockAlertsStore });
   });
 
+  const inFlightRestockAlertIds = new Set<string>();
+
   router.post('/api/restock-alerts/notify', async (req, res) => {
     const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
     if (!adminCheck.ok) {
@@ -974,6 +1415,7 @@ export function createAdminRouter(params: {
       productId?: unknown;
       size?: unknown;
       color?: unknown;
+      variants?: unknown;
       allWaiting?: unknown;
       productImageUrl?: unknown;
       productPrice?: unknown;
@@ -981,82 +1423,99 @@ export function createAdminRouter(params: {
     };
 
     const shopInfo = await getAuthoritativeShopInfo();
-    const targetIds = new Set<string>();
-
-    if (typeof body.alertId === 'string' && body.alertId.trim()) {
-      targetIds.add(body.alertId.trim());
-    } else if (body.allWaiting === true) {
-      restockAlertsStore.filter((a) => a.status === 'waiting').forEach((a) => targetIds.add(a.id));
-    } else if (typeof body.productId === 'string' && body.productId.trim()) {
-      const pid = body.productId.trim();
-      const sz = typeof body.size === 'string' && body.size.trim() ? body.size.trim() : '';
-      const clr = typeof body.color === 'string' && body.color.trim() ? body.color.trim() : '';
-      restockAlertsStore
-        .filter(
-          (a) =>
-            a.status === 'waiting' &&
-            a.productId === pid &&
-            (!sz || a.size === sz) &&
-            (!clr || a.color === clr),
-        )
-        .forEach((a) => targetIds.add(a.id));
-    }
+    const targetIds = selectMatchingRestockAlertIds(restockAlertsStore, body);
 
     let notifiedCount = 0;
     let emailedCount = 0;
+    let skippedDuplicateCount = 0;
     const errors: string[] = [];
     const nowIso = new Date().toISOString();
+    const batchEmailKeys = new Map<string, boolean>();
 
     for (const alert of restockAlertsStore) {
       if (!targetIds.has(alert.id)) continue;
-      const metaFromMap =
-        body.productMap && typeof body.productMap === 'object' ? body.productMap[alert.productId] : undefined;
-      const imageUrl =
-        typeof body.productImageUrl === 'string' && body.productImageUrl.trim()
-          ? body.productImageUrl.trim()
-          : typeof metaFromMap?.imageUrl === 'string'
-            ? metaFromMap.imageUrl
-            : undefined;
-      const price =
-        typeof body.productPrice === 'number' && Number.isFinite(body.productPrice)
-          ? body.productPrice
-          : typeof metaFromMap?.price === 'number'
-            ? metaFromMap.price
-            : undefined;
-
-      if (isValidCustomerEmail(alert.customerEmail)) {
-        const resEmail = await sendRestockAlertEmail({
-          shopInfo,
-          productId: alert.productId,
-          productName: alert.productName,
-          color: alert.color,
-          size: alert.size,
-          price,
-          imageUrl,
-          customerEmail: alert.customerEmail,
-          customerPhone: alert.customerPhone,
-        });
-        if (resEmail.sent) {
-          emailedCount += 1;
-        } else if (resEmail.error) {
-          errors.push(`${alert.customerEmail}: ${resEmail.error}`);
-        }
-      } else {
-        await dispatchCustomerNotification({
-          shopInfo,
-          event: 'back_in_stock',
-          recipientPhone: alert.customerPhone,
-          recipientEmail: alert.customerEmail,
-          recipientName: 'Khách đăng ký báo có hàng',
-          productName: `${alert.productName} (${alert.color} · ${alert.size})`,
-          subject: `[${shopInfo.brandName}] ${alert.productName} size ${alert.size} đã về hàng!`,
-          message: `Mẫu ${alert.productName} màu ${alert.color} size ${alert.size} bạn chờ đã về kho.`,
-        });
+      if (inFlightRestockAlertIds.has(alert.id)) {
+        skippedDuplicateCount += 1;
+        continue;
+      }
+      // For bulk/auto triggers, skip alerts that transitioned to notified while awaiting earlier sends
+      if (!(typeof body.alertId === 'string' && body.alertId.trim()) && alert.status === 'notified') {
+        skippedDuplicateCount += 1;
+        continue;
       }
 
-      alert.status = 'notified';
-      alert.notifiedAt = nowIso;
-      notifiedCount += 1;
+      inFlightRestockAlertIds.add(alert.id);
+      try {
+        const metaFromMap =
+          body.productMap && typeof body.productMap === 'object' ? body.productMap[alert.productId] : undefined;
+        const imageUrl =
+          typeof body.productImageUrl === 'string' && body.productImageUrl.trim()
+            ? body.productImageUrl.trim()
+            : typeof metaFromMap?.imageUrl === 'string'
+              ? metaFromMap.imageUrl
+              : undefined;
+        const price =
+          typeof body.productPrice === 'number' && Number.isFinite(body.productPrice)
+            ? body.productPrice
+            : typeof metaFromMap?.price === 'number'
+              ? metaFromMap.price
+              : undefined;
+
+        let shouldMarkNotified = false;
+
+        if (isValidCustomerEmail(alert.customerEmail)) {
+          const dedupeKey = `${alert.customerEmail.trim().toLowerCase()}|${alert.productId}|${(alert.color || '').trim().toLowerCase()}|${(alert.size || '').trim().toLowerCase()}`;
+          if (batchEmailKeys.has(dedupeKey)) {
+            skippedDuplicateCount += 1;
+            shouldMarkNotified = batchEmailKeys.get(dedupeKey) === true;
+          } else {
+            const resEmail = await sendRestockAlertEmail({
+              shopInfo,
+              productId: alert.productId,
+              productName: alert.productName,
+              color: alert.color,
+              size: alert.size,
+              price,
+              imageUrl,
+              customerEmail: alert.customerEmail,
+              customerPhone: alert.customerPhone,
+            });
+            if (resEmail.sent) {
+              emailedCount += 1;
+              shouldMarkNotified = true;
+            } else if (resEmail.provider === 'none') {
+              // Unconfigured SMTP/Resend environment: keep recorded-mode behavior without blocking workflow
+              shouldMarkNotified = true;
+              if (resEmail.error) errors.push(`${alert.customerEmail}: ${resEmail.error}`);
+            } else {
+              // Live provider configured but delivery failed: keep status 'waiting' so admin can retry
+              shouldMarkNotified = false;
+              if (resEmail.error) errors.push(`${alert.customerEmail}: ${resEmail.error}`);
+            }
+            batchEmailKeys.set(dedupeKey, shouldMarkNotified);
+          }
+        } else {
+          await dispatchCustomerNotification({
+            shopInfo,
+            event: 'back_in_stock',
+            recipientPhone: alert.customerPhone,
+            recipientEmail: alert.customerEmail,
+            recipientName: 'Khách đăng ký báo có hàng',
+            productName: `${alert.productName} (${alert.color} · ${alert.size})`,
+            subject: `[${shopInfo.brandName}] ${alert.productName} size ${alert.size} đã về hàng!`,
+            message: `Mẫu ${alert.productName} màu ${alert.color} size ${alert.size} bạn chờ đã về kho.`,
+          });
+          shouldMarkNotified = true;
+        }
+
+        if (shouldMarkNotified) {
+          alert.status = 'notified';
+          alert.notifiedAt = nowIso;
+          notifiedCount += 1;
+        }
+      } finally {
+        inFlightRestockAlertIds.delete(alert.id);
+      }
     }
 
     saveRestockAlerts();
@@ -1070,6 +1529,7 @@ export function createAdminRouter(params: {
       emailedCount,
       liveSentCount: emailedCount,
       recordedCount: Math.max(0, notifiedCount - emailedCount),
+      skippedDuplicateCount,
       items: restockAlertsStore,
       ...(errors.length > 0 ? { warning: errors.slice(0, 3).join(' | ') } : {}),
     });
@@ -1101,10 +1561,10 @@ export function createAdminRouter(params: {
   });
 
   const handleCustomerNotificationSend = async (
-    req: { body: unknown },
-    res: { json: (data: unknown) => void },
+    req: Request,
+    res: Response,
   ) => {
-    const body = req.body as {
+    const body = (req.body || {}) as {
       event?: unknown;
       recipientPhone?: unknown;
       recipientEmail?: unknown;
@@ -1119,7 +1579,16 @@ export function createAdminRouter(params: {
       items?: unknown;
       subject?: unknown;
       message?: unknown;
+      demoMode?: unknown;
     };
+
+    if (body.demoMode === true || req.headers['x-demo-mode'] === '1') {
+      res.status(403).json({
+        ok: false,
+        error: 'Demo Mode: live customer notifications are disabled.',
+      });
+      return;
+    }
 
     const allowedEvents = new Set<CustomerNotificationEvent>([
       'order_confirmed',
@@ -1137,20 +1606,69 @@ export function createAdminRouter(params: {
         ? (body.event as CustomerNotificationEvent)
         : 'order_confirmed';
 
+    const orderCode = typeof body.orderCode === 'string' ? body.orderCode.trim().slice(0, 32) : '';
+    const recipientPhone = typeof body.recipientPhone === 'string' ? body.recipientPhone.trim().slice(0, 20) : '';
+    const recipientEmail = typeof body.recipientEmail === 'string' ? body.recipientEmail.trim().slice(0, 160) : '';
+
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      if (event !== 'order_confirmed' || !orderCode || (!recipientPhone && !recipientEmail)) {
+        res.status(401).json({
+          ok: false,
+          error: 'Yêu cầu xác thực quản trị để gửi thông báo khách hàng.',
+        });
+        return;
+      }
+      const normCode = orderCode.toUpperCase();
+      const normPhone = normalizePhoneForLookup(recipientPhone);
+      const normEmail = recipientEmail.toLowerCase();
+      const matchedOrder = guestOrdersStore.some(({ order }) => {
+        if (order.orderCode.trim().toUpperCase() !== normCode) return false;
+        const phoneMatch = normPhone.length >= 8 && normalizePhoneForLookup(order.customerPhone) === normPhone;
+        const emailMatch = Boolean(normEmail) && String(order.customerEmail || '').trim().toLowerCase() === normEmail;
+        return phoneMatch || emailMatch;
+      });
+      let firestoreMatched = matchedOrder;
+      if (!firestoreMatched) {
+        try {
+          const allOrders = await getCollectionDocs<{
+            orderCode?: string;
+            customerPhone?: string;
+            customerEmail?: string;
+          }>('orders');
+          firestoreMatched = allOrders.some((row) => {
+            const data = row.data || {};
+            if (String(data.orderCode || '').trim().toUpperCase() !== normCode) return false;
+            const phoneMatch =
+              normPhone.length >= 8 && normalizePhoneForLookup(String(data.customerPhone || '')) === normPhone;
+            const emailMatch =
+              Boolean(normEmail) && String(data.customerEmail || '').trim().toLowerCase() === normEmail;
+            return phoneMatch || emailMatch;
+          });
+        } catch {
+          firestoreMatched = false;
+        }
+      }
+      if (!firestoreMatched) {
+        res.status(403).json({
+          ok: false,
+          error: 'Không xác thực được đơn hàng để gửi thông báo.',
+        });
+        return;
+      }
+    }
+
     const shopInfo = await getAuthoritativeShopInfo();
     if (!shopInfo.enableAutoCustomerNotify && event !== 'back_in_stock') {
       res.json({ ok: true, skipped: true });
       return;
     }
 
-    const orderCode = typeof body.orderCode === 'string' ? body.orderCode.slice(0, 32) : '';
     const waybillCode = typeof body.waybillCode === 'string' ? body.waybillCode.slice(0, 48) : '';
     const recipientName = typeof body.recipientName === 'string' ? body.recipientName.slice(0, 80) : 'Quý khách';
-    const recipientPhone = typeof body.recipientPhone === 'string' ? body.recipientPhone.slice(0, 20) : '';
-    const recipientEmail = typeof body.recipientEmail === 'string' ? body.recipientEmail.slice(0, 160) : '';
     const shippingAddress = typeof body.shippingAddress === 'string' ? body.shippingAddress.slice(0, 280) : '';
     const paymentMethodLabel = typeof body.paymentMethodLabel === 'string' ? body.paymentMethodLabel.slice(0, 80) : '';
-    const total = Number(body.total || 0);
+    const total = Number.isFinite(Number(body.total)) ? Math.max(0, Math.round(Number(body.total))) : 0;
     const parsedItems: EmailItemSummary[] = Array.isArray(body.items)
       ? body.items.slice(0, 20).map((raw) => {
           const it = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -1173,24 +1691,31 @@ export function createAdminRouter(params: {
         ? body.message.trim().slice(0, 600)
         : `Đơn hàng ${orderCode} của ${recipientName} đã được cập nhật.`;
 
-    const log = await dispatchCustomerNotification({
-      shopInfo,
-      event,
-      recipientPhone,
-      recipientEmail,
-      recipientName,
-      orderCode,
-      waybillCode,
-      shippingCarrier: typeof body.shippingCarrier === 'string' ? body.shippingCarrier : undefined,
-      productName: typeof body.productName === 'string' ? body.productName.slice(0, 120) : undefined,
-      shippingAddress: shippingAddress || undefined,
-      paymentMethodLabel: paymentMethodLabel || undefined,
-      total: total > 0 ? total : undefined,
-      items: parsedItems.length > 0 ? parsedItems : undefined,
-      subject,
-      message,
-    });
-    res.json({ ok: true, log });
+    try {
+      const log = await dispatchCustomerNotification({
+        shopInfo,
+        event,
+        recipientPhone,
+        recipientEmail,
+        recipientName,
+        orderCode,
+        waybillCode,
+        shippingCarrier: typeof body.shippingCarrier === 'string' ? body.shippingCarrier : undefined,
+        productName: typeof body.productName === 'string' ? body.productName.slice(0, 120) : undefined,
+        shippingAddress: shippingAddress || undefined,
+        paymentMethodLabel: paymentMethodLabel || undefined,
+        total: total > 0 ? total : undefined,
+        items: parsedItems.length > 0 ? parsedItems : undefined,
+        subject,
+        message,
+      });
+      res.json({ ok: true, log });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Không thể gửi thông báo khách hàng.',
+      });
+    }
   };
 
   router.post('/api/customer-notifications/send', (req, res) => {
@@ -1228,7 +1753,7 @@ export function createAdminRouter(params: {
       return;
     }
     if (!env.geminiApiKey) {
-      res.status(503).json({ error: 'Chưa cấu hình khóa API Gemini.' });
+      res.status(503).json({ error: 'Dịch vụ phân tích ảnh hiện chưa được kích hoạt.' });
       return;
     }
 
@@ -1271,12 +1796,13 @@ export function createAdminRouter(params: {
       });
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'AI chưa phân tích được ảnh lúc này.' });
+        res.status(502).json({ error: 'Hệ thống chưa phân tích được ảnh lúc này.' });
         return;
       }
       res.json(JSON.parse(raw));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Lỗi phân tích thử áo AI.' });
+      logger.error('ai', 'Virtual try-on failed', { message: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: 'Không thể phân tích thử đồ lúc này. Vui lòng thử lại sau.' });
     }
   });
 
@@ -1295,7 +1821,7 @@ export function createAdminRouter(params: {
       return;
     }
     if (!env.geminiApiKey) {
-      res.status(503).json({ error: 'Chưa cấu hình khóa API Gemini.' });
+      res.status(503).json({ error: 'Dịch vụ gợi ý phối đồ hiện chưa được kích hoạt.' });
       return;
     }
     const prompt = [
@@ -1341,12 +1867,13 @@ export function createAdminRouter(params: {
       });
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'Không nhận được gợi ý từ AI.' });
+        res.status(502).json({ error: 'Chưa nhận được gợi ý phối đồ lúc này.' });
         return;
       }
       res.json(JSON.parse(raw));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Lỗi dịch vụ AI stylist.' });
+      logger.error('ai', 'Stylist recommendation failed', { message: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: 'Không thể tạo gợi ý phối đồ lúc này. Vui lòng thử lại sau.' });
     }
   });
 
@@ -1358,7 +1885,7 @@ export function createAdminRouter(params: {
       return;
     }
     if (!env.geminiApiKey) {
-      res.status(503).json({ error: 'Trợ lý AI chưa sẵn sàng. Bạn có thể chuyển sang chat trực tiếp với nhân viên.' });
+      res.status(503).json({ error: 'Tổng đài hỗ trợ tự động chưa sẵn sàng. Bạn có thể chuyển sang chat trực tiếp với nhân viên.' });
       return;
     }
     const catalog = typeof body.catalogSummary === 'string' ? body.catalogSummary.slice(0, 1200) : '';
@@ -1396,12 +1923,13 @@ export function createAdminRouter(params: {
       });
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'AI chưa phản hồi được lúc này.' });
+        res.status(502).json({ error: 'Hệ thống hỗ trợ chưa phản hồi được lúc này.' });
         return;
       }
       res.json(JSON.parse(raw));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Lỗi kết nối trợ lý AI.' });
+      logger.error('ai', 'Support assistant failed', { message: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: 'Tổng đài hỗ trợ đang tạm gián đoạn. Vui lòng thử lại sau.' });
     }
   });
 
@@ -1419,7 +1947,7 @@ export function createAdminRouter(params: {
       return;
     }
     if (!env.geminiApiKey) {
-      res.status(503).json({ error: 'Chưa cấu hình khóa API Gemini.' });
+      res.status(503).json({ error: 'Dịch vụ biên tập mô tả hiện chưa được kích hoạt.' });
       return;
     }
     try {
@@ -1446,19 +1974,20 @@ export function createAdminRouter(params: {
       });
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'AI không trả về nội dung.' });
+        res.status(502).json({ error: 'Hệ thống chưa trả về nội dung sản phẩm.' });
         return;
       }
       res.json(JSON.parse(raw));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Lỗi tạo nội dung sản phẩm.' });
+      logger.error('admin', 'Product copy generation failed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      res.status(502).json({ error: 'Không thể tạo nội dung sản phẩm lúc này. Vui lòng thử lại sau.' });
     }
   });
 
   router.post('/api/cron/birthday-check', async (req, res) => {
-    const cronHeader = String(req.headers['x-cron-secret'] || '').trim();
-    const expectedSecret = (process.env.CRON_SECRET || '').trim();
-    const cronAuthorized = Boolean(expectedSecret && cronHeader && cronHeader === expectedSecret);
+    const cronAuthorized = verifyCronSecretHeader(req.headers.authorization, req.headers['x-cron-secret']);
     if (!cronAuthorized) {
       const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
       if (!adminCheck.ok) {
@@ -1470,9 +1999,12 @@ export function createAdminRouter(params: {
       const summary = await runDailyBirthdayCheck();
       res.json(summary);
     } catch (err) {
+      logger.error('cron', 'Daily birthday check failed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
       res.status(500).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Không thể chạy kiểm tra sinh nhật hôm nay.',
+        error: 'Không thể chạy kiểm tra sinh nhật hôm nay.',
       });
     }
   });
@@ -1720,6 +2252,187 @@ export function createAdminRouter(params: {
       from: result.from || deptSender.fromHeader,
       fromEmail: result.fromEmail || deptSender.fromEmail,
       to: toEmail,
+    });
+  });
+
+  router.post('/api/admin/crm/send-campaign', async (req: Request, res: Response) => {
+    const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(401).json({ ok: false, error: adminCheck.error || 'Yêu cầu quyền quản trị.' });
+      return;
+    }
+    const role = normalizePortalRole(adminCheck.roleTitle);
+    const hasCrmPermission =
+      role === 'owner' ||
+      role === 'manager' ||
+      adminCheck.allowedSections === null ||
+      adminCheck.allowedSections === undefined ||
+      adminCheck.allowedSections.includes('crm');
+    if (!hasCrmPermission) {
+      res.status(403).json({ ok: false, error: 'Tài khoản chưa được cấp quyền gửi chiến dịch CRM.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (body.demoMode === true || req.headers['x-demo-mode'] === '1') {
+      res.status(403).json({
+        ok: false,
+        error:
+          body.language === 'en'
+            ? 'Demo Mode: live CRM email campaigns are disabled.'
+            : 'Chế độ Demo: không cho phép gửi chiến dịch email thật.',
+      });
+      return;
+    }
+    const rawSegment = typeof body.segment === 'string' ? body.segment.trim().toLowerCase() : 'vip';
+    const segment = ['vip', 'repeat', 'at_risk', 'new', 'all'].includes(rawSegment) ? rawSegment : 'vip';
+    const voucherCode = typeof body.voucherCode === 'string' ? body.voucherCode.trim().slice(0, 40) : '';
+    const subject = typeof body.subject === 'string' ? body.subject.trim().replace(/[\r\n]+/g, ' ').slice(0, 180) : '';
+    const message = typeof body.message === 'string' ? body.message.trim().slice(0, 2000) : '';
+    const language = body.language === 'en' ? 'en' : 'vi';
+    const rawRecipients = Array.isArray(body.recipients) ? body.recipients : [];
+
+    if (!subject || !message) {
+      res.status(400).json({
+        ok: false,
+        error:
+          language === 'vi'
+            ? 'Vui lòng nhập đầy đủ tiêu đề và nội dung email.'
+            : 'Please provide both email subject and message.',
+      });
+      return;
+    }
+
+    const seenEmails = new Set<string>();
+    const recipients: Array<{ email: string; name: string }> = [];
+    for (const item of rawRecipients) {
+      if (recipients.length >= 200) break;
+      const obj = (item || {}) as Record<string, unknown>;
+      const email = typeof obj.email === 'string' ? obj.email.trim().toLowerCase() : '';
+      const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 80) : '';
+      if (!email || !isValidCustomerEmail(email) || seenEmails.has(email)) continue;
+      seenEmails.add(email);
+      recipients.push({ email, name: name || (language === 'vi' ? 'Quý khách' : 'Customer') });
+    }
+
+    if (recipients.length === 0) {
+      res.status(400).json({
+        ok: false,
+        error:
+          language === 'vi'
+            ? 'Không có địa chỉ email khách hàng hợp lệ trong phân nhóm này.'
+            : 'No valid customer email addresses found for this segment.',
+      });
+      return;
+    }
+
+    const emailCfg = getServerEmailConfig();
+    const deptSender = resolveDepartmentSender('orders');
+    if (!emailCfg.resendConfigured) {
+      res.status(503).json({
+        ok: false,
+        error:
+          language === 'vi'
+            ? 'Máy chủ chưa cấu hình Resend API key.'
+            : 'Resend API key is not configured on the server.',
+        senderEmail: deptSender.fromEmail,
+      });
+      return;
+    }
+
+    await ensureHydratedFromFirestore();
+    const shopInfo = await getAuthoritativeShopInfo();
+    const storeUrl = resolvePublicStoreUrl(env.appUrl);
+    const segmentBadgeMap: Record<string, { vi: string; en: string }> = {
+      vip: { vi: 'Đặc quyền thành viên VIP', en: 'VIP Member Exclusive' },
+      repeat: { vi: 'Tri ân khách hàng thân thiết', en: 'Loyal Customer Reward' },
+      at_risk: { vi: 'Ưu đãi chào đón quay lại', en: 'Welcome Back Offer' },
+      new: { vi: 'Quà tặng khách hàng mới', en: 'New Customer Gift' },
+      all: { vi: 'Ưu đãi đặc biệt từ SỢI STORE', en: 'Special Offer from SỢI STORE' },
+    };
+    const badgeInfo = segmentBadgeMap[segment] || segmentBadgeMap.vip;
+
+    const batchSize = 5;
+    let sent = 0;
+    let failed = 0;
+    let lastProvider = 'resend';
+    let lastError = '';
+
+    for (let i = 0; i < recipients.length; i += batchSize) {
+      const chunk = recipients.slice(i, i + batchSize);
+      const results = await Promise.all(
+        chunk.map(async (recipient) => {
+          const html = buildSoiStoreEmailHtml({
+            shopInfo,
+            badgeText: language === 'vi' ? badgeInfo.vi : badgeInfo.en,
+            headerSubtitle: 'Đơn hàng & CSKH · soistore.id.vn',
+            headline: subject,
+            recipientName: recipient.name,
+            introText: message,
+            ...(voucherCode
+              ? {
+                  extraNote:
+                    language === 'vi'
+                      ? `Mã ưu đãi áp dụng khi đặt hàng: ${voucherCode}`
+                      : `Apply voucher code at checkout: ${voucherCode}`,
+                }
+              : {}),
+            ctaLabel: language === 'vi' ? 'Khám phá SỢI STORE' : 'Shop SỢI STORE',
+            ctaUrl: storeUrl,
+            appUrl: storeUrl,
+          });
+          return sendTransactionalEmail({
+            to: recipient.email,
+            subject,
+            text: voucherCode ? `${message}\n\n${language === 'vi' ? 'Mã ưu đãi' : 'Voucher'}: ${voucherCode}` : message,
+            html,
+            brandName: shopInfo.brandName || 'SỢI STORE',
+            department: 'orders',
+          });
+        }),
+      );
+
+      for (const r of results) {
+        if (r.provider) lastProvider = r.provider;
+        if (r.ok) {
+          sent += 1;
+        } else {
+          failed += 1;
+          if (r.error) lastError = r.error;
+        }
+      }
+
+      if (i + batchSize < recipients.length) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+
+    customerNotificationLogsStore.unshift({
+      id: `crm-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      event: 'order_confirmed',
+      channel: 'email',
+      recipientPhone: '',
+      recipientEmail: `segment:${segment} (${recipients.length})`,
+      recipientName: `${segment.toUpperCase()} Campaign`,
+      subject,
+      message: message.slice(0, 600),
+      deliveryMode: sent > 0 ? 'live' : 'recorded',
+      status: sent > 0 ? 'sent' : 'failed',
+      fromEmail: deptSender.fromEmail,
+      ...(sent === 0 && lastError ? { errorMessage: lastError.slice(0, 260) } : {}),
+      createdAt: new Date().toISOString(),
+    });
+    saveCustomerNotifications();
+
+    res.json({
+      ok: sent > 0,
+      sent,
+      failed,
+      total: recipients.length,
+      provider: lastProvider,
+      senderEmail: deptSender.fromEmail,
+      demoSimulated: false,
+      ...(lastError && sent === 0 ? { error: lastError } : {}),
     });
   });
 

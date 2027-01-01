@@ -25,6 +25,13 @@ import {
   summarizeOrderItems,
 } from '../../src/utils/commerce';
 import { calculateCarrierShippingQuote, generateWaybillCode } from '../../src/utils/shipping';
+import {
+  mapOrderToTrackingStep,
+  maskAddress,
+  maskEmail,
+  normalizeContactForTracking,
+  type VerifiedOrderTrackingResponse,
+} from '../../src/utils/orderTracking';
 import { assessCodRisk } from '../../src/utils/crm';
 import {
   canOperateOrders,
@@ -50,10 +57,13 @@ import {
   uniformRequestsStore,
 } from '../repositories/orderRepository';
 import {
-  resolvePersonalVoucher,
   syncAffiliateOrderStatus,
   trackAffiliateOrderConversion,
 } from '../services/affiliateService';
+import {
+  resolveAuthoritativeCartItems,
+  resolveAuthoritativeVoucher,
+} from '../services/authoritativePricing';
 import { dispatchCustomerNotification, isValidCustomerEmail } from '../services/emailService';
 import {
   createCarrierWaybill,
@@ -75,6 +85,12 @@ import {
   updateOrderStatus,
 } from '../services/orderStateService';
 import { paymentRecords, verifyPaymentSession } from '../services/paymentService';
+import {
+  CarrierApiError,
+  CarrierNotConfiguredError,
+  createShipmentOrder,
+  type SupportedLiveCarrier,
+} from '../services/shippingCarrier';
 import {
   buildOrderApprovalTelegramPayload,
   buildReturnApprovalTelegramPayload,
@@ -181,6 +197,102 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
     });
   });
 
+  router.post('/api/admin/shipping/create-label', async (req, res) => {
+    const adminCheck = await verifyAdminRequest(
+      req.headers.authorization,
+      req.headers['x-admin-gate-token'],
+    );
+    if (!adminCheck.ok || !canOperateOrders(adminCheck)) {
+      res.status(403).json({
+        success: false,
+        error: adminCheck.error || 'Admin order management permission required.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      orderId?: unknown;
+      orderCode?: unknown;
+      carrier?: unknown;
+      toDistrictId?: unknown;
+      toWardCode?: unknown;
+      weightGrams?: unknown;
+      fallbackOrder?: Partial<Order>;
+    };
+
+    const carrierRaw = typeof body.carrier === 'string' ? body.carrier.trim().toLowerCase() : '';
+    if (carrierRaw !== 'ghn' && carrierRaw !== 'ghtk') {
+      res.status(400).json({
+        success: false,
+        error: 'Carrier must be either "ghn" or "ghtk".',
+      });
+      return;
+    }
+    const carrier: SupportedLiveCarrier = carrierRaw;
+
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : '';
+    const orderCode = typeof body.orderCode === 'string' ? body.orderCode.trim().toUpperCase() : '';
+
+    let order: Order | null = null;
+    if (orderId) {
+      order = await resolveOrderByIdOrPayload(orderId, body.fallbackOrder);
+    }
+    if (!order && orderCode) {
+      order = await getFirestoreOrderByCode(orderCode);
+    }
+    if (!order) {
+      res.status(404).json({ success: false, error: 'Order not found.' });
+      return;
+    }
+    if (order.status === 'cancelled') {
+      res.status(400).json({ success: false, error: 'Cannot create shipping label for a cancelled order.' });
+      return;
+    }
+
+    try {
+      const shopInfo = await getAuthoritativeShopInfo();
+      const shipment = await createShipmentOrder({
+        order,
+        carrier,
+        shopInfo,
+        toDistrictId:
+          typeof body.toDistrictId === 'number' && Number.isInteger(body.toDistrictId)
+            ? body.toDistrictId
+            : undefined,
+        toWardCode: typeof body.toWardCode === 'string' ? body.toWardCode.trim() : undefined,
+        weightGrams:
+          typeof body.weightGrams === 'number' && Number.isFinite(body.weightGrams)
+            ? body.weightGrams
+            : undefined,
+        broadcast,
+      });
+
+      res.json({
+        success: true,
+        ok: true,
+        trackingCode: shipment.trackingCode,
+        waybillCode: shipment.trackingCode,
+        carrier: shipment.carrier,
+        expectedDelivery: shipment.expectedDelivery,
+        labelUrl: shipment.labelUrl,
+        feeVnd: shipment.feeVnd,
+      });
+    } catch (err) {
+      if (err instanceof CarrierNotConfiguredError) {
+        res.status(503).json({ success: false, error: err.message, carrier: err.carrier });
+        return;
+      }
+      if (err instanceof CarrierApiError) {
+        res.status(err.statusCode).json({ success: false, error: err.message, carrier: err.carrier });
+        return;
+      }
+      res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to create carrier shipment label.',
+      });
+    }
+  });
+
   router.post('/api/shipping/sync-status', async (req, res) => {
     const adminCheck = await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token']);
     if (!adminCheck.ok || !canOperateOrders(adminCheck)) {
@@ -282,7 +394,7 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
       return;
     }
 
-    const items = body.items
+    const rawItems = body.items
       .map((i) => ({
         productId: String(i.productId || 'item').slice(0, 64),
         name: String(i.name || 'Áo thun').slice(0, 120),
@@ -297,10 +409,21 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
       }))
       .filter((i) => Number.isFinite(i.price) && Number.isFinite(i.quantity));
 
-    if (items.length === 0) {
+    if (rawItems.length === 0) {
       res.status(400).json({ success: false, data: null, error: 'Không có sản phẩm hợp lệ trong đơn hàng.' });
       return;
     }
+
+    const authoritativePricing = await resolveAuthoritativeCartItems(rawItems);
+    if (!authoritativePricing.ok || authoritativePricing.items.length === 0) {
+      res.status(400).json({
+        success: false,
+        data: null,
+        error: authoritativePricing.error || 'Không có sản phẩm hợp lệ trong đơn hàng.',
+      });
+      return;
+    }
+    const items = authoritativePricing.items;
 
     const shopInfo = await getAuthoritativeShopInfo();
     const paymentMethod =
@@ -314,10 +437,11 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
     const rawSubtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
     let validVoucher: Voucher | null = null;
     if (body.voucher && typeof body.voucher === 'object' && typeof body.voucher.code === 'string') {
-      const diskPersonal = resolvePersonalVoucher(body.voucher.code);
-      const candidateVoucher = diskPersonal || body.voucher;
-      const check = evaluateVoucher(candidateVoucher, rawSubtotal, Date.now(), shopInfo.shippingFee);
-      if (check.valid) validVoucher = candidateVoucher;
+      const candidateVoucher = await resolveAuthoritativeVoucher(body.voucher);
+      if (candidateVoucher) {
+        const check = evaluateVoucher(candidateVoucher, rawSubtotal, Date.now(), shopInfo.shippingFee);
+        if (check.valid) validVoucher = candidateVoucher;
+      }
     }
 
     let shippingFeeOverride: number | undefined;
@@ -364,6 +488,7 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
     });
 
     let verifiedPaymentRef = '';
+    let isServerVerifiedLivePayment = false;
     if (paymentMethod !== 'cod') {
       const sessionCandidate = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
       const sessionVerified = sessionCandidate ? verifyPaymentSession(sessionCandidate) : null;
@@ -380,6 +505,11 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
         res.status(402).json({ success: false, data: null, error: 'Hệ thống chưa ghi nhận tiền chuyển khoản cho phiên thanh toán này.' });
         return;
       }
+      isServerVerifiedLivePayment = Boolean(
+        payRecord &&
+          payRecord.provider !== 'manual' &&
+          payRecord.status === 'paid',
+      );
       verifiedPaymentRef = sessionVerified.paymentRef;
     }
 
@@ -425,13 +555,15 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
         ? { referralCode: body.referralCode.trim().toUpperCase().slice(0, 32) }
         : {}),
       paymentMethod,
-      paymentStatus: paymentMethod === 'cod' ? 'unpaid' : 'paid',
+      paymentStatus: isServerVerifiedLivePayment ? 'paid' : 'unpaid',
       paymentRef: verifiedPaymentRef,
       status: 'pending',
       trackingNote:
         paymentMethod === 'cod'
           ? `Đơn khách vãng lai (COD)${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`
-          : `Đã xác nhận thanh toán trực tuyến${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`,
+          : isServerVerifiedLivePayment
+            ? `Đã xác nhận thanh toán trực tuyến${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`
+            : `Chờ đối soát chuyển khoản${waybillCode ? ` · Mã vận đơn ${waybillCode}` : ''}`,
       isGuest: true,
       shippingCarrier: carrier,
       shippingProvince,
@@ -538,9 +670,10 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
   });
 
   router.get('/api/orders/guest-lookup', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const codeNorm = typeof req.query.orderCode === 'string' ? req.query.orderCode.trim().toUpperCase() : '';
     const phoneNorm = typeof req.query.phone === 'string' ? normalizePhoneForLookup(req.query.phone) : '';
-    if (!codeNorm && phoneNorm.length < 8) {
+    if ((!codeNorm || codeNorm.length < 6) && phoneNorm.length < 8) {
       res.json({ items: [] });
       return;
     }
@@ -548,8 +681,11 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
     const items: PublicOrderLookupItem[] = guestOrdersStore
       .filter(({ order, phoneHash }) => {
         const orderCodeUpper = order.orderCode.trim().toUpperCase();
-        const matchesCode =
-          !codeNorm || orderCodeUpper === codeNorm || (codeNorm.length >= 4 && orderCodeUpper.endsWith(codeNorm));
+        const matchesCode = !codeNorm
+          ? true
+          : targetHash
+            ? orderCodeUpper === codeNorm || (codeNorm.length >= 4 && orderCodeUpper.endsWith(codeNorm))
+            : orderCodeUpper === codeNorm;
         const matchesPhone = !targetHash || phoneHash === targetHash;
         return matchesCode && matchesPhone;
       })
@@ -575,6 +711,139 @@ export function createOrdersRouter(broadcast: (event: RealtimeEvent) => void): R
         createdAtMs,
       }));
     res.json({ items });
+  });
+
+  router.get('/api/orders/track', async (req, res) => {
+    const rawCode = typeof req.query.orderCode === 'string' ? req.query.orderCode.trim().toUpperCase() : '';
+    const rawContact = typeof req.query.contact === 'string' ? req.query.contact.trim() : '';
+
+    if (!rawCode || rawCode.length < 4 || rawCode.length > 32 || !/^[A-Z0-9-]+$/.test(rawCode)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Please enter a valid order code.',
+        errorVi: 'Vui lòng nhập mã đơn hàng hợp lệ.',
+      });
+      return;
+    }
+
+    const parsedContact = normalizeContactForTracking(rawContact);
+    if (parsedContact.kind === 'invalid') {
+      res.status(400).json({
+        ok: false,
+        error: 'Please enter the phone number or email used for this order.',
+        errorVi: 'Vui lòng nhập số điện thoại hoặc email đã dùng khi đặt đơn.',
+      });
+      return;
+    }
+
+    let matchedOrder: Order | null = null;
+    const guestMatch = guestOrdersStore.find(
+      ({ order }) => order.orderCode.trim().toUpperCase() === rawCode,
+    );
+    if (guestMatch) {
+      matchedOrder = guestMatch.order;
+    }
+
+    if (isFirestoreConnected()) {
+      const liveFsOrder = await getFirestoreOrderByCode(rawCode);
+      if (liveFsOrder) {
+        matchedOrder = liveFsOrder;
+      }
+    }
+
+    if (!matchedOrder) {
+      res.status(404).json({
+        ok: false,
+        error: 'Order not found or verification details do not match.',
+        errorVi: 'Không tìm thấy đơn hàng hoặc thông tin xác minh chưa khớp.',
+      });
+      return;
+    }
+
+    let verified = false;
+    if (parsedContact.kind === 'phone') {
+      const storedPhone = normalizePhoneForLookup(matchedOrder.customerPhone);
+      verified = Boolean(storedPhone && storedPhone === parsedContact.normalized);
+    } else if (parsedContact.kind === 'email') {
+      const storedEmail = String(matchedOrder.customerEmail || '').trim().toLowerCase();
+      verified = Boolean(storedEmail && storedEmail === parsedContact.normalized);
+    }
+
+    if (!verified) {
+      res.status(404).json({
+        ok: false,
+        error: 'Order not found or verification details do not match.',
+        errorVi: 'Không tìm thấy đơn hàng hoặc thông tin xác minh chưa khớp.',
+      });
+      return;
+    }
+
+    const createdAtIso =
+      typeof matchedOrder.createdAt === 'string'
+        ? matchedOrder.createdAt
+        : matchedOrder.createdAt &&
+            typeof matchedOrder.createdAt === 'object' &&
+            'toDate' in matchedOrder.createdAt &&
+            typeof (matchedOrder.createdAt as { toDate: () => Date }).toDate === 'function'
+          ? (matchedOrder.createdAt as { toDate: () => Date }).toDate().toISOString()
+          : new Date().toISOString();
+
+    const updatedAtIso =
+      typeof matchedOrder.updatedAt === 'string'
+        ? matchedOrder.updatedAt
+        : matchedOrder.updatedAt &&
+            typeof matchedOrder.updatedAt === 'object' &&
+            'toDate' in matchedOrder.updatedAt &&
+            typeof (matchedOrder.updatedAt as { toDate: () => Date }).toDate === 'function'
+          ? (matchedOrder.updatedAt as { toDate: () => Date }).toDate().toISOString()
+          : createdAtIso;
+
+    const trackingStep = mapOrderToTrackingStep({
+      status: matchedOrder.status,
+      waybillCode: matchedOrder.waybillCode,
+      trackingNote: matchedOrder.trackingNote,
+      packingProofUrl: matchedOrder.packingProofUrl,
+    });
+
+    const payload: VerifiedOrderTrackingResponse = {
+      orderCode: matchedOrder.orderCode,
+      status: matchedOrder.status,
+      trackingStep,
+      paymentMethod: matchedOrder.paymentMethod,
+      paymentStatus: matchedOrder.paymentStatus,
+      maskedName: maskCustomerName(matchedOrder.customerName),
+      maskedPhone: maskPhoneTail(matchedOrder.customerPhone),
+      maskedEmail: maskEmail(matchedOrder.customerEmail),
+      maskedAddress: maskAddress(matchedOrder.shippingAddress),
+      items: (matchedOrder.items || []).map((it) => ({
+        productId: it.productId,
+        name: it.name,
+        price: it.price,
+        imageUrl: it.imageUrl,
+        size: it.size,
+        color: it.color,
+        quantity: it.quantity,
+      })),
+      subtotal: matchedOrder.subtotal,
+      comboDiscount: matchedOrder.comboDiscount || 0,
+      wholesaleDiscount: matchedOrder.wholesaleDiscount || 0,
+      memberDiscount: matchedOrder.memberDiscount || 0,
+      voucherDiscount: matchedOrder.discount || 0,
+      voucherCode: matchedOrder.voucherCode || '',
+      giftFee: matchedOrder.giftFee || 0,
+      shippingFee: matchedOrder.shippingFee,
+      total: matchedOrder.total,
+      ...(matchedOrder.shippingCarrier ? { shippingCarrier: matchedOrder.shippingCarrier } : {}),
+      waybillCode: matchedOrder.waybillCode || '',
+      trackingNote: matchedOrder.trackingNote || '',
+      ...(matchedOrder.packingProofUrl ? { packingProofUrl: matchedOrder.packingProofUrl } : {}),
+      ...(matchedOrder.packingProofAt ? { packingProofAt: matchedOrder.packingProofAt } : {}),
+      createdAtIso,
+      updatedAtIso,
+    };
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, order: payload });
   });
 
   router.post('/api/orders/guest-self-service', async (req, res) => {

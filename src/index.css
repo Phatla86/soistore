@@ -1,19 +1,47 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.store-dark, .store-dark *));
+@custom-variant dark (&:where(.storefront-dark, .storefront-dark *, .portal-dark, .portal-dark *, .store-dark, .store-dark *));
 
 @theme {
-  --font-display: "Archivo", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-heading: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-canvas: #f7f7f5;
+  --color-canvas: #fafaf8;
   --color-surface: #ffffff;
-  --color-hairline: #e4e4e0;
-  --color-ink: #141413;
-  --color-muted: #52525b;
-  --color-accent: #1d4ed8;
-  --color-accent-hover: #1e40af;
+  --color-surface-subtle: #f2f0ec;
+  --color-hairline: rgba(20, 20, 20, 0.08);
+  --color-ink: #141414;
+  --color-muted: #66625c;
+  --color-accent: #1c1917;
+  --color-accent-hover: #8c5a3c;
   --color-acid: #d9ff00;
+
+  --sf-canvas: #fafaf8;
+  --sf-surface: #f2f0ec;
+  --sf-ink: #141414;
+  --sf-ink-muted: #66625c;
+  --sf-hairline: rgba(20, 20, 20, 0.08);
+  --sf-accent: #1c1917;
+  --sf-accent-warm: #8c5a3c;
+  --sf-radius-card: 8px;
+  --sf-radius-control: 6px;
+
+  --ops-canvas: #f6f7f8;
+  --ops-surface: #ffffff;
+  --ops-border: #e5e7eb;
+  --ops-ink: #111827;
+  --ops-muted: #6b7280;
+  --ops-success: #0f766e;
+  --ops-warning: #b45309;
+  --ops-danger: #be123c;
+  --ops-radius-control: 8px;
+  --ops-radius-panel: 12px;
+}
+
+:root {
+  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 @layer base {
@@ -25,12 +53,23 @@
     -webkit-text-size-adjust: 100%;
   }
 
+  html,
+  body,
+  button,
+  input,
+  select,
+  textarea {
+    font-family: var(--font-sans);
+  }
+
   html {
     background-color: var(--color-canvas);
     color: var(--color-ink);
-    font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   body {
@@ -42,6 +81,7 @@
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   button,
@@ -56,12 +96,15 @@
   }
 
   h1, h2, h3 {
-    font-family: var(--font-display);
+    font-family: var(--font-heading);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.22;
     text-wrap: balance;
   }
 
   h1, h2 {
-    line-height: 1.15;
+    line-height: 1.2;
   }
 
   .tabular-nums {
@@ -71,10 +114,10 @@
 
 /* Hard-block iOS Safari / PWA auto-zoom on form controls & modal horizontal overflow on mobile */
 @media (max-width: 768px) {
-  input,
-  textarea,
-  select {
-    font-size: 16px !important;
+  html body input,
+  html body textarea,
+  html body select {
+    font-size: 16px;
   }
 
   [role="dialog"],
@@ -143,8 +186,20 @@
   background-color: rgba(255, 255, 255, 0.28);
 }
 
+/* Unified Vietnamese-native typography lock across all 5 storefront themes */
+html[data-genz-theme="editorial"],
+html[data-genz-theme="social"],
+html[data-genz-theme="y2k"],
+html[data-genz-theme="vintage"],
+html[data-genz-theme="varsity"] {
+  --font-sans: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-heading: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 /* 5 Switchable Gen Z Storefront Palettes (light mode) */
-html:not(.store-dark)[data-genz-theme="editorial"] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="editorial"] {
   --color-canvas: #faf9f6;
   --color-surface: #ffffff;
   --color-hairline: #e6e3dc;
@@ -155,7 +210,7 @@ html:not(.store-dark)[data-genz-theme="editorial"] {
   --color-acid: #e6ebdc;
 }
 
-html:not(.store-dark)[data-genz-theme="social"] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="social"] {
   --color-canvas: #ffffff;
   --color-surface: #fafaf9;
   --color-hairline: #e7e5e4;
@@ -166,7 +221,7 @@ html:not(.store-dark)[data-genz-theme="social"] {
   --color-acid: #ffedd5;
 }
 
-html:not(.store-dark)[data-genz-theme="y2k"] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="y2k"] {
   --color-canvas: #eceff4;
   --color-surface: #ffffff;
   --color-hairline: #d4dbe6;
@@ -177,7 +232,7 @@ html:not(.store-dark)[data-genz-theme="y2k"] {
   --color-acid: #d9ff00;
 }
 
-html:not(.store-dark)[data-genz-theme="vintage"] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="vintage"] {
   --color-canvas: #f4efe6;
   --color-surface: #fcfaf5;
   --color-hairline: #dfd5c5;
@@ -188,7 +243,7 @@ html:not(.store-dark)[data-genz-theme="vintage"] {
   --color-acid: #f2dfc8;
 }
 
-html:not(.store-dark)[data-genz-theme="varsity"] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="varsity"] {
   --color-canvas: #f8f8f5;
   --color-surface: #ffffff;
   --color-hairline: #deded6;
@@ -199,306 +254,379 @@ html:not(.store-dark)[data-genz-theme="varsity"] {
   --color-acid: #f4d35e;
 }
 
-html:not(.store-dark)[data-genz-theme="editorial"] .soi-bento-card {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="editorial"] .soi-bento-card {
   border: 1px solid var(--color-hairline);
   box-shadow: 0 2px 12px rgba(17, 17, 17, 0.04);
 }
-html:not(.store-dark)[data-genz-theme="editorial"] .soi-bento-card:hover {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="editorial"] .soi-bento-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 8px 24px rgba(17, 17, 17, 0.08);
 }
 
-html:not(.store-dark)[data-genz-theme="social"] .soi-bento-card {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="social"] .soi-bento-card {
   border: 1px solid var(--color-hairline);
   box-shadow: 0 4px 16px rgba(234, 88, 12, 0.06);
 }
 
-html:not(.store-dark)[data-genz-theme="vintage"] .soi-bento-card {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="vintage"] .soi-bento-card {
   border: 1px solid var(--color-hairline);
   box-shadow: 3px 3px 0 0 rgba(43, 33, 24, 0.14);
 }
 
-html:not(.store-dark)[data-genz-theme="varsity"] .soi-bento-card {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="varsity"] .soi-bento-card {
   border: 2px solid #0f2942;
   box-shadow: 4px 4px 0 0 #c81e1e;
 }
-html:not(.store-dark)[data-genz-theme="varsity"] .soi-bento-card:hover {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="varsity"] .soi-bento-card:hover {
   box-shadow: 6px 6px 0 0 #c81e1e;
 }
 
-html:not(.store-dark)[data-genz-theme] .soi-acid-badge {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .soi-acid-badge {
   background-color: var(--color-acid);
   color: var(--color-ink);
 }
 
-html:not(.store-dark)[data-genz-theme] .soi-bento-obsidian {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .soi-bento-obsidian {
   background-color: var(--color-ink);
   color: #ffffff;
 }
 
 /* Harmonize core brand/acid/surface utilities with the active Gen Z palette */
-html:not(.store-dark)[data-genz-theme] .text-\[\#1D4ED8\],
-html:not(.store-dark)[data-genz-theme] .text-\[\#1d4ed8\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .text-\[\#1D4ED8\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .text-\[\#1d4ed8\] {
   color: var(--color-accent);
 }
 
-html:not(.store-dark)[data-genz-theme] .bg-\[\#1D4ED8\],
-html:not(.store-dark)[data-genz-theme] .bg-\[\#1d4ed8\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#1D4ED8\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#1d4ed8\] {
   background-color: var(--color-accent);
 }
 
-html:not(.store-dark)[data-genz-theme] .border-\[\#1D4ED8\],
-html:not(.store-dark)[data-genz-theme] .border-\[\#1d4ed8\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .border-\[\#1D4ED8\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .border-\[\#1d4ed8\] {
   border-color: var(--color-accent);
 }
 
-html:not(.store-dark)[data-genz-theme] .hover\:text-\[\#1D4ED8\]:hover,
-html:not(.store-dark)[data-genz-theme] .hover\:text-\[\#1d4ed8\]:hover {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:text-\[\#1D4ED8\]:hover,
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:text-\[\#1d4ed8\]:hover {
   color: var(--color-accent);
 }
 
-html:not(.store-dark)[data-genz-theme] .hover\:bg-\[\#1D4ED8\]:hover,
-html:not(.store-dark)[data-genz-theme] .hover\:bg-\[\#1d4ed8\]:hover {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:bg-\[\#1D4ED8\]:hover,
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:bg-\[\#1d4ed8\]:hover {
   background-color: var(--color-accent);
 }
 
-html:not(.store-dark)[data-genz-theme] .text-\[\#D9FF00\],
-html:not(.store-dark)[data-genz-theme] .text-\[\#d9ff00\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .text-\[\#D9FF00\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .text-\[\#d9ff00\] {
   color: var(--color-acid);
 }
 
-html:not(.store-dark)[data-genz-theme] .bg-\[\#D9FF00\],
-html:not(.store-dark)[data-genz-theme] .bg-\[\#d9ff00\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#D9FF00\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#d9ff00\] {
   background-color: var(--color-acid);
 }
 
-html:not(.store-dark)[data-genz-theme] .hover\:bg-\[\#D9FF00\]:hover,
-html:not(.store-dark)[data-genz-theme] .hover\:bg-\[\#d9ff00\]:hover {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:bg-\[\#D9FF00\]:hover,
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:bg-\[\#d9ff00\]:hover {
   background-color: var(--color-acid);
 }
 
-html:not(.store-dark)[data-genz-theme] .hover\:text-\[\#D9FF00\]:hover,
-html:not(.store-dark)[data-genz-theme] .hover\:text-\[\#d9ff00\]:hover {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:text-\[\#D9FF00\]:hover,
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:text-\[\#d9ff00\]:hover {
   color: var(--color-acid);
 }
 
-html:not(.store-dark)[data-genz-theme] .hover\:border-\[\#D9FF00\]:hover,
-html:not(.store-dark)[data-genz-theme] .hover\:border-\[\#d9ff00\]:hover {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:border-\[\#D9FF00\]:hover,
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .hover\:border-\[\#d9ff00\]:hover {
   border-color: var(--color-acid);
 }
 
-html:not(.store-dark)[data-genz-theme] .bg-\[\#141413\],
-html:not(.store-dark)[data-genz-theme] .bg-\[\#111111\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#141413\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#111111\] {
   background-color: var(--color-ink);
 }
 
-html:not(.store-dark)[data-genz-theme] .text-\[\#141413\],
-html:not(.store-dark)[data-genz-theme] .text-\[\#111111\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .text-\[\#141413\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .text-\[\#111111\] {
   color: var(--color-ink);
 }
 
-html:not(.store-dark)[data-genz-theme] .border-\[\#141413\],
-html:not(.store-dark)[data-genz-theme] .border-\[\#111111\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .border-\[\#141413\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .border-\[\#111111\] {
   border-color: var(--color-ink);
 }
 
-html:not(.store-dark)[data-genz-theme] .bg-\[\#F7F7F5\],
-html:not(.store-dark)[data-genz-theme] .bg-\[\#FAF8F4\],
-html:not(.store-dark)[data-genz-theme] .bg-\[\#FCFAF6\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#F7F7F5\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#FAF8F4\],
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#FCFAF6\] {
   background-color: var(--color-canvas);
 }
 
-html:not(.store-dark)[data-genz-theme] .bg-\[\#EFF6FF\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .bg-\[\#EFF6FF\] {
   background-color: color-mix(in srgb, var(--color-accent) 9%, var(--color-surface));
 }
 
-html:not(.store-dark)[data-genz-theme] .soi-bento-flat {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme] .soi-bento-flat {
   border-color: color-mix(in srgb, var(--color-ink) 80%, transparent);
 }
 
-html:not(.store-dark)[data-genz-theme="editorial"] .soi-bento-flat {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="editorial"] .soi-bento-flat {
   border-width: 1px;
   border-color: var(--color-hairline);
 }
 
-html:not(.store-dark)[data-genz-theme="social"] .soi-bento-flat {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="social"] .soi-bento-flat {
   border-width: 1px;
   border-color: var(--color-hairline);
 }
 
-html:not(.store-dark)[data-genz-theme="vintage"] .soi-bento-flat {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="vintage"] .soi-bento-flat {
   border-width: 1px;
   border-color: var(--color-hairline);
 }
 
-html:not(.store-dark)[data-genz-theme="varsity"] .soi-bento-flat {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="varsity"] .soi-bento-flat {
   border-width: 2px;
   border-color: #0f2942;
 }
 
 /* Theme-specific accent tint for selected Editorial/Social/Vintage pills */
-html:not(.store-dark)[data-genz-theme="editorial"] .text-white.bg-\[\#141413\] {
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="editorial"] .text-white.bg-\[\#141413\] {
   color: #faf9f6;
 }
 
-html:not(.store-dark)[data-genz-theme="y2k"] .soi-bento-card {
-  border: 2px solid #09090b;
-  box-shadow: 4px 4px 0 0 #09090b;
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="y2k"] .soi-bento-card {
+  border: 1px solid rgba(20, 20, 20, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 }
 
-html:not(.store-dark)[data-genz-theme="y2k"] .soi-bento-card:hover {
-  box-shadow: 6px 6px 0 0 #09090b;
+html:not(.storefront-dark):not(.store-dark):not(.portal-dark)[data-genz-theme="y2k"] .soi-bento-card:hover {
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
 }
 
-/* Scoped storefront Dark Mode harmonized with Basic Studio Obsidian + Electric Cobalt */
+/* Luxury Dark Editorial Mode scoped strictly to Main Storefront (/ and /tra-cuu) */
+html.storefront-dark,
 html.store-dark {
-  --color-canvas: #0b0b0d;
-  --color-surface: #141417;
+  --color-canvas: #09090b;
+  --color-surface: #111113;
+  --color-surface-subtle: #18181b;
   --color-hairline: #27272a;
   --color-ink: #fafafa;
   --color-muted: #a1a1aa;
-  --color-accent: #3b82f6;
-  --color-accent-hover: #2563eb;
+  --color-accent: #60a5fa;
+  --color-accent-hover: #3b82f6;
+  --color-acid: #d9ff00;
+  --sf-canvas: #09090b;
+  --sf-surface: #111113;
+  --sf-ink: #fafafa;
+  --sf-ink-muted: #a1a1aa;
+  --sf-hairline: #27272a;
+  --sf-accent: #fafafa;
+  --sf-accent-warm: #d4a373;
   color-scheme: dark;
 }
 
+html.storefront-dark body,
 html.store-dark body {
-  background-color: #0b0b0d;
+  background-color: #09090b;
   color: #fafafa;
 }
 
-html.store-dark .bg-surface,
-html.store-dark .bg-white,
-html.store-dark .bg-\[\#FCFAF6\] {
-  background-color: #141417;
+html.storefront-dark ::selection {
+  background: #fafafa;
+  color: #09090b;
 }
 
-html.store-dark .bg-canvas,
-html.store-dark .bg-\[\#F7F7F5\],
-html.store-dark .bg-\[\#F4F1EA\] {
-  background-color: #0b0b0d;
+html.storefront-dark .soi-bento-card {
+  border: 1px solid #27272a;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
 }
 
-html.store-dark .bg-\[\#EFEFEA\],
-html.store-dark .bg-\[\#ECECE8\],
-html.store-dark .bg-\[\#F1F2F4\],
-html.store-dark .bg-\[\#F3EFE7\],
-html.store-dark .bg-\[\#FAF8F4\],
-html.store-dark .bg-\[\#ECE7DE\],
-html.store-dark .bg-\[\#E8E5DD\],
-html.store-dark .bg-\[\#E0DDD5\],
-html.store-dark .bg-\[\#E5E5E0\],
-html.store-dark .bg-zinc-100,
-html.store-dark .bg-neutral-50,
-html.store-dark .bg-neutral-100 {
-  background-color: #1f1f23;
+html.storefront-dark .soi-bento-card:hover {
+  border-color: #3f3f46;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
 }
 
-html.store-dark .bg-white\/95,
-html.store-dark .bg-white\/90 {
-  background-color: rgba(20, 20, 23, 0.94);
+html.storefront-dark .soi-bento-flat {
+  border-color: #27272a;
 }
 
-html.store-dark .bg-\[\#EFF6FF\] {
-  background-color: rgba(37, 99, 235, 0.14);
+html.storefront-dark .soi-bento-obsidian {
+  background-color: #18181b;
+  color: #fafafa;
 }
 
-html.store-dark .bg-emerald-50,
-html.store-dark .bg-emerald-50\/70,
-html.store-dark .bg-emerald-50\/80 {
-  background-color: rgba(16, 185, 129, 0.12);
+html.storefront-dark .bg-surface:not([class*="dark:bg-"]),
+html.storefront-dark .bg-white:not([class*="dark:bg-"]):not(.soi-brand-badge-light):not(.receipt-sheet):not(.receipt-sheet *),
+html.storefront-dark .bg-\[\#FCFAF6\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#FAFAF8\]:not([class*="dark:bg-"]) {
+  background-color: #111113;
 }
 
-html.store-dark .border-emerald-200 {
+html.storefront-dark .bg-canvas:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#F7F7F5\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#F4F1EA\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#FAF8F4\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#FAF9F6\]:not([class*="dark:bg-"]) {
+  background-color: #09090b;
+}
+
+html.storefront-dark .bg-\[\#F2F0EC\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#EFEFEA\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#ECECE8\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#F1F2F4\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#F3EFE7\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#ECE7DE\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#E8E5DD\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#E0DDD5\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#E5E5E0\]:not([class*="dark:bg-"]),
+html.storefront-dark .bg-zinc-50:not([class*="dark:bg-"]),
+html.storefront-dark .bg-zinc-100:not([class*="dark:bg-"]),
+html.storefront-dark .bg-stone-50:not([class*="dark:bg-"]),
+html.storefront-dark .bg-stone-100:not([class*="dark:bg-"]),
+html.storefront-dark .bg-neutral-50:not([class*="dark:bg-"]),
+html.storefront-dark .bg-neutral-100:not([class*="dark:bg-"]) {
+  background-color: #18181b;
+}
+
+html.storefront-dark .bg-white\/95:not([class*="dark:bg-"]),
+html.storefront-dark .bg-white\/90:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#FAFAF8\]\/95:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#FAFAF8\]\/92:not([class*="dark:bg-"]),
+html.storefront-dark .bg-\[\#FAFAF8\]\/90:not([class*="dark:bg-"]) {
+  background-color: rgba(9, 9, 11, 0.94);
+}
+
+html.storefront-dark .bg-\[\#EFF6FF\]:not([class*="dark:bg-"]) {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+
+html.storefront-dark .bg-emerald-50:not([class*="dark:bg-"]),
+html.storefront-dark .bg-emerald-50\/70:not([class*="dark:bg-"]),
+html.storefront-dark .bg-emerald-50\/80:not([class*="dark:bg-"]) {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+
+html.storefront-dark .border-emerald-200:not([class*="dark:border-"]) {
   border-color: rgba(16, 185, 129, 0.35);
 }
 
-html.store-dark .text-emerald-700,
-html.store-dark .text-emerald-800,
-html.store-dark .text-emerald-900 {
+html.storefront-dark .text-emerald-700:not([class*="dark:text-"]),
+html.storefront-dark .text-emerald-800:not([class*="dark:text-"]),
+html.storefront-dark .text-emerald-900:not([class*="dark:text-"]) {
   color: #6ee7b7;
 }
 
-html.store-dark .bg-amber-50,
-html.store-dark .bg-amber-50\/80 {
-  background-color: rgba(245, 158, 11, 0.12);
+html.storefront-dark .bg-amber-50:not([class*="dark:bg-"]),
+html.storefront-dark .bg-amber-50\/80:not([class*="dark:bg-"]) {
+  background-color: rgba(245, 158, 11, 0.14);
 }
 
-html.store-dark .border-amber-200,
-html.store-dark .border-amber-300 {
+html.storefront-dark .border-amber-200:not([class*="dark:border-"]),
+html.storefront-dark .border-amber-300:not([class*="dark:border-"]) {
   border-color: rgba(245, 158, 11, 0.35);
 }
 
-html.store-dark .text-amber-700,
-html.store-dark .text-amber-900,
-html.store-dark .text-amber-950 {
+html.storefront-dark .text-amber-700:not([class*="dark:text-"]),
+html.storefront-dark .text-amber-900:not([class*="dark:text-"]),
+html.storefront-dark .text-amber-950:not([class*="dark:text-"]) {
   color: #fcd34d;
 }
 
-html.store-dark .text-ink,
-html.store-dark .text-\[\#141413\],
-html.store-dark .text-\[\#111111\],
-html.store-dark .text-\[\#181715\] {
+html.storefront-dark .text-ink:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#141414\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#141413\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#111111\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#181715\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#1C1917\]:not([class*="dark:text-"]),
+html.storefront-dark .text-zinc-900:not([class*="dark:text-"]),
+html.storefront-dark .text-stone-900:not([class*="dark:text-"]),
+html.storefront-dark .text-slate-900:not([class*="dark:text-"]) {
   color: #fafafa;
 }
 
-html.store-dark .text-muted,
-html.store-dark .text-\[\#52525B\],
-html.store-dark .text-\[\#5C5C58\],
-html.store-dark .text-\[\#5C5850\],
-html.store-dark .text-\[\#3F3F3C\],
-html.store-dark .text-neutral-700,
-html.store-dark .text-neutral-600 {
+html.storefront-dark .text-muted:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#52525B\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#5C5C58\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#5C5850\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#66625C\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#71717A\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#3F3F3C\]:not([class*="dark:text-"]),
+html.storefront-dark .text-neutral-700:not([class*="dark:text-"]),
+html.storefront-dark .text-neutral-600:not([class*="dark:text-"]),
+html.storefront-dark .text-zinc-600:not([class*="dark:text-"]),
+html.storefront-dark .text-zinc-500:not([class*="dark:text-"]) {
   color: #a1a1aa;
 }
 
-html.store-dark .text-\[\#1D4ED8\],
-html.store-dark .text-\[\#B85028\] {
+html.storefront-dark .text-\[\#1D4ED8\]:not([class*="dark:text-"]),
+html.storefront-dark .text-\[\#B85028\]:not([class*="dark:text-"]) {
   color: #60a5fa;
 }
 
-html.store-dark .bg-\[\#141413\],
-html.store-dark .bg-\[\#111111\],
-html.store-dark .bg-\[\#181715\] {
-  background-color: #2563eb;
-  color: #ffffff;
+/* Primary CTA in Luxury Dark Editorial: crisp #FAFAFA background + #09090B bold ink */
+html.storefront-dark .bg-\[\#141413\]:not([class*="dark:bg-"]):not(.text-\[\#D9FF00\]):not(.text-\[var\(--color-acid\)\]),
+html.storefront-dark .bg-\[\#141414\]:not([class*="dark:bg-"]):not(.text-\[\#D9FF00\]):not(.text-\[var\(--color-acid\)\]),
+html.storefront-dark .bg-\[\#111111\]:not([class*="dark:bg-"]):not(.text-\[\#D9FF00\]):not(.text-\[var\(--color-acid\)\]),
+html.storefront-dark .bg-\[\#181715\]:not([class*="dark:bg-"]):not(.text-\[\#D9FF00\]):not(.text-\[var\(--color-acid\)\]) {
+  background-color: #fafafa;
+  color: #09090b;
 }
 
-html.store-dark .hover\:bg-\[\#141413\]:hover,
-html.store-dark .hover\:bg-\[\#111111\]:hover,
-html.store-dark .hover\:bg-\[\#181715\]:hover {
-  background-color: #3b82f6;
-  color: #ffffff;
-}
-
-html.store-dark .border-hairline,
-html.store-dark .border-zinc-200,
-html.store-dark .border-zinc-300,
-html.store-dark .border-neutral-200,
-html.store-dark .border-neutral-300,
-html.store-dark .border-\[\#E4E4E0\],
-html.store-dark .border-\[\#E3DDD2\],
-html.store-dark .border-\[\#D6D0C4\] {
-  border-color: #27272a;
-}
-
-html.store-dark .border-\[\#141413\],
-html.store-dark .border-\[\#181715\] {
+html.storefront-dark .bg-\[\#141413\]:not([class*="dark:bg-"]).text-\[\#D9FF00\],
+html.storefront-dark .bg-\[\#141413\]:not([class*="dark:bg-"]).text-\[var\(--color-acid\)\] {
+  background-color: #18181b;
+  color: #d9ff00;
   border-color: #3f3f46;
 }
 
-html.store-dark .divide-\[\#E4E4E0\] > :not(:last-child),
-html.store-dark .divide-zinc-100 > :not(:last-child),
-html.store-dark .divide-zinc-200 > :not(:last-child) {
+html.storefront-dark .hover\:bg-\[\#141413\]:hover:not([class*="dark:hover:bg-"]),
+html.storefront-dark .hover\:bg-\[\#141414\]:hover:not([class*="dark:hover:bg-"]),
+html.storefront-dark .hover\:bg-\[\#111111\]:hover:not([class*="dark:hover:bg-"]),
+html.storefront-dark .hover\:bg-\[\#2A2927\]:hover:not([class*="dark:hover:bg-"]) {
+  background-color: #e4e4e7;
+  color: #09090b;
+}
+
+html.storefront-dark .border-hairline:not([class*="dark:border-"]),
+html.storefront-dark .border-black\/10:not([class*="dark:border-"]),
+html.storefront-dark .border-black\/15:not([class*="dark:border-"]),
+html.storefront-dark .border-zinc-200:not([class*="dark:border-"]),
+html.storefront-dark .border-zinc-300:not([class*="dark:border-"]),
+html.storefront-dark .border-neutral-200:not([class*="dark:border-"]),
+html.storefront-dark .border-neutral-300:not([class*="dark:border-"]),
+html.storefront-dark .border-\[\#E4E4E0\]:not([class*="dark:border-"]),
+html.storefront-dark .border-\[\#ECEAE4\]:not([class*="dark:border-"]),
+html.storefront-dark .border-\[\#E3DDD2\]:not([class*="dark:border-"]),
+html.storefront-dark .border-\[\#D6D0C4\]:not([class*="dark:border-"]) {
   border-color: #27272a;
 }
 
-html.store-dark input,
-html.store-dark textarea,
-html.store-dark select {
+html.storefront-dark .border-\[\#141413\]:not([class*="dark:border-"]),
+html.storefront-dark .border-\[\#141414\]:not([class*="dark:border-"]),
+html.storefront-dark .border-\[\#181715\]:not([class*="dark:border-"]) {
+  border-color: #52525b;
+}
+
+html.storefront-dark .divide-\[\#E4E4E0\] > :not(:last-child),
+html.storefront-dark .divide-\[\#ECEAE4\] > :not(:last-child),
+html.storefront-dark .divide-zinc-100 > :not(:last-child),
+html.storefront-dark .divide-zinc-200 > :not(:last-child) {
+  border-color: #27272a;
+}
+
+html.storefront-dark input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+html.storefront-dark textarea,
+html.storefront-dark select {
   background-color: #18181b;
   color: #fafafa;
-  border-color: #3f3f46;
+  border-color: #27272a;
+}
+
+html.storefront-dark input::placeholder,
+html.storefront-dark textarea::placeholder {
+  color: #71717a;
 }
 
 /* Smooth animated dropdown / accordion reveal */
@@ -554,22 +682,128 @@ html.store-dark select {
   animation: soiToastIn 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.soi-reveal {
-  opacity: 0;
-  transform: translateY(14px);
-  transition:
-    opacity 520ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+@keyframes hero-zoom-settle {
+  from {
+    transform: scale(1.06);
+  }
+  to {
+    transform: scale(1);
+  }
 }
 
-.soi-reveal[data-visible='true'] {
+.soi-hero-img-settle {
+  animation: hero-zoom-settle 1100ms var(--ease-editorial) both;
+  will-change: transform;
+}
+
+@keyframes fade-up-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.soi-fade-up {
+  animation: fade-up-in 600ms var(--ease-editorial) both;
+  animation-delay: var(--soi-delay, 0ms);
+}
+
+.soi-reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 600ms var(--ease-editorial),
+    transform 600ms var(--ease-editorial);
+}
+
+.soi-reveal[data-visible='true'],
+.soi-reveal[data-soi-revealed='true'] {
   opacity: 1;
-  transform: translateY(0);
+  transform: none;
+}
+
+.soi-reveal .soi-stagger-item {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 600ms var(--ease-editorial),
+    transform 600ms var(--ease-editorial);
+  transition-delay: calc(var(--soi-stagger-index, 0) * 65ms);
+}
+
+.soi-reveal[data-visible='true'] .soi-stagger-item,
+.soi-reveal[data-soi-revealed='true'] .soi-stagger-item {
+  opacity: 1;
+  transform: none;
+}
+
+@keyframes soiScaleFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.soi-portal-in {
+  animation: soiScaleFadeIn 180ms var(--ease-editorial) both;
+}
+
+@keyframes soiPdpEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.soi-pdp-enter {
+  animation: soiPdpEnter 280ms var(--ease-editorial);
+}
+
+@keyframes soiPdpHeroGlide {
+  from {
+    opacity: 0.35;
+    transform: scale(1.035);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.soi-pdp-hero-glide {
+  animation: soiPdpHeroGlide 340ms var(--ease-editorial) both;
+  will-change: transform, opacity;
+}
+
+@keyframes soiSwatchFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.soi-swatch-fade-in {
+  animation: soiSwatchFadeIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity;
 }
 
 @keyframes soiDrawerIn {
   from {
-    opacity: 0.6;
+    opacity: 1;
     transform: translateX(36px);
   }
   to {
@@ -579,7 +813,61 @@ html.store-dark select {
 }
 
 .soi-drawer-in {
-  animation: soiDrawerIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: soiDrawerIn 260ms var(--ease-editorial);
+}
+
+/* Solid opaque surfaces for PDP Sticky Bar & Cart Drawer Header */
+.soi-pdp-sticky-bar {
+  background-color: #ffffff;
+  border-top: 1px solid rgba(20, 20, 20, 0.12);
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.06);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html.storefront-dark .soi-pdp-sticky-bar,
+html.store-dark .soi-pdp-sticky-bar,
+html.portal-dark .soi-pdp-sticky-bar,
+html.dark .soi-pdp-sticky-bar {
+  background-color: #111113;
+  border-top: 1px solid #27272a;
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.5);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.soi-cart-drawer-shell,
+.soi-cart-drawer-header {
+  background-color: #fafaf8;
+}
+
+.soi-cart-drawer-header {
+  border-bottom: 1px solid rgba(20, 20, 20, 0.08);
+}
+
+html.storefront-dark .soi-cart-drawer-shell,
+html.storefront-dark .soi-cart-drawer-header,
+html.store-dark .soi-cart-drawer-shell,
+html.store-dark .soi-cart-drawer-header,
+html.portal-dark .soi-cart-drawer-shell,
+html.portal-dark .soi-cart-drawer-header,
+html.dark .soi-cart-drawer-shell,
+html.dark .soi-cart-drawer-header {
+  background-color: #111113;
+}
+
+html.storefront-dark .soi-cart-drawer-header,
+html.store-dark .soi-cart-drawer-header,
+html.portal-dark .soi-cart-drawer-header,
+html.dark .soi-cart-drawer-header {
+  border-bottom: 1px solid #27272a;
+}
+
+/* Disable mid-flight color transitions during theme switch to eliminate white-on-white flicker */
+html.soi-theme-switching *,
+html.soi-theme-switching *::before,
+html.soi-theme-switching *::after {
+  transition: none !important;
 }
 
 @keyframes soiLeftDrawerIn {
@@ -594,7 +882,7 @@ html.store-dark select {
 }
 
 .soi-left-drawer-in {
-  animation: soiLeftDrawerIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: soiLeftDrawerIn 220ms var(--ease-editorial);
 }
 
 @keyframes soiModalIn {
@@ -609,7 +897,7 @@ html.store-dark select {
 }
 
 .soi-modal-in {
-  animation: soiModalIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: soiModalIn 220ms var(--ease-editorial);
 }
 
 @keyframes soiSheetIn {
@@ -624,15 +912,18 @@ html.store-dark select {
 }
 
 .soi-sheet-in {
-  animation: soiSheetIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: soiSheetIn 180ms var(--ease-editorial);
 }
 
-@keyframes soiBadgePop {
+@keyframes bag-pop {
   0% {
     transform: scale(1);
   }
-  45% {
-    transform: scale(1.24);
+  42% {
+    transform: scale(1.22);
+  }
+  74% {
+    transform: scale(0.95);
   }
   100% {
     transform: scale(1);
@@ -640,27 +931,56 @@ html.store-dark select {
 }
 
 .soi-badge-pop {
-  animation: soiBadgePop 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: bag-pop 380ms var(--ease-spring);
 }
 
-@keyframes soiShimmer {
-  0% {
-    background-position: 200% 0;
+@keyframes shimmer-sweep {
+  from {
+    transform: translateX(-100%);
   }
-  100% {
-    background-position: -200% 0;
+  to {
+    transform: translateX(100%);
   }
 }
 
 .soi-skeleton {
-  background: linear-gradient(90deg, #f3efe7 25%, #faf8f4 50%, #f3efe7 75%);
-  background-size: 200% 100%;
-  animation: soiShimmer 1.4s ease-in-out infinite;
+  position: relative;
+  overflow: hidden;
+  background-color: #efede8;
 }
 
-html.store-dark .soi-skeleton {
-  background: linear-gradient(90deg, #1f1f23 25%, #27272c 50%, #1f1f23 75%);
-  background-size: 200% 100%;
+.soi-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.65) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translateX(-100%);
+  animation: shimmer-sweep 1.5s var(--ease-editorial) infinite;
+  will-change: transform;
+}
+
+html.storefront-dark .soi-skeleton,
+html.store-dark .soi-skeleton,
+html.portal-dark .soi-skeleton,
+.dark .soi-skeleton {
+  background-color: #1f1f23;
+}
+
+html.storefront-dark .soi-skeleton::after,
+html.store-dark .soi-skeleton::after,
+html.portal-dark .soi-skeleton::after,
+.dark .soi-skeleton::after {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
 }
 
 /* Streetwear Drop Bento + Kinetic Marquee (Concept 1 + 3 + 5) */
@@ -721,18 +1041,27 @@ html.store-dark .soi-bento-flat {
   width: 100%;
 }
 
+.soi-marquee-mask {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+}
+
 .soi-marquee-track {
   display: flex;
   width: max-content;
+  line-height: 1.25;
   will-change: transform;
-  animation: soiMarqueeScroll 28s linear infinite !important;
+  animation: soiMarqueeScroll 32s linear infinite;
 }
 
 .soi-marquee-wrap:hover .soi-marquee-track {
-  animation-play-state: paused !important;
+  animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .soi-marquee-track {
+    animation: none;
+  }
   .soi-collapse {
     transition: none;
   }
@@ -747,22 +1076,39 @@ html.store-dark .soi-bento-flat {
   .soi-modal-in,
   .soi-sheet-in,
   .soi-badge-pop,
-  .soi-skeleton {
-    animation: none;
+  .soi-hero-img-settle,
+  .soi-fade-up,
+  .soi-portal-in,
+  .soi-pdp-enter,
+  .soi-pdp-hero-glide,
+  .soi-swatch-fade-in,
+  .soi-skeleton::after {
+    animation: none !important;
   }
-  .soi-reveal {
-    opacity: 1;
-    transform: none;
-    transition: none;
+  .soi-reveal,
+  .soi-reveal .soi-stagger-item {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
   }
 }
 
-@media print {
-  @page {
-    size: 100mm 150mm;
-    margin: 0;
-  }
+@page a6-packing-slip {
+  size: 100mm 150mm;
+  margin: 0;
+}
 
+@page thermal-k80 {
+  size: 80mm auto;
+  margin: 2mm 3mm;
+}
+
+@page thermal-k58 {
+  size: 58mm auto;
+  margin: 2mm 3mm;
+}
+
+@media print {
   html,
   body {
     margin: 0 !important;
@@ -772,7 +1118,22 @@ html.store-dark .soi-bento-flat {
     print-color-adjust: exact !important;
   }
 
+  body:has(.a6-packing-slip-backdrop) > *:not(.a6-packing-slip-backdrop) {
+    display: none !important;
+  }
+
+  body:has(.a6-packing-slip-backdrop) .a6-packing-slip-backdrop {
+    page: a6-packing-slip;
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
   .a6-packing-slip {
+    page: a6-packing-slip;
     width: 100mm !important;
     min-height: 148mm !important;
     max-width: 100mm !important;
@@ -827,7 +1188,8 @@ html.store-dark .soi-bento-flat {
 /* iOS Safari intrinsic width normalization for date/time inputs */
 .ot-ios-input,
 input[type='date'].ot-ios-input,
-input[type='time'].ot-ios-input {
+input[type='time'].ot-ios-input,
+input[type='datetime-local'].ot-ios-input {
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -838,13 +1200,15 @@ input[type='time'].ot-ios-input {
 }
 
 input[type='date'].ot-ios-input::-webkit-date-and-time-value,
-input[type='time'].ot-ios-input::-webkit-date-and-time-value {
+input[type='time'].ot-ios-input::-webkit-date-and-time-value,
+input[type='datetime-local'].ot-ios-input::-webkit-date-and-time-value {
   text-align: left;
   min-height: 1.25rem;
 }
 
 input[type='date'].ot-ios-input::-webkit-datetime-edit,
-input[type='time'].ot-ios-input::-webkit-datetime-edit {
+input[type='time'].ot-ios-input::-webkit-datetime-edit,
+input[type='datetime-local'].ot-ios-input::-webkit-datetime-edit {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -852,7 +1216,8 @@ input[type='time'].ot-ios-input::-webkit-datetime-edit {
 }
 
 input[type='date'].ot-ios-input::-webkit-datetime-edit-fields-wrapper,
-input[type='time'].ot-ios-input::-webkit-datetime-edit-fields-wrapper {
+input[type='time'].ot-ios-input::-webkit-datetime-edit-fields-wrapper,
+input[type='datetime-local'].ot-ios-input::-webkit-datetime-edit-fields-wrapper {
   min-width: 0;
   padding: 0;
 }
@@ -862,7 +1227,7 @@ input[type='time'].ot-ios-input::-webkit-datetime-edit-fields-wrapper {
   margin: 0 auto;
   background: #ffffff;
   color: #000000;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Plus Jakarta Sans', Arial, sans-serif;
+  font-family: var(--font-sans);
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   box-shadow: 0 2px 12px rgba(15, 23, 42, 0.1);
@@ -889,10 +1254,10 @@ input[type='time'].ot-ios-input::-webkit-datetime-edit-fields-wrapper {
 
 .receipt-brand {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Plus Jakarta Sans', Arial, sans-serif;
+  font-family: var(--font-heading);
   font-weight: 800;
   letter-spacing: 0.04em;
-  line-height: 1.15;
+  line-height: 1.22;
   color: #000000;
 }
 
@@ -1045,14 +1410,24 @@ input[type='time'].ot-ios-input::-webkit-datetime-edit-fields-wrapper {
 
 @media print {
   body:has(.thermal-print-backdrop) > *:not(.thermal-print-backdrop) {
-    display: none;
+    display: none !important;
   }
 
   body:has(.thermal-print-backdrop) .thermal-print-backdrop {
-    position: static;
-    display: block;
-    background: #ffffff;
-    padding: 0;
+    position: static !important;
+    display: block !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  body:has(.thermal-print-backdrop .receipt-k80) .thermal-print-backdrop,
+  body:has(.thermal-print-backdrop .receipt-k80) .receipt-k80 {
+    page: thermal-k80;
+  }
+
+  body:has(.thermal-print-backdrop .receipt-k58) .thermal-print-backdrop,
+  body:has(.thermal-print-backdrop .receipt-k58) .receipt-k58 {
+    page: thermal-k58;
   }
 
   body:has(.thermal-print-backdrop) .thermal-print-backdrop > div {
@@ -1080,3 +1455,797 @@ input[type='time'].ot-ios-input::-webkit-datetime-edit-fields-wrapper {
     color: #000000;
   }
 }
+
+/* Isolated A6 Shipping Label (105mm x 148mm) — pure monochrome high contrast */
+.shipping-label-a6-sheet {
+  width: 97mm;
+  max-width: 100%;
+  min-height: 138mm;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2.5mm;
+  padding: 3.5mm;
+  background: #ffffff;
+  color: #000000;
+  border: 1.5px solid #000000;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  line-height: 1.3;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+}
+
+.shipping-label-a6-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 3mm;
+  padding-bottom: 2.5mm;
+  border-bottom: 2px solid #000000;
+}
+
+.shipping-label-a6-brand {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.15;
+  color: #000000;
+  word-break: break-word;
+}
+
+.shipping-label-a6-sender-meta {
+  margin-top: 1px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #000000;
+  word-break: break-word;
+}
+
+.shipping-label-a6-carrier {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1.5px 6px;
+  background: #000000;
+  color: #ffffff;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.shipping-label-a6-code-col {
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.shipping-label-a6-caption {
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #000000;
+}
+
+.shipping-label-a6-order-code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 900;
+  color: #000000;
+  line-height: 1.2;
+}
+
+.shipping-label-a6-qr {
+  display: block;
+  width: 15mm;
+  height: 15mm;
+  margin-top: 2px;
+  margin-left: auto;
+  border: 1px solid #000000;
+  background: #ffffff;
+}
+
+.shipping-label-a6-box {
+  padding: 2.5mm;
+  border: 1.5px solid #000000;
+  background: #ffffff;
+}
+
+.shipping-label-a6-recipient-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.shipping-label-a6-recipient-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #000000;
+  word-break: break-word;
+}
+
+.shipping-label-a6-recipient-phone {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  color: #000000;
+  white-space: nowrap;
+}
+
+.shipping-label-a6-address {
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #000000;
+  word-break: break-word;
+}
+
+.shipping-label-a6-waybill {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px dashed #000000;
+  font-size: 9.5px;
+  color: #000000;
+}
+
+.shipping-label-a6-cod-box {
+  padding: 2.5mm 3mm;
+  border: 2px solid #000000;
+  text-align: center;
+}
+
+.shipping-label-a6-cod-unpaid {
+  background: #000000;
+  color: #ffffff;
+}
+
+.shipping-label-a6-cod-paid {
+  background: #ffffff;
+  color: #000000;
+}
+
+.shipping-label-a6-cod-main {
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+}
+
+.shipping-label-a6-cod-sub {
+  margin-top: 2px;
+  font-size: 8.5px;
+  font-weight: 600;
+}
+
+.shipping-label-a6-items-wrap {
+  flex: 1 1 auto;
+}
+
+.shipping-label-a6-items-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #000000;
+}
+
+.shipping-label-a6-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9.5px;
+  color: #000000;
+}
+
+.shipping-label-a6-table th,
+.shipping-label-a6-table td {
+  padding: 3px 4px;
+  border: 1px solid #000000;
+  vertical-align: middle;
+}
+
+.shipping-label-a6-table th {
+  font-size: 8.5px;
+  font-weight: 800;
+  background: #ffffff;
+  text-transform: uppercase;
+}
+
+.shipping-label-a6-checkbox {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 1.2px solid #000000;
+  background: #ffffff;
+  vertical-align: middle;
+}
+
+.shipping-label-a6-note {
+  padding: 2mm 2.5mm;
+  border: 1px dashed #000000;
+  font-size: 9.5px;
+  color: #000000;
+  word-break: break-word;
+}
+
+.shipping-label-a6-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 2mm;
+  border-top: 1.5px solid #000000;
+  font-size: 8px;
+  font-weight: 700;
+  color: #000000;
+}
+
+@page shipping-label-a6 {
+  size: 105mm 148mm;
+  margin: 4mm;
+}
+
+@media print {
+  body:has(.shipping-label-a6-backdrop) > *:not(.shipping-label-a6-backdrop) {
+    display: none !important;
+  }
+
+  body:has(.shipping-label-a6-backdrop) .shipping-label-a6-backdrop {
+    page: shipping-label-a6;
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body:has(.shipping-label-a6-backdrop) .shipping-label-a6-shell {
+    max-width: none !important;
+    max-height: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  body:has(.shipping-label-a6-backdrop) .shipping-label-a6-shell > *:not(.shipping-label-a6-stage) {
+    display: none !important;
+  }
+
+  body:has(.shipping-label-a6-backdrop) .shipping-label-a6-stage {
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  body:has(.shipping-label-a6-backdrop) .shipping-label-a6-stage > * + * {
+    margin-top: 0 !important;
+  }
+
+  body:has(.shipping-label-a6-backdrop) .shipping-label-a6-sheet {
+    page: shipping-label-a6;
+    width: 97mm !important;
+    max-width: 97mm !important;
+    min-height: 138mm !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body:has(.shipping-label-a6-backdrop) .shipping-label-a6-break {
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+}
+
+/* 1-Click Executive A4 Print / PDF Report */
+@page executive-report-a4 {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  body:has(.executive-a4-backdrop) > *:not(.executive-a4-backdrop) {
+    display: none !important;
+  }
+
+  body:has(.executive-a4-backdrop) .executive-a4-backdrop {
+    page: executive-report-a4;
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body:has(.executive-a4-backdrop) .executive-a4-shell {
+    max-width: none !important;
+    max-height: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  body:has(.executive-a4-backdrop) .executive-a4-stage {
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  body:has(.executive-a4-backdrop) .executive-a4-sheet {
+    page: executive-report-a4;
+    max-width: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    color: #111827 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}
+
+html .soi-demo-active-pill,
+html.portal-dark .soi-demo-active-pill,
+html.storefront-dark .soi-demo-active-pill,
+html.store-dark .soi-demo-active-pill {
+  background-color: #fafafa;
+  color: #09090b;
+}
+
+/* Linear Dark Mode shared across all operational portals */
+html.portal-dark {
+  color-scheme: dark;
+  --color-canvas: #09090b;
+  --color-surface: #111113;
+  --color-surface-subtle: #18181b;
+  --color-hairline: #27272a;
+  --color-ink: #f4f4f5;
+  --color-muted: #a1a1aa;
+  --ops-canvas: #09090b;
+  --ops-surface: #111113;
+  --ops-border: #27272a;
+  --ops-ink: #f4f4f5;
+  --ops-muted: #a1a1aa;
+}
+
+html.portal-dark,
+html.portal-dark body,
+html.portal-dark #root,
+html.portal-dark main {
+  background-color: #09090b;
+  color: #f4f4f5;
+}
+
+html.portal-dark .bg-white:not([class*="dark:bg-"]):not(.soi-demo-active-pill):not(.bg-zinc-950 .bg-white):not(.bg-slate-900 .bg-white):not(.bg-slate-950 .bg-white):not(.receipt-sheet):not(.receipt-sheet *):not(.shipping-label-a6-sheet):not(.shipping-label-a6-sheet *):not(.executive-a4-sheet):not(.executive-a4-sheet *),
+html.portal-dark .bg-white\/95:not([class*="dark:bg-"]),
+html.portal-dark .bg-white\/90:not([class*="dark:bg-"]),
+html.portal-dark .bg-white\/80:not([class*="dark:bg-"]),
+html.portal-dark .bg-white\/70:not([class*="dark:bg-"]) {
+  background-color: #111113;
+}
+
+html.portal-dark .bg-slate-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-50\/50:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-50\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-50\/75:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-50\/80:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-50\/90:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-50\/95:not([class*="dark:bg-"]),
+html.portal-dark .bg-stone-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-stone-50\/40:not([class*="dark:bg-"]),
+html.portal-dark .bg-stone-50\/50:not([class*="dark:bg-"]),
+html.portal-dark .bg-stone-50\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-stone-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-stone-50\/80:not([class*="dark:bg-"]),
+html.portal-dark .bg-zinc-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-zinc-50\/50:not([class*="dark:bg-"]),
+html.portal-dark .bg-zinc-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-gray-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-gray-50\/50:not([class*="dark:bg-"]),
+html.portal-dark .bg-gray-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-neutral-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-neutral-50\/40:not([class*="dark:bg-"]),
+html.portal-dark .bg-neutral-50\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F4F5F7\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F6F7F8\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F7F7F5\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F7F7F5\]\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F8F9FA\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F9FAFB\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F2F3F5\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F4F4F5\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F3F4F6\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#F4F1EA\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#FAFAF8\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#FAFAF8\]\/85:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#FAFAF8\]\/90:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#FAFAF8\]\/92:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#FAFAF8\]\/95:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#FAF8F4\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#FAF8F4\]\/95:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#FAF9F6\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#FCFAF6\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#EFEFEA\]:not([class*="dark:bg-"]) {
+  background-color: #18181b;
+}
+
+html.portal-dark .bg-slate-100:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-100\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-stone-100:not([class*="dark:bg-"]),
+html.portal-dark .bg-zinc-100:not([class*="dark:bg-"]),
+html.portal-dark .bg-gray-100:not([class*="dark:bg-"]),
+html.portal-dark .bg-neutral-100:not([class*="dark:bg-"]) {
+  background-color: #18181b;
+}
+
+html.portal-dark .bg-slate-200:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-200\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-slate-200\/80:not([class*="dark:bg-"]),
+html.portal-dark .bg-stone-200:not([class*="dark:bg-"]),
+html.portal-dark .bg-zinc-200:not([class*="dark:bg-"]),
+html.portal-dark .bg-gray-200:not([class*="dark:bg-"]),
+html.portal-dark .bg-neutral-200:not([class*="dark:bg-"]) {
+  background-color: #27272a;
+}
+
+html.portal-dark .bg-pink-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-pink-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-pink-100:not([class*="dark:bg-"]) {
+  background-color: rgba(236, 72, 153, 0.14);
+}
+html.portal-dark .border-pink-200:not([class*="dark:border-"]) {
+  border-color: rgba(236, 72, 153, 0.35);
+}
+html.portal-dark .text-pink-700:not([class*="dark:text-"]),
+html.portal-dark .text-pink-800:not([class*="dark:text-"]) {
+  color: #f9a8d4;
+}
+
+html.portal-dark .bg-amber-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-amber-50\/30:not([class*="dark:bg-"]),
+html.portal-dark .bg-amber-50\/35:not([class*="dark:bg-"]),
+html.portal-dark .bg-amber-50\/40:not([class*="dark:bg-"]),
+html.portal-dark .bg-amber-50\/50:not([class*="dark:bg-"]),
+html.portal-dark .bg-amber-50\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-amber-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-amber-50\/80:not([class*="dark:bg-"]),
+html.portal-dark .bg-amber-50\/90:not([class*="dark:bg-"]),
+html.portal-dark .bg-amber-100:not([class*="dark:bg-"]) {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+html.portal-dark .border-amber-200:not([class*="dark:border-"]),
+html.portal-dark .border-amber-200\/80:not([class*="dark:border-"]),
+html.portal-dark .border-amber-300:not([class*="dark:border-"]) {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+html.portal-dark .text-amber-700:not([class*="dark:text-"]),
+html.portal-dark .text-amber-800:not([class*="dark:text-"]),
+html.portal-dark .text-amber-900:not([class*="dark:text-"]),
+html.portal-dark .text-amber-950:not([class*="dark:text-"]) {
+  color: #fcd34d;
+}
+
+html.portal-dark .bg-emerald-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-emerald-50\/50:not([class*="dark:bg-"]),
+html.portal-dark .bg-emerald-50\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-emerald-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-emerald-50\/80:not([class*="dark:bg-"]),
+html.portal-dark .bg-emerald-100:not([class*="dark:bg-"]) {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+html.portal-dark .border-emerald-200:not([class*="dark:border-"]),
+html.portal-dark .border-emerald-200\/80:not([class*="dark:border-"]),
+html.portal-dark .border-emerald-300:not([class*="dark:border-"]) {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+html.portal-dark .text-emerald-700:not([class*="dark:text-"]),
+html.portal-dark .text-emerald-800:not([class*="dark:text-"]),
+html.portal-dark .text-emerald-900:not([class*="dark:text-"]),
+html.portal-dark .text-emerald-950:not([class*="dark:text-"]),
+html.portal-dark .text-teal-700:not([class*="dark:text-"]) {
+  color: #6ee7b7;
+}
+
+html.portal-dark .bg-rose-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-rose-50\/40:not([class*="dark:bg-"]),
+html.portal-dark .bg-rose-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-rose-100:not([class*="dark:bg-"]),
+html.portal-dark .bg-rose-100\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-red-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-red-50\/40:not([class*="dark:bg-"]),
+html.portal-dark .bg-red-50\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-red-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-red-100:not([class*="dark:bg-"]) {
+  background-color: rgba(244, 63, 94, 0.14);
+}
+html.portal-dark .border-rose-200:not([class*="dark:border-"]),
+html.portal-dark .border-rose-200\/80:not([class*="dark:border-"]),
+html.portal-dark .border-red-200:not([class*="dark:border-"]),
+html.portal-dark .border-red-300:not([class*="dark:border-"]) {
+  border-color: rgba(244, 63, 94, 0.35);
+}
+html.portal-dark .text-rose-700:not([class*="dark:text-"]),
+html.portal-dark .text-rose-800:not([class*="dark:text-"]),
+html.portal-dark .text-rose-950:not([class*="dark:text-"]),
+html.portal-dark .text-red-700:not([class*="dark:text-"]),
+html.portal-dark .text-red-800:not([class*="dark:text-"]),
+html.portal-dark .text-red-900:not([class*="dark:text-"]) {
+  color: #fda4af;
+}
+
+html.portal-dark .bg-blue-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-blue-50\/20:not([class*="dark:bg-"]),
+html.portal-dark .bg-blue-50\/30:not([class*="dark:bg-"]),
+html.portal-dark .bg-blue-50\/40:not([class*="dark:bg-"]),
+html.portal-dark .bg-blue-50\/50:not([class*="dark:bg-"]),
+html.portal-dark .bg-blue-50\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-blue-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-blue-50\/80:not([class*="dark:bg-"]),
+html.portal-dark .bg-blue-100:not([class*="dark:bg-"]),
+html.portal-dark .bg-indigo-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-indigo-50\/40:not([class*="dark:bg-"]),
+html.portal-dark .bg-indigo-50\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-indigo-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-indigo-100:not([class*="dark:bg-"]),
+html.portal-dark .bg-sky-50:not([class*="dark:bg-"]),
+html.portal-dark .bg-sky-50\/70:not([class*="dark:bg-"]),
+html.portal-dark .bg-sky-100:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#EFF6FF\]:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#EFF6FF\]\/40:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#EFF6FF\]\/50:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#EFF6FF\]\/60:not([class*="dark:bg-"]),
+html.portal-dark .bg-\[\#EFF6FF\]\/70:not([class*="dark:bg-"]) {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+html.portal-dark .border-blue-200:not([class*="dark:border-"]),
+html.portal-dark .border-blue-200\/80:not([class*="dark:border-"]),
+html.portal-dark .border-indigo-200:not([class*="dark:border-"]),
+html.portal-dark .border-indigo-200\/80:not([class*="dark:border-"]) {
+  border-color: rgba(99, 102, 241, 0.35);
+}
+html.portal-dark .text-blue-700:not([class*="dark:text-"]),
+html.portal-dark .text-blue-800:not([class*="dark:text-"]),
+html.portal-dark .text-blue-900:not([class*="dark:text-"]),
+html.portal-dark .text-blue-950:not([class*="dark:text-"]),
+html.portal-dark .text-indigo-700:not([class*="dark:text-"]),
+html.portal-dark .text-indigo-800:not([class*="dark:text-"]),
+html.portal-dark .text-indigo-800\/80:not([class*="dark:text-"]),
+html.portal-dark .text-indigo-900:not([class*="dark:text-"]),
+html.portal-dark .text-indigo-950:not([class*="dark:text-"]),
+html.portal-dark .text-sky-700:not([class*="dark:text-"]),
+html.portal-dark .text-sky-800:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#1E3A8A\]:not([class*="dark:text-"]) {
+  color: #93c5fd;
+}
+
+html.portal-dark .border-slate-200:not([class*="dark:border-"]),
+html.portal-dark .border-slate-200\/60:not([class*="dark:border-"]),
+html.portal-dark .border-slate-200\/70:not([class*="dark:border-"]),
+html.portal-dark .border-slate-200\/80:not([class*="dark:border-"]),
+html.portal-dark .border-slate-200\/90:not([class*="dark:border-"]),
+html.portal-dark .border-slate-100:not([class*="dark:border-"]),
+html.portal-dark .border-slate-100\/80:not([class*="dark:border-"]),
+html.portal-dark .border-slate-300:not([class*="dark:border-"]),
+html.portal-dark .border-slate-300\/70:not([class*="dark:border-"]),
+html.portal-dark .border-stone-100:not([class*="dark:border-"]),
+html.portal-dark .border-stone-200:not([class*="dark:border-"]),
+html.portal-dark .border-stone-300:not([class*="dark:border-"]),
+html.portal-dark .border-zinc-200:not([class*="dark:border-"]),
+html.portal-dark .border-zinc-300:not([class*="dark:border-"]),
+html.portal-dark .border-gray-100:not([class*="dark:border-"]),
+html.portal-dark .border-gray-200:not([class*="dark:border-"]),
+html.portal-dark .border-gray-300:not([class*="dark:border-"]),
+html.portal-dark .border-neutral-200:not([class*="dark:border-"]),
+html.portal-dark .border-\[\#E4E4E0\]:not([class*="dark:border-"]),
+html.portal-dark .border-\[\#E3DDD2\]:not([class*="dark:border-"]),
+html.portal-dark .border-\[\#ECEAE4\]:not([class*="dark:border-"]),
+html.portal-dark .border-\[\#E5E7EB\]:not([class*="dark:border-"]) {
+  border-color: #27272a;
+}
+
+html.portal-dark .divide-\[\#ECEAE4\] > :not(:last-child),
+html.portal-dark .divide-slate-100 > :not(:last-child),
+html.portal-dark .divide-slate-200 > :not(:last-child),
+html.portal-dark .divide-stone-100 > :not(:last-child),
+html.portal-dark .divide-stone-200 > :not(:last-child),
+html.portal-dark .divide-gray-100 > :not(:last-child),
+html.portal-dark .divide-gray-200 > :not(:last-child) {
+  border-color: #27272a;
+}
+
+html.portal-dark .text-slate-900:not([class*="dark:text-"]):not(.soi-demo-active-pill),
+html.portal-dark .text-slate-950:not([class*="dark:text-"]):not(.soi-demo-active-pill),
+html.portal-dark .text-slate-800:not([class*="dark:text-"]):not(.soi-demo-active-pill),
+html.portal-dark .text-stone-900:not([class*="dark:text-"]),
+html.portal-dark .text-stone-800:not([class*="dark:text-"]),
+html.portal-dark .text-gray-900:not([class*="dark:text-"]),
+html.portal-dark .text-gray-800:not([class*="dark:text-"]),
+html.portal-dark .text-neutral-900:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#141413\]:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#141414\]:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#111113\]:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#111827\]:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#0f172a\]:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#0F172A\]:not([class*="dark:text-"]) {
+  color: #f4f4f5;
+}
+
+html.portal-dark .text-slate-700:not([class*="dark:text-"]),
+html.portal-dark .text-slate-600:not([class*="dark:text-"]),
+html.portal-dark .text-stone-700:not([class*="dark:text-"]),
+html.portal-dark .text-stone-600:not([class*="dark:text-"]),
+html.portal-dark .text-gray-700:not([class*="dark:text-"]),
+html.portal-dark .text-gray-600:not([class*="dark:text-"]),
+html.portal-dark .text-neutral-700:not([class*="dark:text-"]),
+html.portal-dark .text-neutral-600:not([class*="dark:text-"]),
+html.portal-dark .text-zinc-600:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#3F3F3C\]:not([class*="dark:text-"]) {
+  color: #d4d4d8;
+}
+
+html.portal-dark .text-slate-500:not([class*="dark:text-"]),
+html.portal-dark .text-slate-400:not([class*="dark:text-"]),
+html.portal-dark .text-stone-500:not([class*="dark:text-"]),
+html.portal-dark .text-stone-400:not([class*="dark:text-"]),
+html.portal-dark .text-gray-500:not([class*="dark:text-"]),
+html.portal-dark .text-neutral-500:not([class*="dark:text-"]),
+html.portal-dark .text-zinc-500:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#52525B\]:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#5C5C58\]:not([class*="dark:text-"]),
+html.portal-dark .text-\[\#66625C\]:not([class*="dark:text-"]) {
+  color: #a1a1aa;
+}
+
+html.portal-dark .hover\:bg-slate-50:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-slate-50\/50:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-slate-50\/60:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-slate-50\/70:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-slate-50\/80:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-slate-100:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-slate-100\/70:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-stone-50\/70:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-stone-100:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-zinc-100:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-white:hover:not([class*="dark:hover:bg-"]) {
+  background-color: #27272a;
+}
+
+html.portal-dark .hover\:bg-rose-50:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-rose-100\/60:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-red-50:hover:not([class*="dark:hover:bg-"]) {
+  background-color: rgba(244, 63, 94, 0.22);
+}
+
+html.portal-dark .hover\:bg-blue-50:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-blue-50\/50:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-indigo-50:hover:not([class*="dark:hover:bg-"]) {
+  background-color: rgba(99, 102, 241, 0.22);
+}
+
+html.portal-dark .hover\:bg-emerald-50:hover:not([class*="dark:hover:bg-"]) {
+  background-color: rgba(16, 185, 129, 0.22);
+}
+
+html.portal-dark .hover\:bg-amber-50:hover:not([class*="dark:hover:bg-"]),
+html.portal-dark .hover\:bg-amber-50\/60:hover:not([class*="dark:hover:bg-"]) {
+  background-color: rgba(245, 158, 11, 0.22);
+}
+
+html.portal-dark .text-\[\#1D4ED8\]:not([class*="dark:text-"]):not(.bg-\[\#EFF6FF\]):not([class*="bg-blue-"]) {
+  color: #60a5fa;
+}
+
+/* Lock printable A4/K80/A6 sheets to crisp obsidian ink on white paper even in Portal Dark Mode */
+html.portal-dark .executive-a4-sheet,
+html.portal-dark .receipt-sheet,
+html.portal-dark .shipping-label-a6-sheet {
+  background-color: #ffffff;
+  color: #111827;
+  border-color: #d4d4d8;
+}
+
+html.portal-dark .executive-a4-sheet .text-\[\#111827\],
+html.portal-dark .executive-a4-sheet .text-slate-900,
+html.portal-dark .executive-a4-sheet .text-slate-800,
+html.portal-dark .executive-a4-sheet .text-slate-700,
+html.portal-dark .receipt-sheet .text-slate-900,
+html.portal-dark .shipping-label-a6-sheet .text-slate-900 {
+  color: #111827;
+}
+
+html.portal-dark .executive-a4-sheet .text-slate-600,
+html.portal-dark .executive-a4-sheet .text-slate-500,
+html.portal-dark .executive-a4-sheet .text-slate-400,
+html.portal-dark .receipt-sheet .text-slate-600,
+html.portal-dark .receipt-sheet .text-slate-500 {
+  color: #475569;
+}
+
+html.portal-dark .executive-a4-sheet .border-slate-200,
+html.portal-dark .executive-a4-sheet .border-slate-100,
+html.portal-dark .receipt-sheet .border-slate-200,
+html.portal-dark .shipping-label-a6-sheet .border-slate-200 {
+  border-color: #e2e8f0;
+}
+
+html.portal-dark .executive-a4-sheet .border-\[\#111827\] {
+  border-color: #111827;
+}
+
+html.portal-dark .recharts-bar-rectangle path[fill="#141414"],
+html.portal-dark .recharts-bar-rectangle path[fill="#141413"],
+html.portal-dark .recharts-bar-rectangle path[fill="#111827"],
+html.portal-dark .recharts-bar-rectangle path[fill="#0f172a"],
+html.portal-dark .recharts-bar-rectangle path[fill="#1C1917"] {
+  fill: #e4e4e7;
+}
+
+html.portal-dark .recharts-bar-rectangle path[fill="#e5e7eb"],
+html.portal-dark .recharts-bar-rectangle path[fill="#d4d4d8"],
+html.portal-dark .recharts-bar-rectangle path[fill="#cbd5e1"] {
+  fill: #52525b;
+}
+
+html.portal-dark .recharts-cartesian-grid line {
+  stroke: #27272a;
+}
+
+html.portal-dark .recharts-cartesian-axis-tick text {
+  fill: #a1a1aa;
+}
+
+html.portal-dark .recharts-default-tooltip {
+  background-color: #111113;
+  border-color: #27272a;
+  color: #f4f4f5;
+}
+
+html.portal-dark input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+html.portal-dark select,
+html.portal-dark textarea {
+  background-color: #18181b;
+  border-color: #27272a;
+  color: #f4f4f5;
+}
+
+html.portal-dark .portal-sticky-tables .overflow-x-auto table thead th:first-child:not([colspan]) {
+  background-color: #09090b;
+}
+
+html.portal-dark .portal-sticky-tables .overflow-x-auto table tbody td:first-child:not([colspan]) {
+  background-color: #111113;
+}
+
+html.portal-dark .portal-sticky-tables .overflow-x-auto table tbody tr:hover td:first-child:not([colspan]) {
+  background-color: #18181b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+

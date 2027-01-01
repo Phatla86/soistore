@@ -99,4 +99,11 @@ test('buildThermalReceiptHtml includes required sections and escapes untrusted f
   assert.ok(html.includes('soistore.id.vn'));
   assert.ok(html.includes('Tiền khách đưa'));
   assert.ok(html.includes('50.000đ'));
+
+  const htmlEn = buildThermalReceiptHtml(data, 'k80', 'en');
+  assert.ok(htmlEn.includes('<html lang="en">'));
+  assert.ok(htmlEn.includes('SALES RECEIPT'));
+  assert.ok(htmlEn.includes('PAID'));
+  assert.ok(htmlEn.includes('7-day free size exchange'));
+  assert.ok(htmlEn.includes('Cash Tendered'));
 });

@@ -36,7 +36,7 @@ export const I18N: Record<Lang, {
     cartLabel: 'Giỏ hàng',
     heroEyebrow: 'Bộ sưu tập thu đông · Cotton 280GSM',
     heroTitle: 'Phom áo đứng dáng cho nhịp sống tối giản',
-    heroSub: 'Thiết kế unisex, nam và nữ từ sợi cotton chải kỹ dày dặn. Đồng bộ giỏ hàng và đơn mua tức thì trên mọi thiết bị.',
+    heroSub: 'Áo thun nam nữ từ cotton chải kỹ 250–280GSM dày dặn, giữ phom bền đẹp qua nhiều lần giặt.',
     heroCta: 'Khám phá ngay',
     featuredTitle: 'Sản phẩm nổi bật',
     featuredSub: '6 thiết kế cơ bản dễ phối hàng ngày, sẵn hàng toàn quốc.',

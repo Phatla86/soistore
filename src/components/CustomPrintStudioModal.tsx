@@ -6,13 +6,14 @@ import {
   Loader2,
   Paintbrush,
   RotateCcw,
-  Sparkles,
+  SlidersHorizontal,
   Type,
   Upload,
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { computeComboDiscount, formatVND, isSafeImageUrl } from '../utils/commerce';
+import { useI18n } from '../contexts/LanguageContext';
+import { computeComboDiscount, formatColorLabel, formatVND, isSafeImageUrl } from '../utils/commerce';
 import { prepareImageDataUrlForUpload, uploadImageDataUrl } from '../utils/mediaUpload';
 import type { Product, SizeOption, UniformPrintPosition, UniformRequest } from '../types';
 
@@ -227,7 +228,8 @@ export function CustomPrintStudioModal({
   const [submitting, setSubmitting] = useState(false);
   const [submittedRequest, setSubmittedRequest] = useState<UniformRequest | null>(null);
 
-  // AI Print Concept Designer
+  const { language, tr } = useI18n();
+  // Print concept generator state
   const [aiIdea, setAiIdea] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiStyleNote, setAiStyleNote] = useState('');
@@ -328,7 +330,7 @@ export function CustomPrintStudioModal({
         svgMarkup?: string;
         error?: string;
       };
-      if (!resp.ok) throw new Error(data.error || 'Chưa tạo được gợi ý AI.');
+      if (!resp.ok) throw new Error(data.error || 'Chưa tạo được gợi ý thiết kế.');
       if (data.slogan) setCustomText(data.slogan.slice(0, 48));
       if (data.textColorHex && /^#[0-9a-fA-F]{6}$/.test(data.textColorHex)) {
         setCustomTextColor(data.textColorHex);
@@ -338,9 +340,9 @@ export function CustomPrintStudioModal({
         if (safeDataUrl) setLogoUrl(safeDataUrl);
       }
       setAiStyleNote(data.styleNote || 'Đã áp dụng slogan và biểu tượng SVG tối giản lên bản xem trước.');
-      notify('Đã tạo concept hình in bằng AI!', 'success');
+      notify('Đã tạo concept hình in gợi ý!', 'success');
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Lỗi kết nối AI.');
+      setAiError(err instanceof Error ? err.message : 'Lỗi kết nối dịch vụ thiết kế.');
     } finally {
       setAiLoading(false);
     }
@@ -412,7 +414,7 @@ export function CustomPrintStudioModal({
         }
       }
 
-      // If finalPreviewUrl is still an AI SVG data URL, rasterize to PNG and upload before submitting
+      // If finalPreviewUrl is still an SVG data URL, rasterize to PNG and upload before submitting
       if (finalPreviewUrl.startsWith('data:image/svg+xml')) {
         const pngDataUrl = await rasterizeSvgDataUrlToPngDataUrl(finalPreviewUrl);
         if (pngDataUrl) {
@@ -425,7 +427,7 @@ export function CustomPrintStudioModal({
       const hadUnuploadedLogo = Boolean(finalPreviewUrl) && !isSafeImageUrl(finalPreviewUrl);
       const safeLogoUrl = isSafeImageUrl(finalPreviewUrl) ? finalPreviewUrl : '';
       const resolvedCustomText =
-        customText.trim() || (hadUnuploadedLogo ? 'Thiết kế AI in riêng' : '');
+        customText.trim() || (hadUnuploadedLogo ? tr('Thiết kế in riêng', 'Custom print design') : '');
 
       const fontLabel = fontStyle === 'mono' ? 'Mono' : fontStyle === 'serif' ? 'Serif' : 'Sans';
       const created = await submitUniformRequest({
@@ -445,7 +447,12 @@ export function CustomPrintStudioModal({
         ...(customerEmail.trim() ? { customerEmail: customerEmail.trim() } : {}),
         note: [
           `Font ${fontLabel}`,
-          hadUnuploadedLogo ? 'Khách có chọn hình AI SVG (gửi kèm chữ & ghi chú thiết kế)' : '',
+          hadUnuploadedLogo
+            ? tr(
+                'Khách có chọn hình đồ họa SVG (gửi kèm chữ & ghi chú thiết kế)',
+                'Customer selected SVG graphic (sent with slogan & design notes)',
+              )
+            : '',
           note.trim(),
         ]
           .filter(Boolean)
@@ -476,15 +483,15 @@ export function CustomPrintStudioModal({
       aria-modal="true"
       aria-labelledby="print-studio-title"
     >
-      <div className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white text-[#141413] shadow-2xl">
+      <div className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#E4E4E0] bg-white text-[#141413] shadow-2xl dark:border-zinc-800 dark:bg-[#111113] dark:text-zinc-100">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[#E4E4E0] px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[#E4E4E0] px-6 py-4 dark:border-zinc-800">
           <div>
-            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-400">
               <Paintbrush className="h-3.5 w-3.5" aria-hidden="true" />
               SỢI Custom Print Studio · Nhận in từ 1 áo
             </p>
-            <h2 id="print-studio-title" className="mt-0.5 font-display text-xl font-extrabold">
+            <h2 id="print-studio-title" className="mt-0.5 font-display text-xl font-extrabold dark:text-zinc-50">
               Thiết Kế Áo In Riêng & Xem Trước Trực Tiếp
             </h2>
           </div>
@@ -492,7 +499,7 @@ export function CustomPrintStudioModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng studio thiết kế"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E4E4E0] text-[#52525B] hover:border-[#141413] hover:text-[#141413]"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E4E4E0] text-[#52525B] hover:border-[#141413] hover:text-[#141413] dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-500 dark:hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -500,20 +507,20 @@ export function CustomPrintStudioModal({
 
         {submittedRequest ? (
           <div className="flex-1 overflow-y-auto p-6 sm:p-8">
-            <div className="mx-auto max-w-lg rounded-2xl border border-[#E4E4E0] bg-[#F7F7F5] p-6 text-center">
-              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+            <div className="mx-auto max-w-lg rounded-2xl border border-[#E4E4E0] bg-[#F7F7F5] p-6 text-center dark:border-zinc-800 dark:bg-zinc-900">
+              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                 <CheckCircle2 className="h-6 w-6" />
               </div>
-              <h3 className="mt-4 font-display text-xl font-extrabold">
+              <h3 className="mt-4 font-display text-xl font-extrabold dark:text-zinc-50">
                 Đã lưu thiết kế {submittedRequest.requestCode}!
               </h3>
-              <p className="mt-2 text-sm text-[#52525B]">
+              <p className="mt-2 text-sm text-[#52525B] dark:text-zinc-400">
                 Xưởng in SỢI STORE đã tiếp nhận bản mockup của bạn và sẽ liên hệ qua số{' '}
-                <strong className="text-[#141413]">{submittedRequest.customerPhone}</strong> để xác nhận file in trước khi sản xuất.
+                <strong className="text-[#141413] dark:text-zinc-100">{submittedRequest.customerPhone}</strong> để xác nhận file in trước khi sản xuất.
               </p>
 
               {submittedRequest.logoUrl && (
-                <div className="mx-auto mt-4 h-44 w-40 overflow-hidden rounded-xl border border-[#E4E4E0] bg-white p-2">
+                <div className="mx-auto mt-4 h-44 w-40 overflow-hidden rounded-xl border border-[#E4E4E0] bg-white p-2 dark:border-zinc-700 dark:bg-zinc-950">
                   <img
                     src={submittedRequest.logoUrl}
                     alt="Bản mockup áo in riêng"
@@ -522,24 +529,24 @@ export function CustomPrintStudioModal({
                 </div>
               )}
 
-              <div className="mt-5 space-y-2 rounded-xl border border-[#E4E4E0] bg-white p-4 text-left text-xs">
+              <div className="mt-5 space-y-2 rounded-xl border border-[#E4E4E0] bg-white p-4 text-left text-xs dark:border-zinc-800 dark:bg-zinc-950">
                 <div className="flex justify-between">
-                  <span className="text-[#52525B]">Phôi áo</span>
-                  <span className="font-semibold">{submittedRequest.productName} ({submittedRequest.color})</span>
+                  <span className="text-[#52525B] dark:text-zinc-400">Phôi áo</span>
+                  <span className="font-semibold dark:text-zinc-100">{submittedRequest.productName} ({submittedRequest.color})</span>
                 </div>
                 {submittedRequest.customText && (
                   <div className="flex justify-between">
-                    <span className="text-[#52525B]">Chữ in</span>
-                    <span className="font-bold">"{submittedRequest.customText}"</span>
+                    <span className="text-[#52525B] dark:text-zinc-400">Chữ in</span>
+                    <span className="font-bold dark:text-zinc-100">"{submittedRequest.customText}"</span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span className="text-[#52525B]">Số lượng</span>
-                  <span className="font-mono font-bold">{submittedRequest.totalQty} áo</span>
+                  <span className="text-[#52525B] dark:text-zinc-400">Số lượng</span>
+                  <span className="font-mono font-bold dark:text-zinc-100">{submittedRequest.totalQty} áo</span>
                 </div>
-                <div className="flex justify-between border-t border-[#E4E4E0] pt-2">
-                  <span className="font-semibold">Tạm tính cả công in</span>
-                  <span className="font-mono text-sm font-extrabold text-[#1D4ED8] tabular-nums">
+                <div className="flex justify-between border-t border-[#E4E4E0] pt-2 dark:border-zinc-800">
+                  <span className="font-semibold dark:text-zinc-100">Tạm tính cả công in</span>
+                  <span className="font-mono text-sm font-extrabold text-[#1D4ED8] tabular-nums dark:text-blue-400">
                     {formatVND(submittedRequest.estimatedTotal)}
                   </span>
                 </div>
@@ -549,14 +556,14 @@ export function CustomPrintStudioModal({
                 <button
                   type="button"
                   onClick={() => setSubmittedRequest(null)}
-                  className="inline-flex h-10 items-center justify-center rounded-lg border border-[#E4E4E0] bg-white px-4 text-xs font-semibold hover:border-[#141413]"
+                  className="inline-flex h-10 items-center justify-center rounded-lg border border-[#E4E4E0] bg-white px-4 text-xs font-semibold hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:border-zinc-500"
                 >
                   Thiết kế thêm mẫu khác
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="inline-flex h-10 items-center justify-center rounded-lg bg-[#141413] px-5 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+                  className="inline-flex h-10 items-center justify-center rounded-lg bg-[#141413] px-5 text-xs font-bold text-white hover:bg-[#1D4ED8] dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
                 >
                   Quay lại cửa hàng
                 </button>
@@ -566,16 +573,16 @@ export function CustomPrintStudioModal({
         ) : (
           <form onSubmit={handleSubmit} className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12">
             {/* Left: Interactive Live SVG T-Shirt Preview */}
-            <div className="flex flex-col justify-between border-b border-[#E4E4E0] bg-[#F7F7F5] p-5 lg:col-span-5 lg:border-b-0 lg:border-r">
+            <div className="flex flex-col justify-between border-b border-[#E4E4E0] bg-[#F7F7F5] p-5 lg:col-span-5 lg:border-b-0 lg:border-r dark:border-zinc-800 dark:bg-zinc-950">
               <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex rounded-lg border border-[#E4E4E0] bg-white p-1">
+                <div className="inline-flex rounded-lg border border-[#E4E4E0] bg-white p-1 dark:border-zinc-800 dark:bg-zinc-900">
                   <button
                     type="button"
                     onClick={() => setPreviewSide('front')}
                     className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                       previewSide === 'front'
-                        ? 'bg-[#141413] text-white'
-                        : 'text-[#52525B] hover:text-[#141413]'
+                        ? 'bg-[#141413] text-white dark:bg-zinc-100 dark:text-zinc-950'
+                        : 'text-[#52525B] hover:text-[#141413] dark:text-zinc-400 dark:hover:text-zinc-100'
                     }`}
                   >
                     Mặt trước
@@ -585,8 +592,8 @@ export function CustomPrintStudioModal({
                     onClick={() => setPreviewSide('back')}
                     className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                       previewSide === 'back'
-                        ? 'bg-[#141413] text-white'
-                        : 'text-[#52525B] hover:text-[#141413]'
+                        ? 'bg-[#141413] text-white dark:bg-zinc-100 dark:text-zinc-950'
+                        : 'text-[#52525B] hover:text-[#141413] dark:text-zinc-400 dark:hover:text-zinc-100'
                     }`}
                   >
                     Mặt sau
@@ -601,7 +608,7 @@ export function CustomPrintStudioModal({
                     setVerticalOffset(0);
                     setLogoUrl('');
                   }}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E4E4E0] bg-white px-2.5 text-[11px] font-semibold text-[#52525B] hover:text-[#141413]"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E4E4E0] bg-white px-2.5 text-[11px] font-semibold text-[#52525B] hover:text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100"
                 >
                   <RotateCcw className="h-3 w-3" aria-hidden="true" />
                   Đặt lại
@@ -698,28 +705,28 @@ export function CustomPrintStudioModal({
               </div>
 
               {/* Studio Tips + Price Summary */}
-              <div className="rounded-xl border border-[#E4E4E0] bg-white p-3.5 text-xs">
+              <div className="rounded-xl border border-[#E4E4E0] bg-white p-3.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
                 <div className="flex items-center justify-between">
-                  <span className="text-[#52525B]">Công nghệ in</span>
-                  <span className="font-semibold">In DTG / Pet nhiệt sắc nét</span>
+                  <span className="text-[#52525B] dark:text-zinc-400">Công nghệ in</span>
+                  <span className="font-semibold dark:text-zinc-100">In DTG / Pet nhiệt sắc nét</span>
                 </div>
                 <div className="mt-1.5 flex items-center justify-between">
-                  <span className="text-[#52525B]">Đơn giá 1 áo (gồm in)</span>
-                  <span className="font-mono font-bold tabular-nums">{formatVND(effectiveUnitBase)}</span>
+                  <span className="text-[#52525B] dark:text-zinc-400">Đơn giá 1 áo (gồm in)</span>
+                  <span className="font-mono font-bold tabular-nums dark:text-zinc-100">{formatVND(effectiveUnitBase)}</span>
                 </div>
                 {tier.discount > 0 && (
-                  <div className="mt-1.5 flex items-center justify-between text-[#1D4ED8]">
+                  <div className="mt-1.5 flex items-center justify-between text-[#1D4ED8] dark:text-blue-400">
                     <span>{tier.label}</span>
                     <span className="font-mono font-bold tabular-nums">-{formatVND(tier.discount)}</span>
                   </div>
                 )}
-                <div className="mt-2 flex items-center justify-between border-t border-[#E4E4E0] pt-2">
-                  <span className="font-bold">Tổng dự kiến ({totalQty} áo)</span>
-                  <span className="font-mono text-base font-extrabold text-[#141413] tabular-nums">
+                <div className="mt-2 flex items-center justify-between border-t border-[#E4E4E0] pt-2 dark:border-zinc-800">
+                  <span className="font-bold dark:text-zinc-100">Tổng dự kiến ({totalQty} áo)</span>
+                  <span className="font-mono text-base font-extrabold text-[#141413] tabular-nums dark:text-zinc-50">
                     {formatVND(estimatedTotal)}
                   </span>
                 </div>
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#1D4ED8]">
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#1D4ED8] dark:text-blue-400">
                   <span>Đặt cọc 50% khi chốt file in</span>
                   <span className="font-mono font-bold tabular-nums">
                     {formatVND(Math.round(estimatedTotal * 0.5))}
@@ -732,11 +739,11 @@ export function CustomPrintStudioModal({
             <div className="space-y-4 p-5 sm:p-6 lg:col-span-7">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-semibold text-[#52525B]">Chọn phôi áo</label>
+                  <label className="block text-xs font-semibold text-[#52525B] dark:text-zinc-400">Chọn phôi áo</label>
                   <select
                     value={productId}
                     onChange={(e) => setProductId(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs font-semibold"
+                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs font-semibold text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                   >
                     {activeProducts.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -747,11 +754,11 @@ export function CustomPrintStudioModal({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#52525B]">Vị trí in</label>
+                  <label className="block text-xs font-semibold text-[#52525B] dark:text-zinc-400">Vị trí in</label>
                   <select
                     value={printPosition}
                     onChange={(e) => setPrintPosition(e.target.value as UniformPrintPosition)}
-                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs font-semibold"
+                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs font-semibold text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                   >
                     <option value="front">In mặt trước (+45.000₫/áo lẻ)</option>
                     <option value="back">In mặt sau (+45.000₫/áo lẻ)</option>
@@ -762,8 +769,9 @@ export function CustomPrintStudioModal({
 
               {/* Fabric Color Swatches */}
               <div>
-                <span className="block text-xs font-semibold text-[#52525B]">
-                  Màu vải áo: <strong className="text-[#141413]">{color}</strong>
+                <span className="block text-xs font-semibold text-[#52525B] dark:text-zinc-400">
+                  {tr('Màu vải áo:', 'Fabric color:')}{' '}
+                  <strong className="text-[#141413] dark:text-zinc-100">{formatColorLabel(color, language)}</strong>
                 </span>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {(selectedProduct?.colors || []).map((c) => {
@@ -775,8 +783,8 @@ export function CustomPrintStudioModal({
                         onClick={() => setColor(c.name)}
                         className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors ${
                           active
-                            ? '!border-[#141413] !bg-[#141413] !text-white shadow-xs dark:!border-white dark:!bg-white dark:!text-[#141413]'
-                            : '!border-[#D4D4D0] !bg-white !text-[#141413] hover:!border-[#141413] dark:!border-zinc-700 dark:!bg-zinc-800 dark:!text-zinc-100'
+                            ? 'border-[#141413] bg-[#141413] text-white shadow-xs dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                            : 'border-[#D4D4D0] bg-white text-[#141413] hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:border-zinc-500'
                         }`}
                       >
                         <span
@@ -787,26 +795,29 @@ export function CustomPrintStudioModal({
                           }`}
                           style={{ backgroundColor: c.hex }}
                         />
-                        <span>{c.name}</span>
+                        <span>{formatColorLabel(c.name, language)}</span>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* AI Print Concept Designer */}
-              <div className="rounded-xl border border-[#1D4ED8]/25 bg-[#EFF6FF]/70 p-4 space-y-2.5">
-                <p className="flex items-center gap-1.5 text-xs font-bold text-[#1D4ED8]">
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  Gợi ý slogan &amp; icon in bằng AI
+              {/* Print Concept Designer */}
+              <div className="rounded-xl border border-[#1D4ED8]/25 bg-[#EFF6FF]/70 p-4 space-y-2.5 dark:border-blue-500/30 dark:bg-blue-950/30">
+                <p className="flex items-center gap-1.5 text-xs font-bold text-[#1D4ED8] dark:text-blue-400">
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  {tr('Gợi ý slogan & icon in tự động', 'Automatic Slogan & Graphic Suggestions')}
                 </p>
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input
                     type="text"
                     value={aiIdea}
                     onChange={(e) => setAiIdea(e.target.value)}
-                    placeholder="VD: Chuyến cắm trại Đà Lạt tối giản, CLB chạy bộ cuối tuần..."
-                    className="h-9 flex-1 rounded-lg border border-[#E4E4E0] bg-white px-3 text-xs"
+                    placeholder={tr(
+                      'VD: Chuyến cắm trại Đà Lạt tối giản, CLB chạy bộ cuối tuần...',
+                      'e.g. Minimalist mountain trip, weekend run club...',
+                    )}
+                    className="h-9 flex-1 rounded-lg border border-[#E4E4E0] bg-white px-3 text-xs text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                   <button
                     type="button"
@@ -814,20 +825,22 @@ export function CustomPrintStudioModal({
                     onClick={() => void handleGenerateAiConcept()}
                     className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-50"
                   >
-                    {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    {aiLoading ? 'Đang gợi ý...' : 'Tạo ý tưởng AI'}
+                    {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <SlidersHorizontal className="h-3.5 w-3.5" />}
+                    {aiLoading
+                      ? tr('Đang gợi ý...', 'Generating...')
+                      : tr('Gợi ý ý tưởng', 'Generate Idea')}
                   </button>
                 </div>
-                {aiStyleNote && <p className="text-[11px] text-[#1E3A8A]">{aiStyleNote}</p>}
-                {aiError && <p className="text-[11px] text-rose-600">{aiError}</p>}
+                {aiStyleNote && <p className="text-[11px] text-[#1E3A8A] dark:text-blue-300">{aiStyleNote}</p>}
+                {aiError && <p className="text-[11px] text-rose-600 dark:text-rose-400">{aiError}</p>}
               </div>
 
               {/* Custom Text & Logo Controls */}
-              <div className="rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] p-4 space-y-3">
+              <div className="rounded-xl border border-[#E4E4E0] bg-[#F7F7F5] p-4 space-y-3 dark:border-zinc-800 dark:bg-zinc-900">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="custom-print-text" className="flex items-center gap-1.5 text-xs font-semibold text-[#141413]">
-                      <Type className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                    <label htmlFor="custom-print-text" className="flex items-center gap-1.5 text-xs font-semibold text-[#141413] dark:text-zinc-200">
+                      <Type className="h-3.5 w-3.5 text-[#1D4ED8] dark:text-blue-400" aria-hidden="true" />
                       Chữ / Slogan in trên áo
                     </label>
                     <input
@@ -837,11 +850,11 @@ export function CustomPrintStudioModal({
                       value={customText}
                       onChange={(e) => setCustomText(e.target.value)}
                       placeholder="VD: SỢI CLUB, HANOI 2026..."
-                      className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-white px-3 text-xs font-medium"
+                      className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-white px-3 text-xs font-medium text-[#141413] dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#141413]">Kiểu chữ</label>
+                    <label className="block text-xs font-semibold text-[#141413] dark:text-zinc-200">Kiểu chữ</label>
                     <div className="mt-1 grid grid-cols-3 gap-1.5">
                       {(['sans', 'mono', 'serif'] as FontStyleChoice[]).map((f) => (
                         <button
@@ -850,8 +863,8 @@ export function CustomPrintStudioModal({
                           onClick={() => setFontStyle(f)}
                           className={`h-10 rounded-lg border text-xs font-semibold transition-colors ${
                             fontStyle === f
-                              ? 'border-[#141413] bg-[#141413] text-white'
-                              : 'border-[#E4E4E0] bg-white text-[#141413]'
+                              ? 'border-[#141413] bg-[#141413] text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                              : 'border-[#E4E4E0] bg-white text-[#141413] dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200'
                           }`}
                         >
                           {f === 'sans' ? 'Hiện đại' : f === 'mono' ? 'Kỹ thuật' : 'Cổ điển'}
@@ -864,7 +877,7 @@ export function CustomPrintStudioModal({
                 {/* Ink Color & Scale Sliders */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-[#52525B] mr-1">Màu mực:</span>
+                    <span className="text-[11px] font-semibold text-[#52525B] mr-1 dark:text-zinc-400">Màu mực:</span>
                     {TEXT_COLOR_PRESETS.map((preset) => (
                       <button
                         key={preset.hex}
@@ -873,7 +886,7 @@ export function CustomPrintStudioModal({
                         onClick={() => setCustomTextColor(preset.hex)}
                         aria-label={`Chọn màu mực ${preset.label}`}
                         className={`h-7 w-7 rounded-full border-2 ${
-                          customTextColor === preset.hex ? 'border-[#1D4ED8] scale-110' : 'border-[#E4E4E0]'
+                          customTextColor === preset.hex ? 'border-[#1D4ED8] scale-110 dark:border-blue-400' : 'border-[#E4E4E0] dark:border-zinc-600'
                         }`}
                         style={{ backgroundColor: preset.hex }}
                       />
@@ -892,16 +905,16 @@ export function CustomPrintStudioModal({
                       type="button"
                       disabled={uploadingLogo}
                       onClick={() => logoFileRef.current?.click()}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E4E4E0] bg-white px-3 text-xs font-semibold hover:border-[#141413] disabled:opacity-50"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E4E4E0] bg-white px-3 text-xs font-semibold hover:border-[#141413] disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:border-zinc-500"
                     >
-                      {logoUrl ? <ImagePlus className="h-3.5 w-3.5 text-[#1D4ED8]" /> : <Upload className="h-3.5 w-3.5" />}
+                      {logoUrl ? <ImagePlus className="h-3.5 w-3.5 text-[#1D4ED8] dark:text-blue-400" /> : <Upload className="h-3.5 w-3.5" />}
                       {uploadingLogo ? 'Đang tải...' : logoUrl ? 'Đổi ảnh/logo' : 'Tải ảnh/logo'}
                     </button>
                     {logoUrl && (
                       <button
                         type="button"
                         onClick={() => setLogoUrl('')}
-                        className="text-xs font-medium text-rose-600 hover:underline"
+                        className="text-xs font-medium text-rose-600 hover:underline dark:text-rose-400"
                       >
                         Xóa ảnh
                       </button>
@@ -909,11 +922,11 @@ export function CustomPrintStudioModal({
                   </div>
                 </div>
 
-                {uploadError && <p className="text-xs text-rose-600">{uploadError}</p>}
+                {uploadError && <p className="text-xs text-rose-600 dark:text-rose-400">{uploadError}</p>}
 
                 <div className="grid grid-cols-2 gap-3 pt-1">
                   <div>
-                    <div className="flex justify-between text-[11px] font-medium text-[#52525B]">
+                    <div className="flex justify-between text-[11px] font-medium text-[#52525B] dark:text-zinc-400">
                       <span>Cỡ hình/chữ</span>
                       <span className="font-mono">{printScale}%</span>
                     </div>
@@ -928,7 +941,7 @@ export function CustomPrintStudioModal({
                     />
                   </div>
                   <div>
-                    <div className="flex justify-between text-[11px] font-medium text-[#52525B]">
+                    <div className="flex justify-between text-[11px] font-medium text-[#52525B] dark:text-zinc-400">
                       <span>Vị trí cao/thấp</span>
                       <span className="font-mono">{verticalOffset > 0 ? `+${verticalOffset}` : verticalOffset}px</span>
                     </div>
@@ -948,15 +961,15 @@ export function CustomPrintStudioModal({
               {/* Size Quantity Breakdown */}
               <div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#52525B]">Chọn số lượng theo size (từ 1 áo)</span>
-                  <span className="font-mono font-bold text-[#1D4ED8] tabular-nums">
+                  <span className="font-semibold text-[#52525B] dark:text-zinc-400">Chọn số lượng theo size (từ 1 áo)</span>
+                  <span className="font-mono font-bold text-[#1D4ED8] tabular-nums dark:text-blue-400">
                     Tổng: {totalQty} áo {totalQty >= 5 ? '· Đã mở khóa giá sỉ!' : ''}
                   </span>
                 </div>
                 <div className="mt-1.5 grid grid-cols-5 gap-2">
                   {SIZES.map((sz) => (
-                    <div key={sz} className="rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] p-2 text-center">
-                      <label htmlFor={`print-sz-${sz}`} className="block font-mono text-[11px] font-bold">
+                    <div key={sz} className="rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] p-2 text-center dark:border-zinc-800 dark:bg-zinc-900">
+                      <label htmlFor={`print-sz-${sz}`} className="block font-mono text-[11px] font-bold dark:text-zinc-200">
                         {sz}
                       </label>
                       <input
@@ -966,7 +979,7 @@ export function CustomPrintStudioModal({
                         max={200}
                         value={sizes[sz]}
                         onChange={(e) => handleSizeChange(sz, e.target.value)}
-                        className="mt-1 h-8 w-full rounded border border-[#E4E4E0] bg-white text-center font-mono text-xs font-bold tabular-nums"
+                        className="mt-1 h-8 w-full rounded border border-[#E4E4E0] bg-white text-center font-mono text-xs font-bold tabular-nums text-[#141413] dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                       />
                     </div>
                   ))}
@@ -976,53 +989,53 @@ export function CustomPrintStudioModal({
               {/* Contact Fields */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#52525B]">Họ và tên *</label>
+                  <label className="block text-xs font-semibold text-[#52525B] dark:text-zinc-400">Họ và tên *</label>
                   <input
                     type="text"
                     required
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Nguyễn Minh Anh"
-                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs"
+                    placeholder="Nguyễn Hoàng Anh"
+                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#52525B]">Số điện thoại *</label>
+                  <label className="block text-xs font-semibold text-[#52525B] dark:text-zinc-400">Số điện thoại *</label>
                   <input
                     type="tel"
                     required
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="0901 234 567"
-                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 font-mono text-xs"
+                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 font-mono text-xs text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#52525B]">Email (tuỳ chọn)</label>
+                  <label className="block text-xs font-semibold text-[#52525B] dark:text-zinc-400">Email (tuỳ chọn)</label>
                   <input
                     type="email"
                     value={customerEmail}
                     onChange={(e) => setCustomerEmail(e.target.value)}
                     placeholder="email@domain.com"
-                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs"
+                    className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#52525B]">Ghi chú thêm cho xưởng in</label>
+                <label className="block text-xs font-semibold text-[#52525B] dark:text-zinc-400">Ghi chú thêm cho xưởng in</label>
                 <input
                   type="text"
                   maxLength={240}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="VD: Muốn in chữ kích thước ngang 22cm, giao gấp trước cuối tuần..."
-                  className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs"
+                  className="mt-1 h-10 w-full rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] px-3 text-xs text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                 />
               </div>
 
               {formError && (
-                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-300">
                   {formError}
                 </p>
               )}
@@ -1031,14 +1044,14 @@ export function CustomPrintStudioModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="inline-flex h-11 items-center justify-center rounded-xl border border-[#E4E4E0] px-4 text-xs font-semibold hover:border-[#141413]"
+                  className="inline-flex h-11 items-center justify-center rounded-xl border border-[#E4E4E0] px-4 text-xs font-semibold hover:border-[#141413] dark:border-zinc-700 dark:text-zinc-200 dark:hover:border-zinc-500"
                 >
                   Đóng
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#141413] px-6 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#141413] px-6 text-xs font-bold text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
                 >
                   <Paintbrush className="h-4 w-4" aria-hidden="true" />
                   {submitting ? 'Đang tạo bản in...' : 'Đặt in theo thiết kế này'}

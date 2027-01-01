@@ -13,6 +13,7 @@ import {
   resolveDepartmentSender,
   resolveEmailDepartment,
   sanitizeEmailLinkUrl,
+  selectMatchingRestockAlertIds,
 } from './emailService';
 
 describe('emailService templates and helpers', () => {
@@ -384,5 +385,27 @@ describe('emailService templates and helpers', () => {
     assert.equal(noNoteOrExpiry.html.includes('Số dư hiện còn'), false);
     assert.equal(noNoteOrExpiry.html.includes('từ <strong>SỢI STORE</strong> tại <strong>SỢI STORE</strong>'), false);
     assert.equal(noNoteOrExpiry.html.includes('.run.app'), false);
+  });
+
+  it('matches only waiting alerts for the exact restocked variants when variants[] is supplied', () => {
+    const alerts = [
+      { id: 'a1', productId: 'p1', color: 'Đen', size: 'M', status: 'waiting' },
+      { id: 'a2', productId: 'p1', color: 'Đen', size: 'L', status: 'waiting' },
+      { id: 'a3', productId: 'p1', color: 'Trắng', size: 'M', status: 'waiting' },
+      { id: 'a4', productId: 'p1', color: 'Đen', size: 'M', status: 'notified' },
+      { id: 'a5', productId: 'p2', color: 'Đen', size: 'M', status: 'waiting' },
+    ];
+
+    const matched = selectMatchingRestockAlertIds(alerts, {
+      productId: 'p1',
+      variants: [{ color: 'đen ', size: ' m' }],
+    });
+    assert.deepEqual([...matched], ['a1']);
+
+    const allWaiting = selectMatchingRestockAlertIds(alerts, { allWaiting: true });
+    assert.deepEqual([...allWaiting].sort(), ['a1', 'a2', 'a3', 'a5']);
+
+    const single = selectMatchingRestockAlertIds(alerts, { alertId: 'a2' });
+    assert.deepEqual([...single], ['a2']);
   });
 });

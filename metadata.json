@@ -1,6 +1,0 @@
-{
-  "name": "SỢI Studio — Áo Thun Thời Trang Nam Nữ",
-  "description": "Cửa hàng áo thun thời trang nam nữ unisex với giỏ hàng đồng bộ thời gian thực, thanh toán trực tuyến, voucher giảm giá, đánh giá sản phẩm và cổng quản lý đơn hàng - thống kê doanh thu tách biệt.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

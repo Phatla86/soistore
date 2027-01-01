@@ -43,7 +43,12 @@ import {
   type VatInvoiceRequest,
 } from './src/utils/features';
 import { sanitizeKolMediaKitAsset, type KolMediaKitAsset } from './src/utils/upgradeFeatures';
-import { MEMBERSHIP_TIER_PERKS, isBirthdayWindow, normalizePhoneForLookup } from './src/utils/commerce';
+import {
+  MEMBERSHIP_TIER_PERKS,
+  computeLoyaltyStatus,
+  isBirthdayWindow,
+  normalizePhoneForLookup,
+} from './src/utils/commerce';
 import {
   sanitizeGroupCode,
   type GroupOrderParticipantItem,
@@ -51,7 +56,7 @@ import {
   type GroupOrderStatus,
 } from './src/utils/operationsPro';
 import type { GenZThemeId } from './src/utils/genzThemes';
-import type { LoyaltyTier, ShopInfo, SizeOption, Voucher } from './src/types';
+import type { LoyaltyTier, Order, ShopInfo, SizeOption, Voucher } from './src/types';
 import {
   buildAbandonedCartEmailContent,
   buildPosTelegramLines,
@@ -63,15 +68,26 @@ import {
 } from './src/utils/growthAutomation';
 import {
   deleteCollectionDoc,
+  getAdminFirestore,
+  getCollectionDoc,
   getCollectionDocs,
   getServerStateDoc,
   isFirestoreConnected,
+  normalizeFirestoreData,
   registerFirestoreHydrator,
   setServerStateDoc,
   syncCollectionDocs,
   toFirestoreTimestamp,
 } from './serverFirestoreStore';
-import { getAuthoritativeShopInfo } from './server/repositories/firestoreRepository';
+import {
+  verifyAdminRequest as verifyAdminRequestDirect,
+  verifyCustomerFirebaseToken,
+} from './server/middleware/authGuard';
+import { logger } from './server/middleware/logger';
+import {
+  getAuthoritativeShopInfo,
+  getFirestoreOrderByCode,
+} from './server/repositories/firestoreRepository';
 import {
   isValidCustomerEmail,
   sendGiftCardEmail,
@@ -1659,8 +1675,14 @@ export function registerStoreExtensions(params: {
     res.json({ purchaseOrder: target });
   });
 
-  // POS Walk-in Receipts
+  // POS Walk-in Receipts (idempotent & concurrency-safe)
+  const inFlightPosIdempotencyKeys = new Set<string>();
   app.post('/api/features/pos', async (req: Request, res: Response) => {
+    const b = (req.body || {}) as Record<string, unknown>;
+    if (b.demoMode === true || req.headers['x-demo-mode'] === '1') {
+      res.status(403).json({ error: 'Demo Mode: POS live sync is disabled.' });
+      return;
+    }
     let actorUid = 'pos-cashier';
     let actorNameFallback = 'Thu ngân';
     if (verifyAdminRequest) {
@@ -1672,88 +1694,123 @@ export function registerStoreExtensions(params: {
       actorUid = check.uid || actorUid;
       actorNameFallback = check.displayName || check.email || actorNameFallback;
     }
-    const b = req.body as Record<string, unknown>;
-    const rawItems = Array.isArray(b.items) ? b.items : [];
-    const items = rawItems
-      .map((i) => {
-        const obj = (i || {}) as Record<string, unknown>;
-        const qty = Math.floor(clampNum(obj.quantity, 0, 1, 500));
-        const unitPrice = Math.round(clampNum(obj.unitPrice, 0, 1000, 50000000));
-        const sizeRaw = clampStr(obj.size, 6).toUpperCase();
-        const size = (['S', 'M', 'L', 'XL', 'XXL'].includes(sizeRaw) ? sizeRaw : 'M') as PosReceiptRecord['items'][number]['size'];
-        return {
-          productId: clampStr(obj.productId, 128),
-          name: clampStr(obj.name, 120),
-          sku: clampStr(obj.sku, 40),
-          color: clampStr(obj.color, 40) || 'Mặc định',
-          size,
-          quantity: qty,
-          unitPrice,
-        };
-      })
-      .filter((i) => i.name && i.quantity > 0);
-    if (items.length === 0) {
-      res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 sản phẩm để thanh toán tại quầy.' });
-      return;
-    }
-    const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
-    const discount = Math.min(subtotal, Math.round(clampNum(b.discount, 0, 0, subtotal)));
-    const pm = clampStr(b.paymentMethod, 20);
-    const receiptCode = `POS-${Date.now().toString(36).toUpperCase().slice(-5)}`;
-    const cashierName = clampStr(b.cashierName, 60) || actorNameFallback;
-
-    const invTx = await applyInventoryTransaction({
-      items: items
-        .filter((i) => i.productId)
-        .map((i) => ({
-          productId: i.productId,
-          name: i.name,
-          color: i.color,
-          size: i.size,
-          quantity: i.quantity,
-        })),
-      direction: 'deduct',
-      reason: `Xuất bán tại quầy (POS) #${receiptCode}`,
-      actorUid,
-      actorName: cashierName,
-      enforceAvailability: true,
-    });
-    if (!invTx.ok) {
-      res.status(409).json({
-        error: invTx.error || 'Tồn kho không đủ để hoàn tất hóa đơn POS.',
-      });
-      return;
+    const idempotencyKey = clampStr(b.idempotencyKey, 128);
+    if (idempotencyKey) {
+      const storeSnapshot = loadStore();
+      const existingReceipt = storeSnapshot.posReceipts.find(
+        (r) => r.idempotencyKey === idempotencyKey,
+      );
+      if (existingReceipt) {
+        res.status(200).json({
+          receipt: existingReceipt,
+          stockDeductedOnServer: true,
+          deduplicated: true,
+        });
+        return;
+      }
+      if (inFlightPosIdempotencyKeys.has(idempotencyKey)) {
+        res.status(409).json({
+          error: 'Hóa đơn POS này đang được đồng bộ. Vui lòng đợi giây lát.',
+          deduplicated: true,
+        });
+        return;
+      }
+      inFlightPosIdempotencyKeys.add(idempotencyKey);
     }
 
-    const receipt: PosReceiptRecord = {
-      id: `pos-${crypto.randomBytes(4).toString('hex')}`,
-      receiptCode,
-      items,
-      subtotal,
-      discount,
-      total: Math.max(0, subtotal - discount),
-      paymentMethod: pm === 'vietqr' || pm === 'card' ? pm : 'cash',
-      customerPhone: clampStr(b.customerPhone, 20),
-      note: clampStr(b.note, 240),
-      cashierName,
-      createdAt: new Date().toISOString(),
-    };
-    const store = loadStore();
-    store.posReceipts = [receipt, ...store.posReceipts].slice(0, 300);
-    await saveStore(store, 'posReceipts');
-    if (notifyShopAlert) {
-      void notifyShopAlert(
-        'new_order',
-        `🧾 Đơn bán tại quầy POS: ${receipt.receiptCode}`,
-        buildPosTelegramLines(receipt),
-      ).catch((err) => {
-        console.warn('[POS Telegram] Lỗi gửi thông báo đơn POS:', err instanceof Error ? err.message : err);
+    try {
+      const rawItems = Array.isArray(b.items) ? b.items : [];
+      const items = rawItems
+        .map((i) => {
+          const obj = (i || {}) as Record<string, unknown>;
+          const qty = Math.floor(clampNum(obj.quantity, 0, 1, 500));
+          const unitPrice = Math.round(clampNum(obj.unitPrice, 0, 1000, 50000000));
+          const sizeRaw = clampStr(obj.size, 6).toUpperCase();
+          const size = (['S', 'M', 'L', 'XL', 'XXL'].includes(sizeRaw) ? sizeRaw : 'M') as PosReceiptRecord['items'][number]['size'];
+          return {
+            productId: clampStr(obj.productId, 128),
+            name: clampStr(obj.name, 120),
+            sku: clampStr(obj.sku, 40),
+            color: clampStr(obj.color, 40) || 'Mặc định',
+            size,
+            quantity: qty,
+            unitPrice,
+          };
+        })
+        .filter((i) => i.name && i.quantity > 0);
+      if (items.length === 0) {
+        res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 sản phẩm để thanh toán tại quầy.' });
+        return;
+      }
+      const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
+      const discount = Math.min(subtotal, Math.round(clampNum(b.discount, 0, 0, subtotal)));
+      const pm = clampStr(b.paymentMethod, 20);
+      const receiptCode = clampStr(b.receiptCode, 24) || `POS-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+      const cashierName = clampStr(b.cashierName, 60) || actorNameFallback;
+
+      const invTx = await applyInventoryTransaction({
+        items: items
+          .filter((i) => i.productId)
+          .map((i) => ({
+            productId: i.productId,
+            name: i.name,
+            color: i.color,
+            size: i.size,
+            quantity: i.quantity,
+          })),
+        direction: 'deduct',
+        reason: `Xuất bán tại quầy (POS) #${receiptCode}`,
+        actorUid,
+        actorName: cashierName,
+        enforceAvailability: true,
       });
+      if (!invTx.ok) {
+        res.status(409).json({
+          error: invTx.error || 'Tồn kho không đủ để hoàn tất hóa đơn POS.',
+        });
+        return;
+      }
+
+      const receipt: PosReceiptRecord = {
+        id: `pos-${crypto.randomBytes(4).toString('hex')}`,
+        receiptCode,
+        items,
+        subtotal,
+        discount,
+        total: Math.max(0, subtotal - discount),
+        paymentMethod: pm === 'vietqr' || pm === 'card' ? pm : 'cash',
+        customerPhone: clampStr(b.customerPhone, 20),
+        note: clampStr(b.note, 240),
+        cashierName,
+        createdAt: new Date().toISOString(),
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      };
+      const store = loadStore();
+      store.posReceipts = [receipt, ...store.posReceipts].slice(0, 300);
+      await saveStore(store, 'posReceipts');
+      if (notifyShopAlert) {
+        void notifyShopAlert(
+          'new_order',
+          `🧾 Đơn bán tại quầy POS: ${receipt.receiptCode}`,
+          buildPosTelegramLines(receipt),
+        ).catch((err) => {
+          console.warn('[POS Telegram] Lỗi gửi thông báo đơn POS:', err instanceof Error ? err.message : err);
+        });
+      }
+      res.status(201).json({
+        receipt,
+        stockDeductedOnServer: invTx.appliedCount > 0 || isFirestoreConnected(),
+        deduplicated: false,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Lỗi máy chủ khi đồng bộ hóa đơn POS.',
+      });
+    } finally {
+      if (idempotencyKey) {
+        inFlightPosIdempotencyKeys.delete(idempotencyKey);
+      }
     }
-    res.status(201).json({
-      receipt,
-      stockDeductedOnServer: invTx.appliedCount > 0 || isFirestoreConnected(),
-    });
   });
 
   // Gift Cards (admin-only issue; public check + redeem at checkout)
@@ -2052,22 +2109,54 @@ export function registerStoreExtensions(params: {
     res.json({ vatInvoice: target });
   });
 
-  // Loyalty Point Redemption -> Voucher Code
+  // Loyalty Point Redemption -> Voucher Code (requires verified Firebase user token)
   app.post('/api/features/redeem-points', async (req: Request, res: Response) => {
+    const customerCheck = await verifyCustomerFirebaseToken(req.headers.authorization);
+    if (!customerCheck.ok || !customerCheck.uid) {
+      res.status(401).json({ error: customerCheck.error || 'Vui lòng đăng nhập để đổi điểm thưởng.' });
+      return;
+    }
     const b = req.body as Record<string, unknown>;
-    const userId = clampStr(b.userId, 128);
+    const userId = customerCheck.uid;
+    const requestedUserId = clampStr(b.userId, 128);
+    if (requestedUserId && requestedUserId !== userId) {
+      res.status(403).json({ error: 'Không có quyền đổi điểm cho tài khoản khác.' });
+      return;
+    }
     const rewardId = clampStr(b.rewardId, 40);
-    const availablePoints = Math.floor(clampNum(b.availablePoints, 0, 0, 1000000));
     const reward = LOYALTY_REWARD_OPTIONS.find((r) => r.id === rewardId);
-    if (!userId || !reward) {
+    if (!reward) {
       res.status(400).json({ error: 'Gói đổi điểm không hợp lệ.' });
       return;
     }
+
+    let authoritativeAvailablePoints = Math.floor(clampNum(b.availablePoints, 0, 0, 1000000));
+    const db = getAdminFirestore();
+    if (db && isFirestoreConnected()) {
+      try {
+        const [userDoc, ordersSnap] = await Promise.all([
+          getCollectionDoc<{ bonusPoints?: number }>('users', userId),
+          db.collection('orders').where('userId', '==', userId).limit(300).get(),
+        ]);
+        const userOrders = ordersSnap.docs.map((d) => normalizeFirestoreData<Order>(d.data()));
+        const bonusPoints = Math.max(0, Math.floor(Number(userDoc?.bonusPoints || 0)));
+        const computed = computeLoyaltyStatus(userOrders, bonusPoints);
+        authoritativeAvailablePoints = computed.points;
+      } catch (err) {
+        logger.warn('loyalty', 'Failed to compute authoritative loyalty points from Firestore', {
+          userId,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        res.status(503).json({ error: 'Không thể xác minh số điểm thưởng lúc này. Vui lòng thử lại.' });
+        return;
+      }
+    }
+
     const store = loadStore();
     const alreadySpent = store.redemptions
       .filter((r) => r.userId === userId)
       .reduce((sum, r) => sum + r.pointsSpent, 0);
-    if (availablePoints - alreadySpent < reward.pointsCost) {
+    if (authoritativeAvailablePoints - alreadySpent < reward.pointsCost) {
       res.status(400).json({ error: 'Bạn chưa đủ điểm thưởng để đổi gói này.' });
       return;
     }
@@ -2075,7 +2164,7 @@ export function registerStoreExtensions(params: {
     const redemption: LoyaltyRedemption = {
       id: `rd-${crypto.randomBytes(4).toString('hex')}`,
       userId,
-      userEmail: clampStr(b.userEmail, 120),
+      userEmail: customerCheck.email || clampStr(b.userEmail, 120),
       rewardId: reward.id,
       rewardTitle: reward.title,
       pointsSpent: reward.pointsCost,
@@ -2098,15 +2187,49 @@ export function registerStoreExtensions(params: {
     res.json({ redemptions: list, totalSpent, personalVouchers });
   });
 
-  // Birthday gift claim (1 per calendar year during customer's birth month)
+  // Birthday gift claim (1 per calendar year during customer's birth month, verified Firebase user)
   app.post('/api/features/birthday-gift', async (req: Request, res: Response) => {
+    const customerCheck = await verifyCustomerFirebaseToken(req.headers.authorization);
+    if (!customerCheck.ok || !customerCheck.uid) {
+      res.status(401).json({ error: customerCheck.error || 'Vui lòng đăng nhập để nhận quà sinh nhật.' });
+      return;
+    }
     const b = req.body as Record<string, unknown>;
-    const userId = clampStr(b.userId, 128);
-    const birthDate = clampStr(b.birthDate, 20);
+    const userId = customerCheck.uid;
+    const requestedUserId = clampStr(b.userId, 128);
+    if (requestedUserId && requestedUserId !== userId) {
+      res.status(403).json({ error: 'Không có quyền nhận quà sinh nhật cho tài khoản khác.' });
+      return;
+    }
+
+    let birthDate = clampStr(b.birthDate, 20);
     const rawTier = clampStr(b.tier, 24) as LoyaltyTier;
-    const validTier: LoyaltyTier =
+    let validTier: LoyaltyTier =
       rawTier === 'Bạc' || rawTier === 'Vàng' || rawTier === 'Kim cương' ? rawTier : 'Thành viên';
-    if (!userId || !birthDate) {
+
+    const db = getAdminFirestore();
+    if (db && isFirestoreConnected()) {
+      try {
+        const [userDoc, ordersSnap] = await Promise.all([
+          getCollectionDoc<{ birthDate?: string; birthday?: string; bonusPoints?: number }>('users', userId),
+          db.collection('orders').where('userId', '==', userId).limit(300).get(),
+        ]);
+        const storedBirth = (userDoc?.birthDate || userDoc?.birthday || '').trim();
+        if (storedBirth) {
+          birthDate = storedBirth;
+        }
+        const userOrders = ordersSnap.docs.map((d) => normalizeFirestoreData<Order>(d.data()));
+        const bonusPoints = Math.max(0, Math.floor(Number(userDoc?.bonusPoints || 0)));
+        validTier = computeLoyaltyStatus(userOrders, bonusPoints).tier;
+      } catch (err) {
+        logger.warn('loyalty', 'Failed to resolve authoritative birthday/tier from Firestore', {
+          userId,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    if (!birthDate) {
       res.status(400).json({ error: 'Vui lòng cập nhật ngày sinh để nhận quà sinh nhật.' });
       return;
     }
@@ -2127,7 +2250,7 @@ export function registerStoreExtensions(params: {
     const redemption: LoyaltyRedemption = {
       id: `rd-${crypto.randomBytes(4).toString('hex')}`,
       userId,
-      userEmail: clampStr(b.userEmail, 120),
+      userEmail: customerCheck.email || clampStr(b.userEmail, 120),
       rewardId,
       rewardTitle: `Quà sinh nhật hạng ${validTier} ${year}`,
       pointsSpent: 0,
@@ -2644,21 +2767,74 @@ export function registerStoreExtensions(params: {
     res.json({ affiliate: decorateAffiliate(aff, authData.passwords), summary, payouts });
   });
 
-  app.post('/api/features/affiliates/conversion', (req: Request, res: Response) => {
+  app.post('/api/features/affiliates/conversion', async (req: Request, res: Response) => {
     const b = req.body as Record<string, unknown>;
-    const code = normalizeAffiliateCode(clampStr(b.code, 32));
+    const requestedCode = normalizeAffiliateCode(clampStr(b.code, 32));
     const orderCode = clampStr(b.orderCode, 40).toUpperCase();
-    const orderTotal = Math.round(clampNum(b.orderTotal, 0, 0, 500000000));
-    const status = clampStr(b.status, 24) || 'pending';
-    const paymentStatus = clampStr(b.paymentStatus, 24) || 'unpaid';
-    const customerPhone = clampStr(b.customerPhone, 30) || undefined;
-    const customerEmail = clampStr(b.customerEmail, 120) || undefined;
-    const deliveredAt = clampStr(b.deliveredAt, 40) || undefined;
-    const createdAt = clampStr(b.createdAt, 40) || undefined;
     if (!orderCode) {
       res.status(400).json({ error: 'Thiếu mã đơn hàng.' });
       return;
     }
+
+    const adminCheck = verifyAdminRequest
+      ? await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token'])
+      : await verifyAdminRequestDirect(req.headers.authorization, req.headers['x-admin-gate-token']);
+    let authoritativeOrder: Order | null = null;
+    if (isFirestoreConnected()) {
+      authoritativeOrder = await getFirestoreOrderByCode(orderCode);
+    }
+    if (!authoritativeOrder && getGuestOrders) {
+      const guestList = getGuestOrders();
+      const matched = guestList.find((g) => g.orderCode.toUpperCase() === orderCode);
+      if (matched) {
+        authoritativeOrder = {
+          id: matched.orderCode,
+          orderCode: matched.orderCode,
+          userId: '',
+          customerName: '',
+          customerEmail: matched.customerEmail || '',
+          customerPhone: matched.customerPhone || '',
+          shippingAddress: '',
+          note: '',
+          items: [],
+          subtotal: matched.orderTotal,
+          discount: 0,
+          shippingFee: 0,
+          total: matched.orderTotal,
+          voucherCode: '',
+          referralCode: matched.referralCode,
+          paymentMethod: 'cod',
+          paymentStatus: (matched.paymentStatus as Order['paymentStatus']) || 'unpaid',
+          paymentRef: '',
+          status: (matched.status as Order['status']) || 'pending',
+          trackingNote: '',
+          createdAt: matched.createdAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+      }
+    }
+
+    if (!authoritativeOrder && !adminCheck.ok) {
+      res.status(404).json({ error: 'Không tìm thấy đơn hàng hợp lệ để ghi nhận hoa hồng.' });
+      return;
+    }
+
+    const code = normalizeAffiliateCode(authoritativeOrder?.referralCode || requestedCode);
+    const orderTotal = authoritativeOrder
+      ? Math.round(Number(authoritativeOrder.total) || 0)
+      : Math.round(clampNum(b.orderTotal, 0, 0, 500000000));
+    const status = authoritativeOrder ? authoritativeOrder.status : clampStr(b.status, 24) || 'pending';
+    const paymentStatus = authoritativeOrder
+      ? authoritativeOrder.paymentStatus
+      : clampStr(b.paymentStatus, 24) || 'unpaid';
+    const customerPhone = authoritativeOrder?.customerPhone || clampStr(b.customerPhone, 30) || undefined;
+    const customerEmail = authoritativeOrder?.customerEmail || clampStr(b.customerEmail, 120) || undefined;
+    const deliveredAt = clampStr(b.deliveredAt, 40) || undefined;
+    const createdAt =
+      (typeof authoritativeOrder?.createdAt === 'string' ? authoritativeOrder.createdAt : undefined) ||
+      clampStr(b.createdAt, 40) ||
+      undefined;
+
     if (!code) {
       const touched = syncAffiliateOrderStatusInDisk(dataDir, broadcast, {
         orderCode,
@@ -3334,7 +3510,7 @@ export function registerStoreExtensions(params: {
     res.status(201).json({ ok: true, count: store.pushSubscribers.length });
   });
 
-  // ─── NEW GEMINI AI ENDPOINTS (gemini-helium, server-side only) ───
+  // ─── Storefront & Operations Smart Assistant Endpoints (server-side only) ───
   app.post('/api/ai/review-summary', async (req: Request, res: Response) => {
     const b = req.body as { productName?: unknown; reviews?: unknown };
     const productName = clampStr(b.productName, 120);
@@ -3344,7 +3520,7 @@ export function registerStoreExtensions(params: {
       return;
     }
     if (!process.env.GEMINI_API_KEY) {
-      res.status(503).json({ error: 'Tính năng AI chưa sẵn sàng (chưa cấu hình GEMINI_API_KEY).' });
+      res.status(503).json({ error: 'Tính năng tóm tắt hiện chưa được kích hoạt trên máy chủ.' });
       return;
     }
     const textDump = reviews
@@ -3377,12 +3553,13 @@ export function registerStoreExtensions(params: {
       });
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'AI chưa phản hồi được.' });
+        res.status(502).json({ error: 'Hệ thống chưa phản hồi được. Vui lòng thử lại.' });
         return;
       }
       res.json(JSON.parse(raw));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Lỗi tóm tắt đánh giá.' });
+      logger.error('ai', 'Review summary failed', { message: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: 'Lỗi tóm tắt đánh giá. Vui lòng thử lại sau.' });
     }
   });
 
@@ -3394,7 +3571,7 @@ export function registerStoreExtensions(params: {
     const fit = clampStr(b.fit, 60) || 'Boxy Unisex';
     const availableSizes = Array.isArray(b.availableSizes) ? b.availableSizes.join(', ') : 'S, M, L, XL';
     if (!process.env.GEMINI_API_KEY) {
-      res.status(503).json({ error: 'Tính năng AI chưa sẵn sàng (chưa cấu hình GEMINI_API_KEY).' });
+      res.status(503).json({ error: 'Tính năng tư vấn size hiện chưa được kích hoạt trên máy chủ.' });
       return;
     }
     try {
@@ -3420,12 +3597,13 @@ export function registerStoreExtensions(params: {
       });
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'AI chưa phản hồi được.' });
+        res.status(502).json({ error: 'Hệ thống chưa phản hồi được. Vui lòng thử lại.' });
         return;
       }
       res.json(JSON.parse(raw));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Lỗi tư vấn size.' });
+      logger.error('ai', 'Size advisor failed', { message: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: 'Lỗi tư vấn size. Vui lòng thử lại sau.' });
     }
   });
 
@@ -3442,7 +3620,7 @@ export function registerStoreExtensions(params: {
       return;
     }
     if (!process.env.GEMINI_API_KEY) {
-      res.status(503).json({ error: 'Tính năng AI chưa sẵn sàng (chưa cấu hình GEMINI_API_KEY).' });
+      res.status(503).json({ error: 'Tính năng tìm kiếm hình ảnh hiện chưa được kích hoạt trên máy chủ.' });
       return;
     }
     const catalogStr = typeof b.catalog === 'string' ? b.catalog.slice(0, 2000) : '';
@@ -3479,16 +3657,24 @@ export function registerStoreExtensions(params: {
       });
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'AI chưa phân tích được ảnh.' });
+        res.status(502).json({ error: 'Hệ thống chưa phân tích được ảnh.' });
         return;
       }
       res.json(JSON.parse(raw));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Lỗi tìm kiếm bằng hình ảnh.' });
+      logger.error('ai', 'Visual search failed', { message: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: 'Lỗi tìm kiếm bằng hình ảnh. Vui lòng thử lại sau.' });
     }
   });
 
   app.post('/api/ai/admin-insights', async (req: Request, res: Response) => {
+    const adminCheck = verifyAdminRequest
+      ? await verifyAdminRequest(req.headers.authorization, req.headers['x-admin-gate-token'])
+      : await verifyAdminRequestDirect(req.headers.authorization, req.headers['x-admin-gate-token']);
+    if (!adminCheck.ok) {
+      res.status(403).json({ error: adminCheck.error || 'Chỉ quản trị viên mới được phép sử dụng phân tích vận hành.' });
+      return;
+    }
     const b = req.body as { question?: unknown; metricsSummary?: unknown };
     const question = clampStr(b.question, 300);
     const metricsSummary = typeof b.metricsSummary === 'string' ? b.metricsSummary.slice(0, 3000) : '';
@@ -3497,7 +3683,7 @@ export function registerStoreExtensions(params: {
       return;
     }
     if (!process.env.GEMINI_API_KEY) {
-      res.status(503).json({ error: 'Tính năng AI chưa sẵn sàng (chưa cấu hình GEMINI_API_KEY).' });
+      res.status(503).json({ error: 'Tính năng phân tích vận hành hiện chưa được kích hoạt trên máy chủ.' });
       return;
     }
     try {
@@ -3522,12 +3708,13 @@ export function registerStoreExtensions(params: {
       });
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'AI chưa phân tích được số liệu.' });
+        res.status(502).json({ error: 'Hệ thống chưa phân tích được số liệu.' });
         return;
       }
       res.json(JSON.parse(raw));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Lỗi trợ lý báo cáo AI.' });
+      logger.error('ai', 'Admin insights failed', { message: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: 'Lỗi phân tích vận hành. Vui lòng thử lại sau.' });
     }
   });
 
@@ -3539,7 +3726,7 @@ export function registerStoreExtensions(params: {
       return;
     }
     if (!process.env.GEMINI_API_KEY) {
-      res.status(503).json({ error: 'Tính năng AI chưa sẵn sàng (chưa cấu hình GEMINI_API_KEY).' });
+      res.status(503).json({ error: 'Tính năng gợi ý thiết kế in hiện chưa được kích hoạt trên máy chủ.' });
       return;
     }
     try {
@@ -3566,12 +3753,13 @@ export function registerStoreExtensions(params: {
       });
       const raw = interaction.output_text?.trim();
       if (!raw) {
-        res.status(502).json({ error: 'AI chưa tạo được ý tưởng.' });
+        res.status(502).json({ error: 'Hệ thống chưa tạo được ý tưởng lúc này. Vui lòng thử lại.' });
         return;
       }
       res.json(JSON.parse(raw));
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Lỗi gợi ý thiết kế AI.' });
+      logger.error('ai', 'Print concept failed', { message: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: 'Lỗi gợi ý thiết kế in. Vui lòng thử lại sau.' });
     }
   });
 

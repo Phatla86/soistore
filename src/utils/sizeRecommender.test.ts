@@ -37,4 +37,22 @@ describe('recommendTShirtSize', () => {
     assert.equal(res.size, 'L');
     assert.equal(res.isAvailable, false);
   });
+
+  it('recommendTeeSize returns identical size to recommendTShirtSize for all standard inputs', async () => {
+    const { recommendTeeSize } = await import('./sizeRecommender');
+    const samples: Array<[number, number]> = [
+      [158, 48],
+      [168, 60],
+      [170, 63],
+      [175, 72],
+      [182, 84],
+    ];
+    for (const [h, w] of samples) {
+      const a = recommendTeeSize(h, w, { fit: 'regular' });
+      const b = recommendTShirtSize({ heightCm: h, weightKg: w, fit: 'regular' });
+      assert.equal(a.size, b.size);
+      assert.equal(a.baseSize, b.baseSize);
+    }
+  });
 });
+

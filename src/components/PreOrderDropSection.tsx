@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Calendar, Check, Clock, Flame, Loader2, PackageCheck, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Calendar, Check, Clock, Flame, Loader2, PackageCheck, ShieldCheck, Tag, X } from 'lucide-react';
 import teeObsidianImg from '../assets/images/tee_heavy_obsidian_1797908459396.jpg';
 import { useApp } from '../contexts/AppContext';
 import type { SizeOption } from '../types';
@@ -117,19 +117,19 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
       className={
         embedded
           ? ''
-          : 'mx-auto max-w-[1680px] border-t border-[#E4E4E0] px-4 py-6 sm:px-6 sm:py-8 lg:px-10 xl:px-12 2xl:px-16'
+          : 'mx-auto max-w-[1680px] border-t border-[#E4E4E0] px-4 py-6 sm:px-6 sm:py-8 lg:px-10 xl:px-12 2xl:px-16 dark:border-zinc-800'
       }
     >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
+          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-400">
             <Flame className="h-3.5 w-3.5" aria-hidden="true" />
             Pre-Order Drop · Giới hạn từng size
           </p>
-          <h2 className="mt-1 font-display text-xl font-extrabold tracking-tight text-[#141413] sm:text-3xl">
+          <h2 className="mt-1 font-display text-xl font-extrabold tracking-tight text-[#141413] sm:text-3xl dark:text-zinc-50">
             Đặt trước mẫu sắp mở bán
           </h2>
-          <p className="mt-1 max-w-2xl text-xs text-[#52525B] sm:text-sm">
+          <p className="mt-1 max-w-2xl text-xs text-[#52525B] sm:text-sm dark:text-zinc-400">
             Đặt cọc VietQR hoặc giữ size trước cho các đợt dệt giới hạn. Mỗi size có số suất riêng theo từng đợt sản xuất.
           </p>
         </div>
@@ -138,9 +138,9 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
           <button
             type="button"
             onClick={onOpenLookup}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E3DDD2] bg-white px-3.5 text-xs font-semibold text-[#141413] hover:border-[#141413]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E3DDD2] bg-white px-3.5 text-xs font-semibold text-[#141413] hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500"
           >
-            <PackageCheck className="h-3.5 w-3.5 text-[#1D4ED8]" />
+            <PackageCheck className="h-3.5 w-3.5 text-[#1D4ED8] dark:text-blue-400" />
             Tra cứu phiếu giữ suất (DROP-...)
           </button>
         )}
@@ -160,10 +160,10 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
           return (
             <article
               key={drop.id}
-              className="soi-bento-card grid grid-cols-1 overflow-hidden rounded-2xl bg-[#FAF8F4] lg:grid-cols-12"
+              className="soi-bento-card grid grid-cols-1 overflow-hidden rounded-2xl border border-[#E4E4E0] bg-[#FAF8F4] lg:grid-cols-12 dark:border-zinc-800 dark:bg-[#111113]"
             >
               {/* Visual Column */}
-              <div className="relative bg-[#F3EFE7] lg:col-span-5">
+              <div className="relative bg-[#F3EFE7] lg:col-span-5 dark:bg-zinc-900">
                 <div className="relative aspect-[4/3] w-full overflow-hidden lg:h-full lg:min-h-[340px]">
                   <img
                     src={imgSrc}
@@ -173,10 +173,10 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
                   <div className="absolute left-4 top-4 flex flex-wrap gap-1.5">
                     <span className="soi-acid-badge inline-flex items-center gap-1 rounded border border-[#141413] px-2.5 py-1 font-mono text-[10px] font-extrabold uppercase tracking-wider shadow-xs">
-                      <Sparkles className="h-3 w-3" />
+                      <Tag className="h-3 w-3" />
                       PRE-ORDER DROP
                     </span>
-                    <span className="rounded border border-[#141413] bg-white/95 px-2.5 py-1 font-mono text-[10px] font-bold text-[#141413]">
+                    <span className="rounded border border-[#141413] bg-white/95 px-2.5 py-1 font-mono text-[10px] font-bold text-[#141413] dark:border-zinc-700 dark:bg-zinc-950/90 dark:text-zinc-100">
                       Còn {totalRemaining}/{totalQuota} suất
                     </span>
                   </div>
@@ -217,24 +217,24 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
               {/* Controls Column */}
               <div className="flex flex-col justify-between p-5 sm:p-8 lg:col-span-7">
                 <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#52525B]">
-                    <span className="font-semibold text-[#141413]">{drop.material}</span>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#52525B] dark:text-zinc-400">
+                    <span className="font-semibold text-[#141413] dark:text-zinc-100">{drop.material}</span>
                     <span aria-hidden="true">·</span>
                     <span>{drop.fit}</span>
                   </div>
-                  <h3 className="mt-1.5 font-display text-2xl font-extrabold tracking-tight text-[#141413] sm:text-3xl">
+                  <h3 className="mt-1.5 font-display text-2xl font-extrabold tracking-tight text-[#141413] sm:text-3xl dark:text-zinc-50">
                     {drop.title}
                   </h3>
                   {drop.subtitle && (
-                    <p className="mt-2 text-xs leading-relaxed text-[#52525B] sm:text-sm">
+                    <p className="mt-2 text-xs leading-relaxed text-[#52525B] sm:text-sm dark:text-zinc-400">
                       {drop.subtitle}
                     </p>
                   )}
 
                   {/* Colors */}
                   <div className="mt-4">
-                    <p className="text-xs font-semibold text-[#141413]">
-                      Chọn màu đợt này: <span className="text-[#1D4ED8]">{chosenColor}</span>
+                    <p className="text-xs font-semibold text-[#141413] dark:text-zinc-200">
+                      Chọn màu đợt này: <span className="text-[#1D4ED8] dark:text-blue-400">{chosenColor}</span>
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
                       {drop.colors.map((colorName) => {
@@ -246,8 +246,8 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                             onClick={() => setSelectedColorByDrop((prev) => ({ ...prev, [drop.id]: colorName }))}
                             className={`h-8 rounded-lg border px-3 text-xs font-semibold transition-colors ${
                               active
-                                ? 'border-[#141413] bg-[#141413] text-white'
-                                : 'border-[#E3DDD2] bg-white text-[#141413] hover:border-[#141413]'
+                                ? 'border-[#141413] bg-[#141413] text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                                : 'border-[#E3DDD2] bg-white text-[#141413] hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500'
                             }`}
                           >
                             {colorName}
@@ -259,7 +259,7 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
 
                   {/* Per-size quotas */}
                   <div className="mt-4">
-                    <p className="text-xs font-semibold text-[#141413]">
+                    <p className="text-xs font-semibold text-[#141413] dark:text-zinc-200">
                       Chọn size giữ suất (cập nhật theo thời gian thực)
                     </p>
                     <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5">
@@ -275,14 +275,14 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                             onClick={() => setSelectedSizeByDrop((prev) => ({ ...prev, [drop.id]: sz }))}
                             className={`flex flex-col items-center justify-center rounded-xl border py-2 text-center transition-colors ${
                               soldOut
-                                ? 'cursor-not-allowed border-[#E4E4E0] bg-slate-100 text-slate-400 line-through'
+                                ? 'cursor-not-allowed border-[#E4E4E0] bg-slate-100 text-slate-400 line-through dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-600'
                                 : active
                                   ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white shadow-xs'
-                                  : 'border-[#E3DDD2] bg-white text-[#141413] hover:border-[#141413]'
+                                  : 'border-[#E3DDD2] bg-white text-[#141413] hover:border-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500'
                             }`}
                           >
                             <span className="font-mono text-xs font-bold">{sz}</span>
-                            <span className={`text-[10px] ${active ? 'text-white/90' : 'text-[#52525B]'}`}>
+                            <span className={`text-[10px] ${active ? 'text-white/90' : soldOut ? 'text-slate-400 dark:text-zinc-600' : 'text-[#52525B] dark:text-zinc-400'}`}>
                               {soldOut ? 'Hết suất' : `Còn ${rem}`}
                             </span>
                           </button>
@@ -292,18 +292,18 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                   </div>
                 </div>
 
-                <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[#E3DDD2] pt-5">
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[#E3DDD2] pt-5 dark:border-zinc-800">
                   <div>
                     <div className="flex items-baseline gap-2.5">
-                      <span className="font-mono text-2xl font-extrabold text-[#141413] tabular-nums">
+                      <span className="font-mono text-2xl font-extrabold text-[#141413] tabular-nums dark:text-zinc-50">
                         {formatVND(drop.retailPrice)}
                       </span>
-                      <span className="rounded-md bg-[#EFF6FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#1D4ED8]">
+                      <span className="rounded-md bg-[#EFF6FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#1D4ED8] dark:bg-blue-950/50 dark:text-blue-300">
                         Cọc từ {formatVND(drop.depositAmount)}/áo
                       </span>
                     </div>
-                    <p className="mt-1 flex items-center gap-1.5 text-[11px] text-[#52525B]">
-                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                    <p className="mt-1 flex items-center gap-1.5 text-[11px] text-[#52525B] dark:text-zinc-400">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       Hoàn cọc 100% nếu dời lịch sản xuất quá 7 ngày · Hỗ trợ đổi size khi nhận
                     </p>
                   </div>
@@ -336,20 +336,20 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
           onClick={() => setModalDrop(null)}
         >
           <div
-            className="soi-sheet-in max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border border-[#E3DDD2] bg-[#FAF8F4] p-5 shadow-2xl sm:max-w-lg sm:rounded-2xl sm:p-6"
+            className="soi-sheet-in max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border border-[#E3DDD2] bg-[#FAF8F4] p-5 shadow-2xl sm:max-w-lg sm:rounded-2xl sm:p-6 dark:border-zinc-800 dark:bg-[#111113] dark:text-zinc-100"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[#E3DDD2] pb-3.5">
+            <div className="flex items-start justify-between gap-3 border-b border-[#E3DDD2] pb-3.5 dark:border-zinc-800">
               <div>
-                <p className="font-mono text-[11px] font-bold uppercase text-[#1D4ED8]">
+                <p className="font-mono text-[11px] font-bold uppercase text-[#1D4ED8] dark:text-blue-400">
                   Pre-Order Reservation
                 </p>
-                <h3 className="mt-0.5 font-display text-lg font-extrabold text-[#141413]">
+                <h3 className="mt-0.5 font-display text-lg font-extrabold text-[#141413] dark:text-zinc-50">
                   {modalDrop.title}
                 </h3>
-                <p className="text-xs text-[#52525B]">
-                  Màu: <strong>{getChosenColor(modalDrop)}</strong> · Size:{' '}
-                  <strong className="font-mono">{getChosenSize(modalDrop)}</strong> (Còn{' '}
+                <p className="text-xs text-[#52525B] dark:text-zinc-400">
+                  Màu: <strong className="dark:text-zinc-200">{getChosenColor(modalDrop)}</strong> · Size:{' '}
+                  <strong className="font-mono dark:text-zinc-200">{getChosenSize(modalDrop)}</strong> (Còn{' '}
                   {getPreOrderSizeRemaining(modalDrop, getChosenSize(modalDrop))} suất)
                 </p>
               </div>
@@ -357,7 +357,7 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                 type="button"
                 onClick={() => setModalDrop(null)}
                 aria-label="Đóng đặt trước"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#E3DDD2] bg-white text-[#141413]"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#E3DDD2] bg-white text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -365,52 +365,52 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
 
             {receipt ? (
               <div className="mt-4 space-y-4">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs">
-                  <div className="flex items-center gap-2 font-bold text-emerald-800">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs dark:border-emerald-800/60 dark:bg-emerald-950/40">
+                  <div className="flex items-center gap-2 font-bold text-emerald-800 dark:text-emerald-300">
                     <Check className="h-4 w-4" />
                     Đã giữ suất thành công! Mã phiếu của bạn:
                   </div>
-                  <p className="mt-1.5 font-mono text-xl font-extrabold text-[#141413]">
+                  <p className="mt-1.5 font-mono text-xl font-extrabold text-[#141413] dark:text-zinc-50">
                     {receipt.reservationCode}
                   </p>
-                  <p className="mt-1 text-emerald-900">
+                  <p className="mt-1 text-emerald-900 dark:text-emerald-200">
                     {receipt.color} · Size {receipt.size} × {receipt.quantity} áo · Tổng:{' '}
                     {formatVND(receipt.unitPrice * receipt.quantity)}
                   </p>
                 </div>
 
                 {receipt.paymentMethod === 'deposit_vietqr' && receipt.depositTotal > 0 ? (
-                  <div className="flex flex-col items-center rounded-xl border border-[#E3DDD2] bg-white p-4 text-center text-xs">
-                    <p className="font-bold text-[#141413]">
+                  <div className="flex flex-col items-center rounded-xl border border-[#E3DDD2] bg-white p-4 text-center text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                    <p className="font-bold text-[#141413] dark:text-zinc-100">
                       Chuyển khoản đặt cọc {formatVND(receipt.depositTotal)} qua VietQR
                     </p>
-                    <p className="mt-0.5 text-[11px] text-[#52525B]">
+                    <p className="mt-0.5 text-[11px] text-[#52525B] dark:text-zinc-400">
                       Còn lại thanh toán khi nhận hàng: {formatVND(receipt.remainingTotal)}
                     </p>
-                    <div className="mt-3">
+                    <div className="mt-3 rounded-xl bg-white p-1.5">
                       <PaymentQR
                         value={`BANK:${shopInfo.bankName}|ACC:${shopInfo.accountNumber}|AMT:${receipt.depositTotal}|NOTE:SOI ${receipt.reservationCode}`}
                         size={164}
                       />
                     </div>
-                    <p className="mt-2 font-mono text-[11px] text-[#141413]">
+                    <p className="mt-2 font-mono text-[11px] text-[#141413] dark:text-zinc-200">
                       {shopInfo.bankName} · {shopInfo.accountNumber} · {shopInfo.accountName}
                     </p>
-                    <p className="mt-0.5 font-mono text-[11px] font-bold text-[#1D4ED8]">
+                    <p className="mt-0.5 font-mono text-[11px] font-bold text-[#1D4ED8] dark:text-blue-400">
                       Nội dung CK: SOI {receipt.reservationCode}
                     </p>
                   </div>
                 ) : (
-                  <p className="rounded-xl border border-[#E3DDD2] bg-white p-4 text-xs text-[#52525B]">
-                    Suất size <strong className="font-mono">{receipt.size}</strong> đã được giữ trước cho bạn. Bạn thanh toán đủ{' '}
-                    <strong className="font-mono text-[#141413]">{formatVND(receipt.remainingTotal)}</strong> khi nhận hàng.
+                  <p className="rounded-xl border border-[#E3DDD2] bg-white p-4 text-xs text-[#52525B] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+                    Suất size <strong className="font-mono dark:text-zinc-100">{receipt.size}</strong> đã được giữ trước cho bạn. Bạn thanh toán đủ{' '}
+                    <strong className="font-mono text-[#141413] dark:text-zinc-100">{formatVND(receipt.remainingTotal)}</strong> khi nhận hàng.
                   </p>
                 )}
 
                 <button
                   type="button"
                   onClick={() => setModalDrop(null)}
-                  className="h-11 w-full rounded-xl bg-[#141413] text-xs font-semibold text-white"
+                  className="h-11 w-full rounded-xl bg-[#141413] text-xs font-semibold text-white dark:bg-zinc-100 dark:text-zinc-950"
                 >
                   Hoàn tất &amp; đóng
                 </button>
@@ -423,8 +423,8 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                     onClick={() => setPaymentMethod('deposit_vietqr')}
                     className={`rounded-xl border p-3 text-left transition-colors ${
                       paymentMethod === 'deposit_vietqr'
-                        ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
-                        : 'border-[#E3DDD2] bg-white text-[#141413]'
+                        ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-300'
+                        : 'border-[#E3DDD2] bg-white text-[#141413] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200'
                     }`}
                   >
                     <p className="font-bold">Đặt cọc VietQR</p>
@@ -437,8 +437,8 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                     onClick={() => setPaymentMethod('hold_cod')}
                     className={`rounded-xl border p-3 text-left transition-colors ${
                       paymentMethod === 'hold_cod'
-                        ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
-                        : 'border-[#E3DDD2] bg-white text-[#141413]'
+                        ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-300'
+                        : 'border-[#E3DDD2] bg-white text-[#141413] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200'
                     }`}
                   >
                     <p className="font-bold">Giữ size trước (COD)</p>
@@ -446,17 +446,17 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between rounded-xl border border-[#E3DDD2] bg-white p-3">
-                  <span className="font-semibold text-[#141413]">Số lượng đặt trước</span>
+                <div className="flex items-center justify-between rounded-xl border border-[#E3DDD2] bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
+                  <span className="font-semibold text-[#141413] dark:text-zinc-100">Số lượng đặt trước</span>
                   <div className="inline-flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                      className="h-8 w-8 rounded-lg border border-[#E3DDD2] font-bold"
+                      className="h-8 w-8 rounded-lg border border-[#E3DDD2] font-bold dark:border-zinc-700 dark:text-zinc-100"
                     >
                       -
                     </button>
-                    <span className="w-8 text-center font-mono text-sm font-bold">{quantity}</span>
+                    <span className="w-8 text-center font-mono text-sm font-bold dark:text-zinc-100">{quantity}</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -464,7 +464,7 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                           Math.min(10, getPreOrderSizeRemaining(modalDrop, getChosenSize(modalDrop)), q + 1),
                         )
                       }
-                      className="h-8 w-8 rounded-lg border border-[#E3DDD2] font-bold"
+                      className="h-8 w-8 rounded-lg border border-[#E3DDD2] font-bold dark:border-zinc-700 dark:text-zinc-100"
                     >
                       +
                     </button>
@@ -478,18 +478,18 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
                     quantity,
                   );
                   return (
-                    <div className="space-y-1 rounded-xl border border-[#E3DDD2] bg-white p-3">
+                    <div className="space-y-1 rounded-xl border border-[#E3DDD2] bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
                       <div className="flex justify-between">
-                        <span className="text-[#52525B]">Tổng giá trị đơn ({quantity} áo):</span>
-                        <span className="font-mono font-bold text-[#141413]">{formatVND(calc.retailTotal)}</span>
+                        <span className="text-[#52525B] dark:text-zinc-400">Tổng giá trị đơn ({quantity} áo):</span>
+                        <span className="font-mono font-bold text-[#141413] dark:text-zinc-100">{formatVND(calc.retailTotal)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-[#52525B]">Thanh toán đặt cọc trước:</span>
-                        <span className="font-mono font-extrabold text-[#1D4ED8]">{formatVND(calc.depositTotal)}</span>
+                        <span className="text-[#52525B] dark:text-zinc-400">Thanh toán đặt cọc trước:</span>
+                        <span className="font-mono font-extrabold text-[#1D4ED8] dark:text-blue-400">{formatVND(calc.depositTotal)}</span>
                       </div>
-                      <div className="flex justify-between border-t border-[#EFEFEA] pt-1">
-                        <span className="text-[#52525B]">Còn lại thanh toán khi nhận:</span>
-                        <span className="font-mono font-semibold text-[#141413]">{formatVND(calc.remainingTotal)}</span>
+                      <div className="flex justify-between border-t border-[#EFEFEA] pt-1 dark:border-zinc-800">
+                        <span className="text-[#52525B] dark:text-zinc-400">Còn lại thanh toán khi nhận:</span>
+                        <span className="font-mono font-semibold text-[#141413] dark:text-zinc-100">{formatVND(calc.remainingTotal)}</span>
                       </div>
                     </div>
                   );
@@ -497,43 +497,43 @@ export function PreOrderDropSection({ drops, onReserved, onOpenLookup, embedded 
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
-                    <label className="block font-semibold text-[#141413]">Họ tên người nhận *</label>
+                    <label className="block font-semibold text-[#141413] dark:text-zinc-200">Họ tên người nhận *</label>
                     <input
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
                       required
                       placeholder="Nguyễn Văn A"
-                      className="mt-1 h-10 w-full rounded-xl border border-[#E3DDD2] bg-white px-3"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#E3DDD2] bg-white px-3 text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-[#141413]">Số điện thoại *</label>
+                    <label className="block font-semibold text-[#141413] dark:text-zinc-200">Số điện thoại *</label>
                     <input
                       type="tel"
                       value={customerPhone}
                       onChange={(e) => setCustomerPhone(e.target.value)}
                       required
                       placeholder="09xx xxx xxx"
-                      className="mt-1 h-10 w-full rounded-xl border border-[#E3DDD2] bg-white px-3"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#E3DDD2] bg-white px-3 text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block font-semibold text-[#141413]">Email nhận thông báo giao hàng</label>
+                    <label className="block font-semibold text-[#141413] dark:text-zinc-200">Email nhận thông báo giao hàng</label>
                     <input
                       type="email"
                       value={customerEmail}
                       onChange={(e) => setCustomerEmail(e.target.value)}
                       placeholder="email@example.com"
-                      className="mt-1 h-10 w-full rounded-xl border border-[#E3DDD2] bg-white px-3"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#E3DDD2] bg-white px-3 text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block font-semibold text-[#141413]">Ghi chú thêm (tùy chọn)</label>
+                    <label className="block font-semibold text-[#141413] dark:text-zinc-200">Ghi chú thêm (tùy chọn)</label>
                     <input
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       placeholder="VD: Giao giờ hành chính..."
-                      className="mt-1 h-10 w-full rounded-xl border border-[#E3DDD2] bg-white px-3"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#E3DDD2] bg-white px-3 text-[#141413] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                     />
                   </div>
                 </div>

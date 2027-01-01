@@ -2,7 +2,7 @@
   "id": "/pos",
   "name": "SỢI STORE — POS",
   "short_name": "SỢI POS",
-  "description": "Cổng bán hàng tại quầy độc lập SỢI STORE: chọn size 1 chạm, VietQR, tiền mặt, quẹt thẻ, thẻ quà tặng và in hóa đơn nhanh.",
+  "description": "Cổng bán hàng tại quầy SỢI STORE: chọn size nhanh, VietQR, tiền mặt, quẹt thẻ, thẻ quà tặng và in hóa đơn nhiệt K80/K58.",
   "start_url": "/pos",
   "scope": "/pos",
   "display": "standalone",

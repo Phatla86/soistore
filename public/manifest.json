@@ -2,7 +2,7 @@
   "id": "/shop",
   "name": "SỢI STORE — Áo Thun Thời Trang",
   "short_name": "SỢI STORE",
-  "description": "Cửa hàng áo thun thời trang nam nữ unisex từ cotton 250–300GSM dày dặn, đồng bộ giỏ hàng và thanh toán VietQR/COD.",
+  "description": "Áo thun thời trang nam nữ cotton 250–300GSM dày dặn, thanh toán VietQR/COD và đổi size miễn phí trong 7 ngày.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -18,7 +18,7 @@
       "purpose": "any"
     },
     {
-      "src": "/assets/branding/icon-social.png",
+      "src": "/pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"

@@ -95,6 +95,11 @@ interface HrApprovalBridge {
     otRequests: OtRequestRecord[];
     activeEmployees: Array<Pick<EmployeeCompProfile, 'id' | 'email' | 'fullName' | 'active'>>;
   };
+  getRangeSnapshot: (startYmd: string, endYmd: string) => {
+    attendanceRecords: AttendanceRecord[];
+    otRequests: OtRequestRecord[];
+    activeEmployees: Array<Pick<EmployeeCompProfile, 'id' | 'email' | 'fullName' | 'active'>>;
+  };
   cleanupDemoHr: () => Promise<HrDemoCleanupResult>;
 }
 
@@ -179,6 +184,17 @@ export function getHrDailySnapshot(dateYmd: string): {
     return { attendanceRecords: [], otRequests: [], activeEmployees: [] };
   }
   return activeHrApprovalBridge.getDailySnapshot(dateYmd);
+}
+
+export function getHrRangeSnapshot(startYmd: string, endYmd: string): {
+  attendanceRecords: AttendanceRecord[];
+  otRequests: OtRequestRecord[];
+  activeEmployees: Array<Pick<EmployeeCompProfile, 'id' | 'email' | 'fullName' | 'active'>>;
+} {
+  if (!activeHrApprovalBridge) {
+    return { attendanceRecords: [], otRequests: [], activeEmployees: [] };
+  }
+  return activeHrApprovalBridge.getRangeSnapshot(startYmd, endYmd);
 }
 
 export async function cleanupDemoHrData(): Promise<HrDemoCleanupResult> {
@@ -2727,6 +2743,16 @@ export function registerHrWorkforce(params: {
       return {
         attendanceRecords: st.attendance.filter((a) => a.date === dateYmd),
         otRequests: st.otRequests.filter((r) => r.date === dateYmd),
+        activeEmployees: st.employees
+          .filter((e) => e.active !== false)
+          .map((e) => ({ id: e.id, email: e.email, fullName: e.fullName, active: e.active })),
+      };
+    },
+    getRangeSnapshot: (startYmd: string, endYmd: string) => {
+      const st = filterHrStateToRealEmployees(loadState());
+      return {
+        attendanceRecords: st.attendance.filter((a) => a.date >= startYmd && a.date <= endYmd),
+        otRequests: st.otRequests.filter((r) => r.date >= startYmd && r.date <= endYmd),
         activeEmployees: st.employees
           .filter((e) => e.active !== false)
           .map((e) => ({ id: e.id, email: e.email, fullName: e.fullName, active: e.active })),
